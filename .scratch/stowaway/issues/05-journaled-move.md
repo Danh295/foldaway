@@ -13,3 +13,4 @@
 - [ ] Missing destination folders are created and never removed.
 - [ ] Only the Mover changes files; the Planner and RuleEngine never do; a test uses the real Filesystem adapter on a temp folder.
 - [ ] End-to-end test: sort a mixed folder, assert the layout, and assert the recorded Moves match.
+- [ ] The database for every test lives inside the sandbox (via the harness home-folder override from ticket 02); a test proves nothing is created under the real home folder.

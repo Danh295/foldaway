@@ -35,7 +35,8 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
   for (auto& s : storage) argv.push_back(s.data());
   argv.push_back(nullptr);
 
-  // fork + chdir + exec rather than posix_spawn: the portable way to pick the child's working directory.
+  // fork + chdir + exec rather than posix_spawn: the non-deprecated posix_spawn way to set the working
+  // directory only exists on the newest macOS, and CI runners are older.
   pid_t pid = fork();
   if (pid < 0) throw std::system_error(errno, std::generic_category(), "fork");
   if (pid == 0) {

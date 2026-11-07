@@ -11,3 +11,4 @@
 - [ ] `rules check` reports unknown fields, duplicate rule names, a missing destination, a destination that is not absolute or `~/`-based, and any `..`, each with the rule name and line where possible; exits non-zero on any error.
 - [ ] RuleEngine is pure (file details in, destination or no-match out) and has direct unit tests covering order, each predicate, and boundary values.
 - [ ] Glossary words (Rule, Source folder) are used in all output.
+- [ ] The test harness points the program's home folder at the sandbox (so the rules file location and a default file land inside the sandbox, never in the real home folder); a test proves a run never touches the real home.

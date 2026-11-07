@@ -1,7 +1,11 @@
 #include "cli.hpp"
 
-#include <algorithm>
 #include <CLI/CLI.hpp>
+
+#include <algorithm>
+#include <ostream>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "version.hpp"

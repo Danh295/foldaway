@@ -52,7 +52,6 @@ TEST(Harness, SandboxIsFreshEmptyIsolatedAndRemovedAfterwards) {
 
     // Running the program inside the sandbox leaves no stray files behind.
     EXPECT_TRUE(std::filesystem::is_empty(first.downloads()));
-    EXPECT_FALSE(std::filesystem::exists(first.database_path()));
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator(first.root()), std::filesystem::directory_iterator()), 1);
   }
   EXPECT_FALSE(std::filesystem::exists(root));

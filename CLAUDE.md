@@ -13,14 +13,15 @@ sanitizer builds. Tickets live in `.scratch/stowaway/issues/`; work them blocker
 Needs CMake 3.28+ and Apple clang (macOS). Dependencies are fetched at pinned revisions on first configure.
 
 ```
-cmake -S . -B build -DSTOWAWAY_SANITIZE=ON      # configure (sanitizers on; drop the flag for a plain build)
-cmake --build build -j 8                         # build
+cmake -S . -B build -DSTOWAWAY_SANITIZE=ON && cmake --build build -j 8   # configure + build (sanitizers on; drop the flag for a plain build)
 ctest --test-dir build --output-on-failure       # run all tests
 ./build/tests/stowaway_tests --gtest_filter='Cli.NoArguments*'   # run one test (or ctest --test-dir build -R NoArguments)
 ```
 
-Tests run the real `stowaway` binary as a separate process through `tests/harness.hpp` (a `Sandbox` gives each test a
-fresh temp Downloads folder and database location). After editing a file within the same second as a build, `touch` it
+Tests run the real `stowaway` binary as a separate process through `tests/harness.hpp`. A `Sandbox` gives each test a
+fresh temp folder with an empty Downloads folder and a database path; the program runs with that folder as its working
+directory but is not yet told those paths, and still sees the real `HOME` (see tickets 02 and 05).
+Sanitizers cover our code, not fetched dependencies. After editing a file within the same second as a build, `touch` it
 or rebuild: make's timestamps can miss the change. CI is `.github/workflows/ci.yml` (macOS, sanitizers on).
 
 ## Project

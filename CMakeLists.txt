@@ -18,14 +18,17 @@ endif()
 
 configure_file(src/version.hpp.in ${CMAKE_BINARY_DIR}/generated/version.hpp @ONLY)
 
+# Strict warnings for our own code only, never for fetched dependencies.
+add_library(stowaway_warnings INTERFACE)
+target_compile_options(stowaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
+
 add_library(stowaway_core STATIC src/cli.cpp)
 target_include_directories(stowaway_core PUBLIC src ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(stowaway_core PUBLIC CLI11::CLI11)
-target_compile_options(stowaway_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(stowaway_core PRIVATE stowaway_warnings)
 
 add_executable(stowaway src/main.cpp)
-target_link_libraries(stowaway PRIVATE stowaway_core)
-target_compile_options(stowaway PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(stowaway PRIVATE stowaway_core stowaway_warnings)
 
 enable_testing()
 add_subdirectory(tests)
