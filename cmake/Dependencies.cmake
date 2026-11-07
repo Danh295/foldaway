@@ -1,0 +1,37 @@
+# Every dependency is fetched at an exact, pinned revision. Update a pin on purpose, never by accident.
+include(FetchContent)
+set(FETCHCONTENT_QUIET ON)
+
+# CLI11 v2.7.2 (annotated tag; this is the commit it points at)
+FetchContent_Declare(CLI11
+  GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
+  GIT_TAG cbd58a3696887b34c70949aef21a71735a0c2ad5)
+
+# toml++ v3.4.0
+FetchContent_Declare(tomlplusplus
+  GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
+  GIT_TAG 30172438cee64926dc41fdd9c11fb3ba5b2ba9de)
+
+# GoogleTest v1.18.0
+FetchContent_Declare(googletest
+  GIT_REPOSITORY https://github.com/google/googletest.git
+  GIT_TAG 063de7e9578f82b369302001269680b4b1553359)
+
+# SQLite 3.54.1 amalgamation, pinned by content hash (past the 2026 WAL-reset fix).
+FetchContent_Declare(sqlite_amalgamation
+  URL https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+  URL_HASH SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+
+set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+set(CLI11_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(CLI11_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(CLI11_PRECOMPILED OFF CACHE BOOL "" FORCE)
+set(CLI11_INSTALL OFF CACHE BOOL "" FORCE)
+
+FetchContent_MakeAvailable(CLI11 tomlplusplus googletest sqlite_amalgamation)
+
+# SQLite is compiled from the bundled source so every Mac and CI runner gets the same version and options.
+add_library(sqlite3 STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
+target_include_directories(sqlite3 PUBLIC ${sqlite_amalgamation_SOURCE_DIR})
+target_compile_definitions(sqlite3 PUBLIC SQLITE_ENABLE_FTS5=1 SQLITE_THREADSAFE=1)

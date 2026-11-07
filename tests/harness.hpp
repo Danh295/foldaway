@@ -1,0 +1,34 @@
+#pragma once
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace harness {
+
+struct Result {
+  int exit_status = -1;  // process exit code, or 128 + signal number if it was killed
+  std::string out;
+  std::string err;
+};
+
+// A throwaway world for one test: an empty Downloads-like folder and a database location that does
+// not exist yet, both inside a fresh temporary directory that is removed when the Sandbox is destroyed.
+class Sandbox {
+ public:
+  Sandbox();
+  ~Sandbox();
+  Sandbox(const Sandbox&) = delete;
+  Sandbox& operator=(const Sandbox&) = delete;
+
+  const std::filesystem::path& root() const { return root_; }
+  std::filesystem::path downloads() const { return root_ / "Downloads"; }
+  std::filesystem::path database_path() const { return root_ / "data" / "stowaway.db"; }
+
+  // Runs the stowaway program as a separate process with the sandbox root as its working directory.
+  Result run(const std::vector<std::string>& args) const;
+
+ private:
+  std::filesystem::path root_;
+};
+
+}  // namespace harness

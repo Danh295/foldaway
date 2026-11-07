@@ -1,0 +1,2 @@
+#pragma once
+#define STOWAWAY_VERSION "@PROJECT_VERSION@"

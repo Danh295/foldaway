@@ -4,8 +4,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Pre-code: design settled, no source or build system yet. Read `GLOSSARY.md`, `docs/adr/`, and
-`docs/research/SYNTHESIS.md` before designing. Add a Commands section once CMake and tests exist.
+Ticket 01 (walking skeleton) is built: a program that prints help and a version, a subprocess test harness, and
+sanitizer builds. Tickets live in `.scratch/stowaway/issues/`; work them blockers-first. Read `GLOSSARY.md`,
+`docs/adr/`, and `docs/research/SYNTHESIS.md` before designing.
+
+## Commands
+
+Needs CMake 3.28+ and Apple clang (macOS). Dependencies are fetched at pinned revisions on first configure.
+
+```
+cmake -S . -B build -DSTOWAWAY_SANITIZE=ON      # configure (sanitizers on; drop the flag for a plain build)
+cmake --build build -j 8                         # build
+ctest --test-dir build --output-on-failure       # run all tests
+./build/tests/stowaway_tests --gtest_filter='Cli.NoArguments*'   # run one test (or ctest --test-dir build -R NoArguments)
+```
+
+Tests run the real `stowaway` binary as a separate process through `tests/harness.hpp` (a `Sandbox` gives each test a
+fresh temp Downloads folder and database location). After editing a file within the same second as a build, `touch` it
+or rebuild: make's timestamps can miss the change. CI is `.github/workflows/ci.yml` (macOS, sanitizers on).
 
 ## Project
 
