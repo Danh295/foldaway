@@ -12,9 +12,16 @@
 - [ ] Running with no arguments prints help; the version command prints a version.
 - [ ] `CLAUDE.md` gains a Commands section (build, run all tests, run one test).
 
-## Review notes (deferred)
+## Review notes
 
-- The harness has no timeout: a hung child would block the suite. Add one (kill the child, report it) when a ticket first risks a hang (06 or 08).
-- Harness failure paths (a failed `pipe`/`fork`, a poll error) can leak descriptors; harden when the harness is next touched.
-- `STOWAWAY_SANITIZE` defaults off; CI turns it on.
-- "The version command" is satisfied by the `--version` flag; add a `version` subcommand only if wanted.
+Fixed after the Codex review (see `docs/reviews/ticket-01-codex-review.md`): UBSan now aborts instead of continuing, an
+outer CTest timeout, GoogleMock no longer built, dependencies private to the core library, SQLite extraction timestamp
+option removed, the checkout action pinned to a commit.
+
+Deferred to a dedicated harness-hardening task, to be done before tickets 06 and 08 depend on the harness:
+- Scoped ownership for pipe descriptors and the child process (leaks on a failed `pipe` or `fork`); check `read`, `poll`,
+  `waitpid`, and `dup2` results instead of treating errors as end of input or success.
+- A deadline that kills and reaps a hung child with its captured output.
+- Clean up the temporary folder if the `Sandbox` constructor throws part-way.
+- Isolation of the program's home folder is tracked in tickets 02 and 05.
+- The "version command" is satisfied by the `--version` flag.

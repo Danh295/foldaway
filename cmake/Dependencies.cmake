@@ -20,10 +20,10 @@ FetchContent_Declare(googletest
 # SQLite 3.54.1 amalgamation, pinned by content hash (past the 2026 WAL-reset fix).
 FetchContent_Declare(sqlite_amalgamation
   URL https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
-  URL_HASH SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  URL_HASH SHA256=0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9)
 
 set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)  # only GoogleTest itself is used
 set(CLI11_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CLI11_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CLI11_PRECOMPILED OFF CACHE BOOL "" FORCE)

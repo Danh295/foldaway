@@ -12,7 +12,8 @@ include(cmake/Dependencies.cmake)
 
 # Sanitizers apply to every target defined below, including tests.
 if(STOWAWAY_SANITIZE)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  # Without -fno-sanitize-recover, UBSan prints an error and keeps going, so a test (and CI) can still pass.
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
@@ -23,9 +24,8 @@ add_library(stowaway_warnings INTERFACE)
 target_compile_options(stowaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
 add_library(stowaway_core STATIC src/cli.cpp)
-target_include_directories(stowaway_core PUBLIC src ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(stowaway_core PUBLIC CLI11::CLI11)
-target_link_libraries(stowaway_core PRIVATE stowaway_warnings)
+target_include_directories(stowaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
+target_link_libraries(stowaway_core PRIVATE CLI11::CLI11 stowaway_warnings)
 
 add_executable(stowaway src/main.cpp)
 target_link_libraries(stowaway PRIVATE stowaway_core stowaway_warnings)

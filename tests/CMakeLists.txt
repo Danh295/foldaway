@@ -6,4 +6,5 @@ target_compile_definitions(stowaway_tests PRIVATE STOWAWAY_BIN="$<TARGET_FILE:st
 add_dependencies(stowaway_tests stowaway)
 
 include(GoogleTest)
-gtest_discover_tests(stowaway_tests)
+# The timeout is an outer safeguard: a hung test fails after 30 s instead of blocking forever.
+gtest_discover_tests(stowaway_tests PROPERTIES TIMEOUT 30)
