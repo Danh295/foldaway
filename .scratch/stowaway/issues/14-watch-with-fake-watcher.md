@@ -1,0 +1,15 @@
+# 14: `watch` loop with a fake Watcher
+
+**What to build:** The user runs `watch` and new files are sorted as they arrive. The Watcher is a real seam with a fake for tests, so this ticket delivers the whole watching behaviour against scripted events, before any real system events.
+
+**Blocked by:** 04 Leave unfinished downloads alone; 08 Recovery after a crashed `run`
+
+**Status:** ready-for-agent
+
+- [ ] Starts the watcher, then does a full scan, queues changes that arrive during the scan, and works through them one at a time under the lock.
+- [ ] Recovery runs first, as in every file-changing command.
+- [ ] An unsettled file is re-checked on a timer; a test shows a file that finishes growing with no further event is still sorted.
+- [ ] A dropped-events or history-invalid event from the fake forces a full scan; a test covers it.
+- [ ] Destination folders produce no work; a sorted file does not trigger itself again.
+- [ ] A second file-changing command while `watch` runs refuses to start with a message that says to stop `watch` first.
+- [ ] Read-only commands work while `watch` is running.
