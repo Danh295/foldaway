@@ -23,9 +23,9 @@ configure_file(src/version.hpp.in ${CMAKE_BINARY_DIR}/generated/version.hpp @ONL
 add_library(stowaway_warnings INTERFACE)
 target_compile_options(stowaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
-add_library(stowaway_core STATIC src/cli.cpp)
+add_library(stowaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/rule_engine.cpp)
 target_include_directories(stowaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
-target_link_libraries(stowaway_core PRIVATE CLI11::CLI11 stowaway_warnings)
+target_link_libraries(stowaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus stowaway_warnings)
 
 add_executable(stowaway src/main.cpp)
 target_link_libraries(stowaway PRIVATE stowaway_core stowaway_warnings)

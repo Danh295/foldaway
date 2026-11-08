@@ -11,7 +11,7 @@ struct Result {
   std::string err;
 };
 
-// A throwaway world for one test: an empty Downloads-like folder and a database location that does
+// A throwaway world for one test: an empty Downloads folder and a database location that does
 // not exist yet, both inside a fresh temporary directory that is removed when the Sandbox is destroyed.
 class Sandbox {
  public:
@@ -23,8 +23,15 @@ class Sandbox {
   const std::filesystem::path& root() const { return root_; }
   std::filesystem::path downloads() const { return root_ / "Downloads"; }
   std::filesystem::path database_path() const { return root_ / "data" / "stowaway.db"; }
+  // The program runs with HOME set to the sandbox root, so "~/Downloads" is downloads() and the rules file
+  // lives at rules_path(). The real home folder is never reachable through the program's own paths.
+  const std::filesystem::path& home() const { return root_; }
+  std::filesystem::path rules_path() const { return root_ / ".config" / "stowaway" / "rules.toml"; }
+  // Writes the rules file (creating its folders) so a test can start from a chosen file.
+  void write_rules(const std::string& text) const;
 
-  // Runs the stowaway program as a separate process with the sandbox root as its working directory.
+  // Runs the stowaway program as a separate process with the sandbox root as its working directory
+  // and as its HOME.
   Result run(const std::vector<std::string>& args) const;
 
  private:

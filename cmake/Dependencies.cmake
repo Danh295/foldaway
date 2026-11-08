@@ -9,6 +9,7 @@ FetchContent_Declare(CLI11
 
 # toml++ v3.4.0
 FetchContent_Declare(tomlplusplus
+  SYSTEM
   GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
   GIT_TAG 30172438cee64926dc41fdd9c11fb3ba5b2ba9de)
 

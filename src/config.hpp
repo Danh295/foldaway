@@ -1,0 +1,35 @@
+#pragma once
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "rule.hpp"
+
+namespace stowaway {
+
+struct RulesFile {
+  std::vector<std::filesystem::path> sources;  // Source folders, "~/" expanded
+  std::vector<Rule> rules;                     // in file order
+};
+
+// One thing wrong with the rules file. line 0 means "no line known".
+struct Problem {
+  int line = 0;
+  std::string rule_name;  // empty when the problem is not about one Rule
+  std::string message;
+};
+
+struct LoadResult {
+  RulesFile file;
+  std::vector<Problem> problems;
+  bool ok() const { return problems.empty(); }
+};
+
+// Reads and checks the rules file, collecting every problem it can find (a TOML syntax error stops the check,
+// because nothing after it can be trusted). Never changes the file.
+LoadResult load_rules_file(const std::filesystem::path& path, const std::filesystem::path& home);
+
+// Writes the default rules file if none exists, never replacing an existing file. Returns true if it created one.
+bool ensure_default_rules_file(const std::filesystem::path& path);
+
+}  // namespace stowaway

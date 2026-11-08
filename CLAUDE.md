@@ -5,7 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Status
 
 Ticket 01 (walking skeleton) is built: a program that prints help and a version, a subprocess test harness, and
-sanitizer builds. Tickets live in `.scratch/stowaway/issues/`; work them blockers-first. Read `GLOSSARY.md`,
+sanitizer builds. Ticket 02 plumbing is built: TOML reading (`src/config.cpp`), `rules check`, a default rules file,
+and the harness HOME override. The RuleEngine body (`src/rule_engine.cpp`) and its unit tests
+(`tests/rule_engine_test.cpp`) are left for the developer to write by hand. Tickets live in `.scratch/stowaway/issues/`; work them blockers-first. Read `GLOSSARY.md`,
 `docs/adr/`, and `docs/research/SYNTHESIS.md` before designing.
 
 ## Commands
@@ -20,7 +22,8 @@ ctest --test-dir build --output-on-failure       # run all tests
 
 Tests run the real `stowaway` binary as a separate process through `tests/harness.hpp`. A `Sandbox` gives each test a
 fresh temp folder with an empty Downloads folder and a database path; the program runs with that folder as its working
-directory but is not yet told those paths, and still sees the real `HOME` (see tickets 02 and 05).
+directory and `HOME` (so `~/Downloads` is the sandbox's Downloads and the rules file is `Sandbox::rules_path()`). It is
+not yet told the database path (see ticket 05).
 Sanitizers cover our code, not fetched dependencies. After editing a file within the same second as a build, `touch` it
 or rebuild: make's timestamps can miss the change. CI is `.github/workflows/ci.yml` (macOS, sanitizers on).
 

@@ -5,10 +5,14 @@
 #include <unistd.h>
 
 #include <array>
+#include <fstream>
 #include <cerrno>
 #include <cstdlib>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
+
+extern char** environ;
 
 namespace harness {
 namespace fs = std::filesystem;
@@ -25,6 +29,11 @@ Sandbox::~Sandbox() {
   fs::remove_all(root_, ignored);
 }
 
+void Sandbox::write_rules(const std::string& text) const {
+  fs::create_directories(rules_path().parent_path());
+  std::ofstream(rules_path(), std::ios::binary) << text;
+}
+
 Result Sandbox::run(const std::vector<std::string>& args) const {
   int out_pipe[2], err_pipe[2];
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) throw std::system_error(errno, std::generic_category(), "pipe");
@@ -35,6 +44,17 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
   for (auto& s : storage) argv.push_back(s.data());
   argv.push_back(nullptr);
 
+  // The child gets a copy of our environment with HOME replaced by the sandbox, built before fork.
+  std::vector<std::string> env_storage;
+  for (char** e = environ; *e; ++e) {
+    if (std::string_view(*e).starts_with("HOME=")) continue;
+    env_storage.emplace_back(*e);
+  }
+  env_storage.push_back("HOME=" + root_.string());
+  std::vector<char*> envp;
+  for (auto& s : env_storage) envp.push_back(s.data());
+  envp.push_back(nullptr);
+
   // fork + chdir + exec rather than posix_spawn: the non-deprecated posix_spawn way to set the working
   // directory only exists on the newest macOS, and CI runners are older.
   pid_t pid = fork();
@@ -44,7 +64,7 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
     dup2(err_pipe[1], STDERR_FILENO);
     for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1]}) close(fd);
     if (chdir(root_.c_str()) != 0) _exit(126);
-    execv(STOWAWAY_BIN, argv.data());
+    execve(STOWAWAY_BIN, argv.data(), envp.data());
     _exit(127);
   }
   close(out_pipe[1]);

@@ -1,0 +1,34 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace stowaway {
+
+// One Rule from the rules file, already checked by Config. What Config guarantees to the RuleEngine:
+//  - extensions are lowercase with no leading dot (matching a file's own name is the RuleEngine's job);
+//  - destination is absolute, with "~/" already expanded and no ".." component;
+//  - sizes and age are not negative, and min_size_bytes <= max_size_bytes when both are given;
+//  - a Rule with no conditions at all is allowed and matches every file.
+struct Rule {
+  std::string name;
+  std::filesystem::path destination;
+  std::vector<std::string> extensions;      // empty = no extension condition; otherwise any one of these
+  std::optional<std::string> name_glob;     // matched against the file's name
+  std::optional<std::uint64_t> min_size_bytes;
+  std::optional<std::uint64_t> max_size_bytes;
+  std::optional<std::int64_t> min_age_days;  // age is measured from the modified date
+  int line = 0;                              // line of the [[rule]] in the rules file
+};
+
+// What the RuleEngine is told about one file. No path and no disk access: values only.
+struct FileDetails {
+  std::string name;  // the file's name inside the Source folder, e.g. "report.final.pdf"
+  std::uint64_t size_bytes = 0;
+  std::chrono::system_clock::time_point modified;
+};
+
+}  // namespace stowaway
