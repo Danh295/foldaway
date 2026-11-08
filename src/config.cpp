@@ -31,7 +31,7 @@ sources = ["~/Downloads"]
 #   name            required, and must be different for every Rule
 #   destination     required: an absolute path, or one starting with "~/"; ".." is not allowed
 #   extensions      optional: a file matches if its extension is any one of these (no dot, any letter case)
-#   name_glob       optional: a name pattern such as "*invoice*" (a "name glob"), matched against the file name
+#   name_glob       optional: a name glob such as "*invoice*", matched against the file name
 #   min_size_bytes  optional: the file is at least this big
 #   max_size_bytes  optional: the file is at most this big
 #   min_age_days    optional: days since the file's modified date (not when it was downloaded)

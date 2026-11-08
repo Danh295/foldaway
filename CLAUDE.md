@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Ticket 01 (walking skeleton) is built: a program that prints help and a version, a subprocess test harness, and
 sanitizer builds. Ticket 02 plumbing is built: TOML reading (`src/config.cpp`), `rules check`, a default rules file,
 and the harness HOME override. The RuleEngine body (`src/rule_engine.cpp`) and its unit tests
-(`tests/rule_engine_test.cpp`) are left for the developer to write by hand. Tickets live in `.scratch/stowaway/issues/`; work them blockers-first. Read `GLOSSARY.md`,
-`docs/adr/`, and `docs/research/SYNTHESIS.md` before designing.
+(`tests/rule_engine_test.cpp`) are left for the developer to write by hand. Tickets live in
+`.scratch/stowaway/issues/`; work them blockers-first. Read `GLOSSARY.md`, `docs/adr/`, and `docs/research/SYNTHESIS.md` before designing.
 
 ## Commands
 
