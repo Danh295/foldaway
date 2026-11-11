@@ -173,7 +173,7 @@ TEST(RulesCheck, NeverTouchesTheRealHomeFolder) {
   // The sandbox points HOME at itself. The real home is found from the account database, which ignores HOME.
   const passwd* pw = getpwuid(getuid());
   ASSERT_NE(pw, nullptr);
-  const std::filesystem::path real_config = std::filesystem::path(pw->pw_dir) / ".config" / "stowaway";
+  const std::filesystem::path real_config = std::filesystem::path(pw->pw_dir) / ".config" / "tidemark";
   auto snapshot = [&] {
     std::error_code ec;
     bool exists = std::filesystem::exists(real_config, ec);

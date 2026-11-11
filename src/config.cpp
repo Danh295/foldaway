@@ -17,12 +17,12 @@
 
 #include "paths.hpp"
 
-namespace stowaway {
+namespace tidemark {
 namespace {
 
-constexpr const char* kDefaultRules = R"(# Stowaway rules. Check this file any time with: stowaway rules check
+constexpr const char* kDefaultRules = R"(# Tidemark rules. Check this file any time with: tidemark rules check
 #
-# Source folders: the folders Stowaway sorts. Only files directly inside them are considered.
+# Source folders: the folders Tidemark sorts. Only files directly inside them are considered.
 # If you leave this out, it is ["~/Downloads"].
 sources = ["~/Downloads"]
 
@@ -284,4 +284,4 @@ bool ensure_default_rules_file(const std::filesystem::path& path) {
   return true;
 }
 
-}  // namespace stowaway
+}  // namespace tidemark

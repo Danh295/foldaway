@@ -1,6 +1,6 @@
-# Stowaway vs the file features built into macOS
+# Tidemark vs the file features built into macOS
 
-Date: 2026-11-09. Question: macOS already has Smart Folders and similar tools, so is Stowaway still worth building?
+Date: 2026-11-09. Question: macOS already has Smart Folders and similar tools, so is Tidemark still worth building?
 Method: three Haiku agents, one per feature, using Apple's own pages only. **Caveat:** I re-opened only the Shortcuts
 macOS 26 page myself. Every other fact is "reported by the agent". Items the agents could not confirm on an Apple page
 stay marked UNVERIFIED. Statements marked *(judgement)* are mine, not Apple's.
@@ -26,7 +26,7 @@ stay marked UNVERIFIED. Statements marked *(judgement)* are mine, not Apple's.
 
 ## Capability table
 
-| Claim | Smart Folders | Stacks / Sort By | Folder Actions | Stowaway (spec) |
+| Claim | Smart Folders | Stacks / Sort By | Folder Actions | Tidemark (spec) |
 |---|---|---|---|---|
 | Moves files by rules | No (inferred) | No | Only if you script it | Yes |
 | Explains every move | Nothing is moved | Nothing is moved | No | Yes (`why`, dry run) |
@@ -36,13 +36,13 @@ stay marked UNVERIFIED. Statements marked *(judgement)* are mine, not Apple's.
 | Searches by old path | No [S4] | No | No, the handler only gets new items [F2] | Yes |
 | Skips unfinished downloads | UNVERIFIED | Not applicable | No, "wait" is left to you [F1] | Yes |
 
-"No" for Folder Actions means no feature is documented. The Stowaway column is the spec: only `rules check` is built
+"No" for Folder Actions means no feature is documented. The Tidemark column is the spec: only `rules check` is built
 so far.
 
-## Q1. Where does Stowaway still add value?
+## Q1. Where does Tidemark still add value?
 
 *(judgement)* All six claims hold against these three built-ins. Two never move files, and the third leaves every safety
-property to a script the user writes. Stowaway's value is the six together: explain, undo, history, crash recovery,
+property to a script the user writes. Tidemark's value is the six together: explain, undo, history, crash recovery,
 search by old path, and waiting for downloads, each with a test.
 
 They are not the real competitors, though. SYNTHESIS already lists Hazel 6 (rules and undo) and Desktop Janitor (watch,

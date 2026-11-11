@@ -5,7 +5,7 @@
 
 #include <cstdlib>
 
-namespace stowaway {
+namespace tidemark {
 
 std::filesystem::path home_folder() {
   if (const char* env = std::getenv("HOME"); env && *env) return env;
@@ -14,7 +14,7 @@ std::filesystem::path home_folder() {
 }
 
 std::filesystem::path rules_file_path(const std::filesystem::path& home) {
-  return home / ".config" / "stowaway" / "rules.toml";
+  return home / ".config" / "tidemark" / "rules.toml";
 }
 
 std::string expand_home(const std::string& text, const std::filesystem::path& home) {
@@ -23,4 +23,4 @@ std::string expand_home(const std::string& text, const std::filesystem::path& ho
   return text;
 }
 
-}  // namespace stowaway
+}  // namespace tidemark

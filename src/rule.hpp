@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace stowaway {
+namespace tidemark {
 
 // One Rule from the rules file, already checked by Config. What Config guarantees to the RuleEngine:
 //  - extensions are lowercase with no leading dot (matching a file's own name is the RuleEngine's job);
@@ -31,4 +31,4 @@ struct FileDetails {
   std::chrono::system_clock::time_point modified;
 };
 
-}  // namespace stowaway
+}  // namespace tidemark

@@ -5,7 +5,7 @@
 
 #include "rule.hpp"
 
-namespace stowaway {
+namespace tidemark {
 
 struct RulesFile {
   std::vector<std::filesystem::path> sources;  // Source folders, "~/" expanded
@@ -32,4 +32,4 @@ LoadResult load_rules_file(const std::filesystem::path& path, const std::filesys
 // Writes the default rules file if none exists, never replacing an existing file. Returns true if it created one.
 bool ensure_default_rules_file(const std::filesystem::path& path);
 
-}  // namespace stowaway
+}  // namespace tidemark

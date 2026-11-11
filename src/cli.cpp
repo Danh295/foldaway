@@ -14,7 +14,7 @@
 #include "paths.hpp"
 #include "version.hpp"
 
-namespace stowaway {
+namespace tidemark {
 namespace {
 
 // `rules check`: make sure a rules file exists, then report whether it is valid. Returns the exit status.
@@ -50,8 +50,8 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
 }  // namespace
 
 int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& err) {
-  CLI::App app{"Stowaway: sorts your files by your rules, and remembers every move.", "stowaway"};
-  app.set_version_flag("--version", std::string("stowaway ") + STOWAWAY_VERSION);
+  CLI::App app{"Tidemark: sorts your files by your rules, and remembers every move.", "tidemark"};
+  app.set_version_flag("--version", std::string("tidemark ") + TIDEMARK_VERSION);
 
   int status = 0;
   const std::filesystem::path home = home_folder();
@@ -77,4 +77,4 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   return status;
 }
 
-}  // namespace stowaway
+}  // namespace tidemark

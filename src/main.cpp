@@ -6,5 +6,5 @@
 
 int main(int argc, char** argv) {
   std::vector<std::string> args(argv, argv + argc);
-  return stowaway::run_cli(args, std::cout, std::cerr);
+  return tidemark::run_cli(args, std::cout, std::cerr);
 }

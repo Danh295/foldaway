@@ -9,19 +9,19 @@ terminal-comfortable Mac users first, interviewers second. Ticket 01 (walking sk
 sanitizer builds. Ticket 02 plumbing is built: TOML reading (`src/config.cpp`), `rules check`, a default rules file,
 and the harness HOME override. The RuleEngine body (`src/rule_engine.cpp`) and its unit tests
 (`tests/rule_engine_test.cpp`) are left for the developer to write by hand. Tickets live in
-`.scratch/stowaway/issues/`; work them blockers-first. Read `GLOSSARY.md`, `docs/adr/`, and `docs/research/SYNTHESIS.md` before designing.
+`.scratch/tidemark/issues/`; work them blockers-first. Read `GLOSSARY.md`, `docs/adr/`, and `docs/research/SYNTHESIS.md` before designing.
 
 ## Commands
 
 Needs CMake 3.28+ and Apple clang (macOS). Dependencies are fetched at pinned revisions on first configure.
 
 ```
-cmake -S . -B build -DSTOWAWAY_SANITIZE=ON && cmake --build build -j 8   # configure + build (sanitizers on; drop the flag for a plain build)
+cmake -S . -B build -DTIDEMARK_SANITIZE=ON && cmake --build build -j 8   # configure + build (sanitizers on; drop the flag for a plain build)
 ctest --test-dir build --output-on-failure       # run all tests
-./build/tests/stowaway_tests --gtest_filter='Cli.NoArguments*'   # run one test (or ctest --test-dir build -R NoArguments)
+./build/tests/tidemark_tests --gtest_filter='Cli.NoArguments*'   # run one test (or ctest --test-dir build -R NoArguments)
 ```
 
-Tests run the real `stowaway` binary as a separate process through `tests/harness.hpp`. A `Sandbox` gives each test a
+Tests run the real `tidemark` binary as a separate process through `tests/harness.hpp`. A `Sandbox` gives each test a
 fresh temp folder with an empty Downloads folder and a database path; the program runs with that folder as its working
 directory and `HOME` (so `~/Downloads` is the sandbox's Downloads and the rules file is `Sandbox::rules_path()`). It is
 not yet told the database path (see ticket 05).
@@ -41,8 +41,8 @@ Planned modules: Cli; Config; Planner (deep: scan, readiness, RuleEngine, collis
 that changes files; owns the whole intent-record move protocol, reused by undo and recovery); Journal; Index; Database
 (the only module touching SQLite; also holds the saved watcher position); Filesystem (real seam: real adapter plus a
 test-build fault-injecting adapter); Watcher (real seam: FSEventsWatcher plus FakeWatcher). Rules at
-`~/.config/tidemark/rules.toml`; database under `~/Library/Application Support/Stowaway/`. The spec is
-`.scratch/stowaway/spec.md`.
+`~/.config/tidemark/rules.toml`; database under `~/Library/Application Support/Tidemark/`. The spec is
+`.scratch/tidemark/spec.md`.
 
 Milestones: M1 rules and predicted dry run; M2 journaled move and undo (then show it to 2-3 real users, ticket 18);
 M3 crash recovery with crash-point tests; M4 watch (fake watcher, then FSEvents); M5 why, review, search; M6 Homebrew

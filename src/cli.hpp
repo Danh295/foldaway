@@ -3,9 +3,9 @@
 #include <span>
 #include <string>
 
-namespace stowaway {
+namespace tidemark {
 
 // Runs the command line with the given arguments (argv[0] first) and returns the exit status.
 int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& err);
 
-}  // namespace stowaway
+}  // namespace tidemark

@@ -4,7 +4,7 @@
 
 #include "rule.hpp"
 
-namespace stowaway {
+namespace tidemark {
 
 // The RuleEngine: pure. File details in, the matching Rule (or nullptr for no match) out. It never touches the
 // disk and never reads the clock: `now` is passed in so tests can fix it.
@@ -19,4 +19,4 @@ namespace stowaway {
 const Rule* first_matching_rule(const FileDetails& file, std::span<const Rule> rules,
                                 std::chrono::system_clock::time_point now);
 
-}  // namespace stowaway
+}  // namespace tidemark
