@@ -1,4 +1,4 @@
-# Stowaway
+# Tidemark
 
 A macOS command-line sorter that moves new files from watched folders into destination folders by user-written rules, remembers every move, and can explain, search, and undo them.
 
@@ -58,4 +58,4 @@ _Avoid_: Time travel, version history
 
 **Checkpoint**:
 The saved position in the system's folder-change stream, from which a restarted watcher catches up.
-_Avoid_: Cursor, bookmark
+_Avoid_: Cursor, bookmark, tidemark (the product name; never use it for this)

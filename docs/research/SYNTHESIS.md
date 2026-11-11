@@ -4,6 +4,10 @@ Date: 2026-11-06. Inputs: `01-prior-art.md`, `02-community-friction.md`, `03-sta
 (written by four Codex research agents; each cites its sources, and uncertain claims are marked UNVERIFIED).
 Constraint: C++20 fixed, about 25 hours, macOS first, teaching-heavy, systems-role portfolio.
 Input for `/grill-with-docs`. Nothing here is decided yet.
+Later additions: `05-macos-builtins.md` (2026-11-09) compares the project with Smart Folders, Folder Actions and Stacks.
+`06-differentiation.md` (2026-11-11) adds Windows, Linux and third-party crash-recovery findings and states the point of
+difference. **Decided 2026-11-11 (ADR 0004):** real users first, "leave it running" headline, `watch` and Homebrew in the
+core, about 60 hours, renamed Tidemark. Where this file says Stowaway, read Tidemark.
 
 **Caveat:** I read all four files for consistency across agents but did not re-open the cited URLs. Treat every cited
 fact as "reported by the agent". Scores and hour estimates in file 04 are the agent's judgment, not measurements.
@@ -14,6 +18,9 @@ fact as "reported by the agent". Scores and hour estimates in file 04 are the ag
   Desktop Janitor, Attic, AutoShelf).
 - **Close stack competitors:** AI File Sorter is also C++20 + SQLite and runs on macOS, but is Qt/AI-driven.
   Desktop Janitor already combines watch, download-stability checks, a SQLite move ledger, and undo (Python, maturity unknown).
+- **macOS built-ins** (file 05): Smart Folders and Stacks never move files, and Folder Actions leave undo, history,
+  recovery and download checks to the user's own script. Shortcuts on macOS 26 adds a "files added to a folder" trigger,
+  not researched in depth. Conclusion there: keep M1-M4, no pivot.
 - A watch mode in a rules-based CLI is a real gap only against `organize` (open request since 2018). Maid and Hazel already watch.
 - Duplicate finding is well covered (Czkawka, fclones, organize). Local AI, content rules, MCP, and learned rules are
   already occupied.

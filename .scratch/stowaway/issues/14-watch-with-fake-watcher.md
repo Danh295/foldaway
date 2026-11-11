@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+_Core since ADR 0004 (the headline is "leave it running"). Plan this after the user session in ticket 18._
+
 - [ ] Starts the watcher, then does a full scan, queues changes that arrive during the scan, and works through them one at a time under the lock.
 - [ ] Recovery runs first, as in every file-changing command.
 - [ ] An unsettled file is re-checked on a timer; a test shows a file that finishes growing with no further event is still sorted.

@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+_Stretch since ADR 0004: do it only if time remains after the core (tickets 13, 17 and 18)._
+
 - [ ] A repeatable benchmark creates a folder of 100,000 small files and measures a full scan and a catch-up from a saved position, with machine, disk, build type, and cache state recorded.
 - [ ] The saved position is stored per disk, written only after the matching state is committed and only past files that are settled and handled; unsettled files are never skipped past (a test covers this).
 - [ ] If the rule is met, replay is enabled by default with the full scan as the fallback for any untrustworthy history; if not, replay is removed or left disabled.
