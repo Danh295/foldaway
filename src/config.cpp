@@ -17,12 +17,12 @@
 
 #include "paths.hpp"
 
-namespace tidemark {
+namespace foldaway {
 namespace {
 
-constexpr const char* kDefaultRules = R"(# Tidemark rules. Check this file any time with: tidemark rules check
+constexpr const char* kDefaultRules = R"(# Foldaway rules. Check this file any time with: foldaway rules check
 #
-# Source folders: the folders Tidemark sorts. Only files directly inside them are considered.
+# Source folders: the folders Foldaway sorts. Only files directly inside them are considered.
 # If you leave this out, it is ["~/Downloads"].
 sources = ["~/Downloads"]
 
@@ -284,4 +284,4 @@ bool ensure_default_rules_file(const std::filesystem::path& path) {
   return true;
 }
 
-}  // namespace tidemark
+}  // namespace foldaway

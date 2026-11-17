@@ -4,7 +4,7 @@
 
 **Blocked by:** 14 `watch` loop with a fake Watcher
 
-**Status:** ready-for-agent
+**Status:** stretch (ADR 0005: the first release uses the 30-minute timer; build only if users ask for faster moves)
 
 - [ ] File-level events are coalesced; the callback only enqueues paths; the stream is stopped and released cleanly on exit (verified by the sanitizer run).
 - [ ] A smoke test creates real files in a temp folder and sees them sorted; it tolerates event delay.

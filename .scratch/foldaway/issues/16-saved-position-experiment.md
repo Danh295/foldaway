@@ -4,7 +4,7 @@
 
 **Blocked by:** 15 Real FSEvents adapter
 
-**Status:** ready-for-agent
+**Status:** stretch (ADR 0005: the first release uses the 30-minute timer; build only if users ask for faster moves)
 
 _Stretch since ADR 0004: do it only if time remains after the core (tickets 13, 17 and 18)._
 

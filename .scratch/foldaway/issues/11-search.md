@@ -7,7 +7,7 @@
 **Status:** ready-for-agent
 
 - [ ] Names and paths are normalized to one Unicode form before indexing and before querying, so accented names match regardless of how the disk stored them.
-- [ ] Results show current path, original path, rule, and run, and print a notice that they reflect what Tidemark last saw.
+- [ ] Results show current path, original path, rule, and run, and print a notice that they reflect what Foldaway last saw.
 - [ ] User input is treated as plain text (no search-syntax surprises); a query with punctuation or quotes does not error.
 - [ ] The index is updated in the same transaction as the Move records.
 - [ ] Tests cover: found by original name after a move, found by counter name, accented names, no results, and quote characters in the query.

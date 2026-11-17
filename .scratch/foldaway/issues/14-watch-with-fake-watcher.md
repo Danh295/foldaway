@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 Leave unfinished downloads alone; 08 Recovery after a crashed `run`
 
-**Status:** ready-for-agent
+**Status:** stretch (ADR 0005: the first release uses the 30-minute timer; build only if users ask for faster moves)
 
 _Core since ADR 0004 (the headline is "leave it running"). Plan this after the user session in ticket 18._
 

@@ -18,7 +18,7 @@ namespace harness {
 namespace fs = std::filesystem;
 
 Sandbox::Sandbox() {
-  std::string pattern = (fs::temp_directory_path() / "tidemark-test-XXXXXX").string();
+  std::string pattern = (fs::temp_directory_path() / "foldaway-test-XXXXXX").string();
   if (!mkdtemp(pattern.data())) throw std::system_error(errno, std::generic_category(), "mkdtemp");
   root_ = fs::canonical(pattern);
   fs::create_directory(downloads());
@@ -38,7 +38,7 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
   int out_pipe[2], err_pipe[2];
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) throw std::system_error(errno, std::generic_category(), "pipe");
 
-  std::vector<std::string> storage{TIDEMARK_BIN};
+  std::vector<std::string> storage{FOLDAWAY_BIN};
   storage.insert(storage.end(), args.begin(), args.end());
   std::vector<char*> argv;
   for (auto& s : storage) argv.push_back(s.data());
@@ -64,7 +64,7 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
     dup2(err_pipe[1], STDERR_FILENO);
     for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1]}) close(fd);
     if (chdir(root_.c_str()) != 0) _exit(126);
-    execve(TIDEMARK_BIN, argv.data(), envp.data());
+    execve(FOLDAWAY_BIN, argv.data(), envp.data());
     _exit(127);
   }
   close(out_pipe[1]);

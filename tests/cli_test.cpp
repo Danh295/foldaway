@@ -10,7 +10,7 @@ TEST(Cli, VersionFlagPrintsNameAndVersion) {
   auto result = sandbox.run({"--version"});
 
   EXPECT_EQ(result.exit_status, 0);
-  EXPECT_TRUE(std::regex_match(result.out, std::regex(R"(tidemark \d+\.\d+\.\d+\n)"))) << result.out;
+  EXPECT_TRUE(std::regex_match(result.out, std::regex(R"(foldaway \d+\.\d+\.\d+\n)"))) << result.out;
   EXPECT_EQ(result.err, "");
 }
 
@@ -20,7 +20,7 @@ TEST(Cli, NoArgumentsPrintsHelpAndSucceeds) {
   auto result = sandbox.run({});
 
   EXPECT_EQ(result.exit_status, 0);
-  EXPECT_NE(result.out.find("tidemark"), std::string::npos) << result.out;
+  EXPECT_NE(result.out.find("foldaway"), std::string::npos) << result.out;
   EXPECT_NE(result.out.find("--help"), std::string::npos) << result.out;
   EXPECT_NE(result.out.find("--version"), std::string::npos) << result.out;
   EXPECT_EQ(result.err, "");

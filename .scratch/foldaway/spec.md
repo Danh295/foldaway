@@ -1,6 +1,6 @@
 Status: ready-for-agent
 
-# Tidemark: a sorter you can leave running
+# Foldaway: a sorter you can leave running
 
 Headline: the Downloads sorter you can leave running. It waits for downloads, tells you why it moved each file, and can undo any run, even after a crash. First audience: terminal-comfortable Mac users; interviewers second (ADR 0004). Where it differs from other tools: `docs/research/06-differentiation.md`.
 
@@ -10,7 +10,7 @@ A person's Downloads folder fills with files they have to sort by hand. Existing
 
 ## Solution
 
-Tidemark is a macOS command-line sorter. The user writes rules in a small config file; Tidemark moves files from their source folders into destination folders by those rules. A dry run predicts every decision before anything happens, and every real move is recorded. A run can be undone. If the program stops mid-run, the next start works out exactly what happened and finishes the record or flags it for a human. Every file can be found by its current or any earlier path. A watcher keeps sorting new arrivals. Tidemark never deletes and never overwrites.
+Foldaway is a macOS command-line sorter. The user writes rules in a small config file; Foldaway moves files from their source folders into destination folders by those rules. A dry run predicts every decision before anything happens, and every real move is recorded. A run can be undone. If the program stops mid-run, the next start works out exactly what happened and finishes the record or flags it for a human. Every file can be found by its current or any earlier path. A watcher keeps sorting new arrivals. Foldaway never deletes and never overwrites.
 
 ## Commands
 
@@ -45,7 +45,7 @@ Tidemark is a macOS command-line sorter. The user writes rules in a small config
 19. As a user, I want files still being downloaded (`.crdownload`, `.part`, `.download`, or still changing) left alone, so that I never get half a file.
 20. As a user, I want a file to be re-checked immediately before it is moved, so that a file that started changing after planning is skipped.
 21. As a user, I want the settle timing and the list of partial-download suffixes to be configurable, so that I can tune them for my browser.
-22. As a user, I want a file whose move would cross to a different disk skipped with a clear reason, so that Tidemark never has to copy and delete.
+22. As a user, I want a file whose move would cross to a different disk skipped with a clear reason, so that Foldaway never has to copy and delete.
 23. As a user, I want every move recorded with its original path, destination path, rule, run, and time, so that nothing happens without a trace.
 24. As a user, I want the record of a move saved before the file is touched, so that a crash can never leave a move unrecorded.
 25. As a user, I want `undo` to put the files of my last sort run back, including a run that was interrupted, so that I can recover from a wrong rule or a crash.
@@ -56,10 +56,10 @@ Tidemark is a macOS command-line sorter. The user writes rules in a small config
 30. As a user, I want recovery to run first in every command that changes files, so that I never start new work on top of an unfinished run.
 31. As a user, I want a move that was only planned, whose file is still at the original path and unchanged, to be marked failed as interrupted and planned again by the next scan, so that nothing is retried blindly under changed rules.
 32. As a user, I want a planned move whose file is already at the destination and unchanged to be marked done, so that nothing is moved twice.
-33. As a user, I want any move whose outcome cannot be determined to be marked needs-review with nothing changed, so that Tidemark never guesses with my files.
+33. As a user, I want any move whose outcome cannot be determined to be marked needs-review with nothing changed, so that Foldaway never guesses with my files.
 34. As a user, I want `review` to list moves that need review and let me mark one resolved without touching files, so that I can close it after dealing with it myself.
 35. As a user, I want `search` to find a file by its current or original name or path, normalized so that accented names match, so that I can find it after it was moved.
-36. As a user, I want search results to show current path, original path, rule, and run, and to say that they reflect what Tidemark last saw, so that I am not misled after I move files myself.
+36. As a user, I want search results to show current path, original path, rule, and run, and to say that they reflect what Foldaway last saw, so that I am not misled after I move files myself.
 37. As a user, I want `why` to tell me which rule moved a file or why it was left alone, so that I can trust or fix a rule.
 38. As a user, I want a `watch` command that sorts new files as they arrive, so that I do not have to run the sorter by hand.
 39. As a user, I want `watch` to do a full scan when it starts, so that files that arrived while it was off are handled.
@@ -79,7 +79,7 @@ Tidemark is a macOS command-line sorter. The user writes rules in a small config
 ## Implementation Decisions
 
 - **Language and build:** C++20, object-oriented, CMake. Dependencies (TOML parser, command-line parser, test framework) are fetched by CMake pinned to exact commits. SQLite is bundled as source at a version at or past the 2026 WAL-reset fix; at startup the program verifies full-text search is available and refuses to run otherwise.
-- **Locations:** rules at `~/.config/tidemark/rules.toml`; the database under `~/Library/Application Support/Tidemark/`.
+- **Locations:** rules at `~/.config/foldaway/rules.toml`; the database under `~/Library/Application Support/Foldaway/`.
 - **Modules:**
   - **Cli:** parses commands and prints results.
   - **Config:** sources and rules from TOML.
@@ -105,7 +105,7 @@ Tidemark is a macOS command-line sorter. The user writes rules in a small config
 - **Saved position (stretch experiment):** the watcher may persist its event position only after the matching state is committed and only past files that are settled and handled. Decision rule fixed in advance: replay ships only if it is at least five times faster than a full scan at 100,000 files; otherwise the full scan stays and the measurement is published as the result.
 - **Permissions:** access denied on a source is reported with the path and where to fix it in System Settings; never reported as an empty folder.
 - **Concurrency:** a lock allows one file-changing command at a time; others refuse to start with a message. Read-only commands (`search`, `why`, `review` listing) work while `watch` runs.
-- **Search:** filename and path search, current and original, NFC-normalized; user input is quoted so it is plain text; the default word-based tokenizer; document contents are not indexed; results state they reflect what Tidemark last saw.
+- **Search:** filename and path search, current and original, NFC-normalized; user input is quoted so it is plain text; the default word-based tokenizer; document contents are not indexed; results state they reflect what Foldaway last saw.
 - **Positioning (ADR 0003):** the differentiators are the predicted-then-recorded moves, crash recovery, search by old path, and an unattended watcher that does not lose files, each demonstrated by tests; no AI, no unmeasured speed claims.
 
 ## Testing Decisions
@@ -133,6 +133,6 @@ Tidemark is a macOS command-line sorter. The user writes rules in a small config
 
 - Settled design record: `GLOSSARY.md`, `docs/adr/0001` to `0003`, `docs/research/SYNTHESIS.md` and the four research files it summarises. Hour figures are research-agent estimates, not measurements.
 - Milestones as tracer bullets (ADR 0004): M1 rules and predicted dry run; M2 journaled move and undo; M3 crash recovery; M4 `watch` (fake watcher, then real FSEvents); M5 `why`, `review`, `search`; M6 Homebrew tap, `brew services` recipe, README. M1 to M6 are the shippable product, in about 60 hours. After M2, show `run --dry-run` and `undo` to 2-3 terminal Mac users before building `watch`. Stretch: the saved-position experiment, `dupes`, shell completion. Re-estimate the remaining hours after M3, since M2 is the most under-estimated.
-- The project was first called Stowaway, which clashes with a well-known penetration-testing proxy; it was renamed Tidemark (ADR 0004). License: MIT.
+- The project was first called Stowaway, which clashes with a well-known penetration-testing proxy; it was renamed Foldaway (ADR 0004). License: MIT.
 - Stretch goals, cut first: the saved-position experiment, `dupes` (report only), shell completion, pattern-based rename rules.
 - Teaching: the developer writes the rule matcher, the SQL, and the tests by hand; the watcher plumbing is built together with explanation. A short lesson precedes each milestone. Tickets must not be derived from a learning-only goal.
