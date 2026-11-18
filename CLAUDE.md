@@ -6,9 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Direction (ADR 0005, `docs/research/07-friction-and-ux.md`): foldaway is a quick 1-2 month project for terminal-comfortable
 Mac users (first developers and CS students). Claude writes all the code, including the rule matcher; the user asks
-questions to understand C++ and SQL as it goes. Ticket 01 (walking skeleton) is built. Ticket 02 plumbing is built:
-TOML reading (`src/config.cpp`), `rules check`, a default rules file, and the harness HOME override. Still to do for
-02: the RuleEngine body (`src/rule_engine.cpp`) and its unit tests (`tests/rule_engine_test.cpp`). Tickets live in
+questions to understand C++ and SQL as it goes. Ticket 01 (walking skeleton) and ticket 02 (TOML reading in
+`src/config.cpp`, `rules check`, a default rules file, the harness HOME override, and the RuleEngine in
+`src/rule_engine.cpp` with its unit tests) are built. Tickets 03-18 predate ADR 0005 and need rewriting. Tickets live in
 `.scratch/foldaway/issues/`; work them blockers-first. Read `GLOSSARY.md`, `docs/adr/`, and
 `docs/research/SYNTHESIS.md` before designing.
 

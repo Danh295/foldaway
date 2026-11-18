@@ -11,11 +11,12 @@ namespace foldaway {
 //
 // The first Rule in file order whose conditions all hold wins; ties are decided only by order.
 //
-// Decisions that are yours to make and test (see ticket 02):
-//  - are the size and age boundaries inclusive or exclusive?
-//  - what is the "extension" of ".bashrc" or "archive.tar.gz", and is matching case-insensitive?
-//  - which glob function (fnmatch(3) is available), and is the name glob case-sensitive?
-//  - is a "day" exactly 24 hours?
+// Decisions, each pinned by a test in tests/rule_engine_test.cpp:
+//  - size and age bounds are inclusive; a file modified in the future is never old enough;
+//  - a day is exactly 24 hours;
+//  - the extension is the text after the last dot ("archive.tar.gz" is "gz"); a leading dot (".bashrc") or a
+//    trailing dot ("notes.") gives no extension; extension matching ignores case;
+//  - the name glob uses fnmatch(3) on the whole name, ignores case, and "*" also matches a leading dot.
 const Rule* first_matching_rule(const FileDetails& file, std::span<const Rule> rules,
                                 std::chrono::system_clock::time_point now);
 

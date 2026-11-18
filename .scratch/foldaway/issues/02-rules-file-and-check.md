@@ -1,6 +1,6 @@
 # 02: Rules file and `rules check`
 
-**What to build:** A user can write named sorting rules in a TOML file and run `rules check` to learn whether the file is valid. The first matching rule wins. A default rules file is created if none exists. The pure rule matching is hand-written by the developer, as a learning goal, and tested directly.
+**What to build:** A user can write named sorting rules in a TOML file and run `rules check` to learn whether the file is valid. The first matching rule wins. A default rules file is created if none exists. The pure rule matching is tested directly.
 
 **Blocked by:** 01 Walking skeleton
 
