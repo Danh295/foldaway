@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -165,6 +167,12 @@ TEST(RuleEngine, AFileModifiedInTheFutureIsNotOldEnough) {
   Rule rule = make_rule("old");
   rule.min_age_days = 1;
   EXPECT_EQ(winner(make_file("f", 0, hours(-5)), {rule}), "<none>");
+}
+
+TEST(RuleEngine, AnAbsurdlyLargeMinAgeNeverMatchesAndDoesNotOverflow) {
+  Rule rule = make_rule("never");
+  rule.min_age_days = std::numeric_limits<std::int64_t>::max();
+  EXPECT_EQ(winner(make_file("f", 0, hours(24 * 365 * 40)), {rule}), "<none>");
 }
 
 TEST(RuleEngine, EveryConditionOfARuleMustHold) {

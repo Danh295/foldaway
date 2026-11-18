@@ -4,6 +4,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <ratio>
 #include <string>
 
 namespace foldaway {
@@ -43,10 +46,14 @@ bool size_matches(const Rule& rule, const FileDetails& file) {
 }
 
 // Age is `now` minus the modified date. A day is exactly 24 hours and the bound is inclusive. A file modified in
-// the future has a negative age, so it is never old enough.
+// the future has a negative age, so it is never old enough. Whole days are counted by dividing, not by multiplying
+// the limit by 24 hours, because Config allows any non-negative number of days and the product could overflow.
 bool age_matches(const Rule& rule, const FileDetails& file, std::chrono::system_clock::time_point now) {
   if (!rule.min_age_days) return true;
-  return now - file.modified >= std::chrono::hours(24) * *rule.min_age_days;
+  const auto age = now - file.modified;
+  if (age < age.zero()) return false;
+  constexpr std::chrono::duration<std::int64_t, std::ratio<24 * 3600>> one_day{1};
+  return age / one_day >= *rule.min_age_days;
 }
 
 }  // namespace
