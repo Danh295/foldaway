@@ -11,7 +11,7 @@ merged; kept as a primary source). Tags: CONFIRMED = observed in this prototype;
 - CONFIRMED: no file in `~/Downloads` has `kMDItemLastUsedDate` (`mdfind` count 0). Files opened with Preview and
   `open` still showed null. New files were not Spotlight-indexed at all within about a minute.
 - UNVERIFIED: a file downloaded by a browser (the sandbox had no network). Expect the same attribute to work.
-- **Design change:** idle time = now − latest(date added, modified). Drop "last opened" from ADR 0005's idle rule and
+- **Design change (superseded by the Re-check below and ADR 0006; last-opened stays):** idle time = now − latest(date added, modified). Drop "last opened" from ADR 0005's idle rule and
   from the glossary. No Spotlight dependency.
 
 ## 2. Notifications

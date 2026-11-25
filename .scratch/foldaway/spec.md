@@ -1,138 +1,168 @@
 Status: ready-for-agent
 
-# Foldaway: a sorter you can leave running
+# Foldaway: tidies your Downloads once you're done with them
 
-Headline: the Downloads sorter you can leave running. It waits for downloads, tells you why it moved each file, and can undo any run, even after a crash. First audience: terminal-comfortable Mac users; interviewers second (ADR 0004). Where it differs from other tools: `docs/research/06-differentiation.md`.
+Headline (ADR 0005): foldaway tidies your Downloads once you're done with them, shows you what it moved, and puts anything back. Audience: terminal-comfortable Mac users, first developers and CS students (ADR 0004, 0005). Budget: 1-2 months, Claude writes all the code. Where it differs from other tools: `docs/research/06-differentiation.md` and `docs/research/07-friction-and-ux.md`. Decisions behind this spec: `GLOSSARY.md`, `docs/adr/0001` to `0006`.
 
 ## Problem Statement
 
-A person's Downloads folder fills with files they have to sort by hand. Existing sorters (Hazel, organize, Maid and newer AI tools) move files, but users report they cannot tell *why* a file went where it did, cannot get it back after something goes wrong, and cannot trust an unattended watcher: it may grab a download that is still arriving, silently do nothing when macOS denies access, or leave its history disagreeing with the disk after a crash. They want automation they can leave running and still trust.
+A person's Downloads folder fills up and they never get round to sorting it. Existing sorters move files, but people quit them for three reasons: rules fail silently, rules cost time to write and keep up, and people do not trust a tool that moves files in the background. They want a tool that tidies by itself, only touches files they are finished with, tells them what it did, and puts anything back.
 
 ## Solution
 
-Foldaway is a macOS command-line sorter. The user writes rules in a small config file; Foldaway moves files from their source folders into destination folders by those rules. A dry run predicts every decision before anything happens, and every real move is recorded. A run can be undone. If the program stops mid-run, the next start works out exactly what happened and finishes the record or flags it for a human. Every file can be found by its current or any earlier path. A watcher keeps sorting new arrivals. Foldaway never deletes and never overwrites.
+Foldaway is a macOS command-line tool. Rules in a small TOML file say which files go to which destination folders. Foldaway moves only **idle files**: files whose latest added, changed or (if macOS knows) last-opened time is at least the idle time ago (24 hours by default). A 30-minute `brew services` timer runs `foldaway run`, which never asks a question. Each Run that moves files leaves a **Receipt**: what moved and where, what was left alone and why, and how to undo it. `undo` reverses a Run. `fix <file>` repairs one move and may add a **Learned rule** kept in the database. `foldaway start` does first-time setup. If the program stops mid-run, the next run works out what happened and finishes the record or flags it for a person. Foldaway never deletes and never overwrites.
 
 ## Commands
 
-- `run [--dry-run]`: sort the source folders now. With the flag it prints the prediction and changes nothing, including the database.
-- `undo [--run N]`: reverse the last sort run, or run N.
-- `search <text>`: find files by current or original name or path.
-- `why <path or name>`: show which rule moved a file, or why it was left alone.
-- `review`: list moves that need review; `review resolve <id>` marks one resolved without touching any file.
-- `watch`: keep sorting as files arrive.
-- `rules check`: validate the rule file.
+- `start`: first-time setup. Creates the default rules file if none exists, prints a dry-run summary, asks one y/N question about the **Backlog**, and ends by printing `brew services start foldaway` (foldaway never edits launchd itself). Tells the user a Downloads permission prompt will appear once.
+- `run [--dry-run] [--backlog]`: tidy the Source folders now. Never prompts, except that `--backlog` asks the Backlog question again. With `--dry-run` it prints the Plan and changes nothing, including the database. A `run` that moves nothing leaves no record.
+- `log [--full]`: list Receipts, newest first. A Receipt groups what moved; `--full` lists every file.
+- `undo [--run N]`: reverse the last Run that moved files, or Run N.
+- `fix <file>`: repair one move. Asks where the file should have gone and, only if no hand-written Rule covers that extension, whether to add a Learned rule "from now on". Prompts need a terminal; without one it prints a clean error.
+- `status`: whether the timer is running, the last Run, the last error and when it happened (for example a denied permission), and moves that need review.
+- `unsorted`: list files no Rule matches.
+- `why <path or name>`: which Rule (or Learned rule) moved a file, or why it was left alone.
+- `review resolve <id>`: mark a needs-review Move resolved without touching any file.
+- `rules check`: validate the rules file.
+- Stretch: `search <text>` (search history by current or earlier path), `watch`, `dupes`.
 
 ## User Stories
 
+### Rules
+
 1. As a user, I want to write my sorting rules in a plain text file, so that I control where my files go.
-2. As a user, I want a sensible default rule file created for me, so that I can start without writing anything.
-3. As a user, I want each rule to have a name, so that explanations and history say which rule acted.
+2. As a user, I want a sensible default rules file created for me, so that I can start without writing anything.
+3. As a user, I want each rule to have a name, so that Receipts and `why` say which rule acted.
 4. As a user, I want the first matching rule in file order to win, so that behaviour is predictable.
-5. As a user, I want to match files by extension, name pattern (glob), size, and age, so that I can express common sorting habits.
-6. As a user, I want age to be measured from the file's modified date and documented as such, so that I know a freshly downloaded file with an old date can match an age rule.
-7. As a user, I want a `rules check` command that validates my rule file, so that I find typos and unknown fields before anything moves.
-8. As a user, I want `rules check` to reject destinations that are not absolute or do not start with `~/`, or that contain `..`, so that a rule cannot send files somewhere unintended.
-9. As a user, I want missing destination folders to be created automatically and never removed afterwards, so that I do not set up folders by hand and nothing is ever deleted.
-10. As a user, I want to name one or more source folders, defaulting to Downloads, so that I choose what is sorted.
-11. As a user, I want only files directly inside a source folder to be sorted, so that my existing folder structure is left alone.
-12. As a user, I want directories, symbolic links, and app bundles skipped with a stated reason, so that nothing surprising is moved.
-13. As a user, I want destination folders inside a source folder never to be re-sorted, so that files do not loop.
-14. As a user, I want a dry run that prints each file, the rule that matched, and the predicted destination, so that I can check before anything moves.
-15. As a user, I want the dry run to state why a file would be skipped (still downloading, no matching rule, wrong kind of item, different disk), so that I understand every non-move.
-16. As a user, I want the dry run to change nothing on disk and nothing in the database, so that previewing is always safe and never counts as a run.
-17. As a user, I want the real run to plan again from the current state and to report any difference from an earlier dry run with a reason, so that I am never misled by a stale preview.
-18. As a user, I want a name clash resolved by adding a counter (`name (2).pdf`), found by the move itself refusing to overwrite rather than by comparing names, so that no file is overwritten even on a case-insensitive disk.
-19. As a user, I want files still being downloaded (`.crdownload`, `.part`, `.download`, or still changing) left alone, so that I never get half a file.
-20. As a user, I want a file to be re-checked immediately before it is moved, so that a file that started changing after planning is skipped.
-21. As a user, I want the settle timing and the list of partial-download suffixes to be configurable, so that I can tune them for my browser.
-22. As a user, I want a file whose move would cross to a different disk skipped with a clear reason, so that Foldaway never has to copy and delete.
-23. As a user, I want every move recorded with its original path, destination path, rule, run, and time, so that nothing happens without a trace.
-24. As a user, I want the record of a move saved before the file is touched, so that a crash can never leave a move unrecorded.
-25. As a user, I want `undo` to put the files of my last sort run back, including a run that was interrupted, so that I can recover from a wrong rule or a crash.
-26. As a user, I want to undo a specific earlier run by number, so that I am not limited to the last one.
-27. As a user, I want undo to skip any file whose identity no longer matches what was moved, or whose original path is now taken, so that undo never overwrites or reverses my newer work.
-28. As a user, I want undo to carry on after a skip and report every skip, so that one problem does not block the rest.
-29. As a user, I want undo to be recorded as its own run, so that history shows what undo did.
-30. As a user, I want recovery to run first in every command that changes files, so that I never start new work on top of an unfinished run.
-31. As a user, I want a move that was only planned, whose file is still at the original path and unchanged, to be marked failed as interrupted and planned again by the next scan, so that nothing is retried blindly under changed rules.
-32. As a user, I want a planned move whose file is already at the destination and unchanged to be marked done, so that nothing is moved twice.
-33. As a user, I want any move whose outcome cannot be determined to be marked needs-review with nothing changed, so that Foldaway never guesses with my files.
-34. As a user, I want `review` to list moves that need review and let me mark one resolved without touching files, so that I can close it after dealing with it myself.
-35. As a user, I want `search` to find a file by its current or original name or path, normalized so that accented names match, so that I can find it after it was moved.
-36. As a user, I want search results to show current path, original path, rule, and run, and to say that they reflect what Foldaway last saw, so that I am not misled after I move files myself.
-37. As a user, I want `why` to tell me which rule moved a file or why it was left alone, so that I can trust or fix a rule.
-38. As a user, I want a `watch` command that sorts new files as they arrive, so that I do not have to run the sorter by hand.
-39. As a user, I want `watch` to do a full scan when it starts, so that files that arrived while it was off are handled.
-40. As a user, I want `watch` to leave an unsettled file alone and look at it again on a timer, so that a download that finishes without any further file event is still sorted.
-41. As a user, I want `watch` to fall back to a full scan whenever the system reports dropped events or untrustworthy history, so that nothing is missed silently.
-42. As a user, I want a clear message when macOS denies access to a folder, so that I am not told "nothing to do" when it could not look.
-43. As a user, I want one failing file to be reported and skipped, so that a single bad file never stops the whole run.
-44. As a user, I want a command that would change files to refuse to start, with a message, while another such command (including `watch`) is running, so that two runs cannot collide and I know to stop `watch` before undoing.
-45. As a developer, I want the whole program testable against a temporary Downloads folder and database, so that behaviour is verified end to end without touching real files.
-46. As a developer, I want a fake folder watcher, so that watch behaviour can be tested without real, flaky file events.
-47. As a developer, I want a test build in which the file system can stop the program after any chosen change, or alter a file at a chosen moment, so that every crash point and race has a test.
-48. As a developer, I want sanitizer builds in continuous integration from the start, so that memory errors are caught early.
-50. As a Mac user, I want to install it with `brew install`, so that I do not have to build it from source.
-51. As a user, I want to start the watcher as a background service with `brew services`, so that I can leave it running after I log in.
-52. As a developer, I want a benchmark on a large folder comparing catch-up by saved position against a full scan, with a decision rule fixed in advance, so that the watcher design is justified by numbers.
+5. As a user, I want to match files by extension, name pattern (glob) and size, so that I can express common sorting habits.
+6. As a user, I want `rules check` to validate my rules file, report every mistake with its line, and reject unknown fields (including the removed `min_age_days`), so that typos are found before anything moves.
+7. As a user, I want `rules check` to reject destinations that are not absolute or do not start with `~/`, or that contain `..`, so that a rule cannot send files somewhere unintended.
+8. As a user, I want missing destination folders created automatically and never removed, so that I do not set up folders by hand and nothing is ever deleted.
+9. As a user, I want to name one or more Source folders, defaulting to Downloads, so that I choose what is tidied.
+10. As a user, I want only files directly inside a Source folder considered, so that my folder structure is left alone.
+11. As a user, I want directories, symbolic links and app bundles skipped with a stated reason, so that nothing surprising moves.
+12. As a user, I want destination folders inside a Source folder never re-sorted, so that files do not loop.
+
+### Idle files
+
+13. As a user, I want only idle files moved, so that foldaway never takes a file I am still using.
+14. As a user, I want a file's idle time to be the latest of when it was added, last changed and (if macOS knows) last opened, so that a file I opened yesterday is not moved today. A missing last-opened date is not an error; added and changed decide.
+15. As a user, I want to set an idle time for all rules with a top-level `idle_hours` and override it per rule with the rule's own `idle_hours` (rule, then top level, then 24; whole hours, not negative, 0 meaning as soon as the file is settled), so that installers can wait a week and screenshots a day.
+16. As a user, I want the idle check to happen after a rule matches, so that a matching file that is not idle yet waits for its rule and does not fall through to a later rule. The Receipt and `why` say "not idle yet" with the time left.
+17. As a user, I want a Learned rule to use the top-level idle time, so that there is one place to change it.
+
+### Readiness
+
+18. As a user, I want files that are still downloading left alone, so that I never get half a file. A file is unfinished if its name ends in `.crdownload`, `.download`, `.part`, `.partial` or `.tmp`, or is a hidden `.com.<vendor>.<Browser>.*` file (as Brave writes). The list lives in one place in the code.
+19. As a user, I want a file re-checked just before it moves, so that one that started changing after planning is skipped.
+20. As a user, I want the quarantine-attribute change not to be trusted as a "finished" signal, so that a guess does not decide whether a file moves (idle time covers misses).
+21. As a user, I want a file whose move would cross to a different disk skipped with a clear reason, so that foldaway never copies and deletes.
+22. As a user, I want a name clash resolved by adding a counter (`name (2).pdf`), found by the move itself refusing to overwrite, so that no file is overwritten even on a case-insensitive disk.
+
+### Plan, dry run and Receipt
+
+23. As a user, I want a dry run that prints each file, the rule that matched and the predicted destination, so that I can check before anything moves.
+24. As a user, I want the dry run to state why a file would be left alone (still downloading, not idle yet, no matching rule, wrong kind of item, different disk, no permission), so that I understand every non-move.
+25. As a user, I want the dry run to change nothing on disk and nothing in the database, so that previewing is always safe and never counts as a Run.
+26. As a user, I want the real run to plan again from the current state, so that a stale preview never misleads me.
+27. As a user, I want every Run that moves files to leave a Receipt (what moved and where, what was left alone and why, how to undo it), so that I can see what happened without looking.
+28. As a user, I want `log` to show Receipts grouped so that 200 files stay short, and `log --full` to list every file.
+29. As a user, I want a best-effort notification with only a count after a Run that moved files, so that I know it happened; `status` and `log` stay the source of truth and nothing depends on a notification being seen.
+30. As a user, I want `unsorted` to list files no rule matches, so that I can add a rule or leave them.
+
+### Journal, undo and recovery
+
+31. As a user, I want every move recorded with its original path, destination path, rule, Run and time, saved before the file is touched, so that a crash can never leave a move unrecorded.
+32. As a user, I want `undo` to put back the files of the last Run that moved files, including an interrupted one, so that I can recover from a wrong rule or a crash.
+33. As a user, I want to undo a specific earlier Run by number.
+34. As a user, I want undo to skip any file whose identity no longer matches or whose original path is now taken, carry on, and report every skip, so that undo never overwrites my newer work and one problem does not block the rest.
+35. As a user, I want undo recorded as its own Run, so that history shows what undo did.
+36. As a user, I want recovery to run first in every command that changes files, so that new work never starts on top of an unfinished Run.
+37. As a user, I want a Move that was only planned, with the file still at its original path and unchanged, marked failed as interrupted and planned again by the next scan; one whose file is already at the destination and unchanged marked done; and anything else marked needs-review with nothing changed, so that foldaway never guesses with my files.
+38. As a user, I want `status` to list needs-review Moves and `review resolve <id>` to close one without touching files.
+
+### fix and Learned rules
+
+39. As a user, I want `fix <file>` to move one file to where I say, recorded as its own Run with a Receipt, so that a wrong move is repaired and undoable.
+40. As a user, I want `fix` to work on a file foldaway moved and on one still in a Source folder, and to refuse (recording nothing) a file someone else moved.
+41. As a user, I want `fix` to offer "from now on" only for an extension no hand-written rule covers, and otherwise say "Your rules.toml sends .pdf to PDFs. Edit it to change that.", so that a Learned rule that could never fire is never created. A file with no extension is moved with no question.
+42. As a user, I want a Learned rule kept in the database, never in my rules file, losing ties to my own rules and able to be turned off, so that my hand-written rules stay the only thing I maintain.
+43. As a user, I want the Learned rule to stay after I `undo` the `fix` Run, with one printed line naming it and how to turn it off, because undo reverses file moves and never my rules. Undoing a `fix` Run returns the file to where foldaway first found it, so a later Run may move it again.
+
+### Setup, Backlog and the timer
+
+44. As a user, I want `foldaway start` to show a dry-run summary and ask once whether to tidy the Backlog (idle files already there) or leave them alone for good, so that first use is safe.
+45. As a user, I want `run --backlog` to ask that question again later.
+46. As a Mac user, I want to install it with `brew install` and start it with `brew services start foldaway`, running `foldaway run` every 30 minutes, so that it keeps working after I log in. The service uses the `opt/` path so upgrades keep the same path.
+47. As a user, I want one lock to allow one file-changing command at a time, with scheduled runs skipping quietly when it is taken and other commands refusing with a message, so that two Runs never collide.
+48. As a user, I want a denied folder permission recorded as an error (not reported as an empty folder) and shown by `status` with the time and a try-this message (run `foldaway run` once in a terminal, or grant access in System Settings), so that I know why nothing moves. Nothing moves in that case.
+49. As a user, I want one failing file reported and skipped, so that a single bad file never stops the whole run.
+50. As a user, I want "1 file", not "1 files".
+
+### Developer stories
+
+51. As a developer, I want the whole program testable against a temporary Downloads folder, rules file and database (the harness sets `HOME`), so that behaviour is verified end to end without touching real files.
+52. As a developer, I want a test build in which the file system can stop the program after any chosen change or alter a file at a chosen moment, so that every crash point and race has a test.
+53. As a developer, I want sanitizer builds in continuous integration from the start.
+54. As a developer, I want a clock the Planner takes as an input, so that idle time can be tested without waiting.
 
 ## Implementation Decisions
 
-- **Language and build:** C++20, object-oriented, CMake. Dependencies (TOML parser, command-line parser, test framework) are fetched by CMake pinned to exact commits. SQLite is bundled as source at a version at or past the 2026 WAL-reset fix; at startup the program verifies full-text search is available and refuses to run otherwise.
-- **Locations:** rules at `~/.config/foldaway/rules.toml`; the database under `~/Library/Application Support/Foldaway/`.
+- **Language and build:** C++20, object-oriented, CMake. Dependencies (TOML parser, command-line parser, test framework) fetched by CMake at pinned revisions. SQLite bundled as source; at startup the program refuses to run if a needed feature is missing.
+- **Locations:** rules at `~/.config/foldaway/rules.toml`; database under `~/Library/Application Support/Foldaway/`.
 - **Modules:**
   - **Cli:** parses commands and prints results.
-  - **Config:** sources and rules from TOML.
-  - **Planner:** deep module. Lists files directly inside a source, applies the readiness policy (settled or not), applies the rules, names collision candidates, and returns a Plan of decisions with reasons. Takes the file system and the clock as inputs.
-  - **RuleEngine:** pure function inside Planner (file details in, destination or skip reason out); never touches files; tested directly with hand-written cases.
-  - **Mover:** deep module and the only one that changes files. Owns the whole move protocol (save intent, re-check source, exclusive rename, mark done) for sort runs, undo runs, and recovery.
-  - **Journal:** Runs and Moves, including identity and states, used by Mover.
-  - **Index:** search over current and original paths.
-  - **Database:** the only module that talks to SQLite; schema, ordered migrations, prepared statements, transactions; also holds the saved watcher position.
-  - **Filesystem:** a real seam. One adapter talks to the real disk; a test adapter wraps it and can stop the program after the Nth change or alter a file at a chosen moment. Exists only in test builds, selected at compile time, never by an environment variable in the shipped program.
-  - **Watcher:** a real seam. FSEventsWatcher for the system, FakeWatcher for tests.
-  - A hashing module exists only if the `dupes` stretch goal is built.
-- **Move protocol (ADR 0001):** save all of a run's Moves as planned in one transaction; for each, re-check the source, exclusive-rename, then mark done in small batched transactions. Recovery handles every interruption point.
-- **File identity:** volume, inode, size, and modified time to the nanosecond, recorded when a Move is planned and compared by Recovery and Undo.
-- **Recovery rules:** a planned Move with the file at the original path and identity matching becomes failed (interrupted before move) and is planned again by the next scan; with the file at the destination and identity matching it becomes done; anything else becomes needs-review and nothing is touched. Recovery runs first in `run`, `undo`, and `watch`.
-- **Runs:** a Run has a kind (sort or undo) and a state (running, finished, interrupted). "The last sort run" means the most recent sort Run of any state that has done Moves. Dry runs are not Runs.
-- **Undo:** creates a new Run of kind undo with reverse Moves through the same protocol; the original Moves are marked undone once the reverse Move is done. Skips files whose identity changed or whose original path is taken, continues, reports. Undoing an undo is not supported in version 1; created destination folders are left in place.
-- **Same-disk only (ADR 0002):** a move that would cross disks, including when the system's rename reports a different-disk error, is skipped with a reason.
-- **Schema:** Runs (kind, state, time, counts); Moves (run, original path, destination path, rule name and a frozen copy of the rule, identity at planning, state: planned, done, failed, needs-review, undone, resolved; timestamps; reason); observed files (path, name, size, modified time, last seen); a full-text index over normalized (NFC) current and original names and paths; the saved watcher position (volume identity and last processed event); schema version in the database's user-version with ordered transactional migrations and rejection of a future version. The journal uses full synchronous mode.
-- **Rule file:** TOML, named rules, first match wins. Predicates: extension, name glob, size, age since modified date. Destinations must be absolute or start with `~/` and must not contain `..`. Validated by `rules check`.
-- **Readiness:** skip partial-download suffixes and the contents of a `.download` folder; require equal size and modified time on two checks about three seconds apart and again just before moving. Values configurable. A heuristic, documented as one.
-- **Watcher:** FSEvents on a dispatch queue, file-level events, coalesced; callbacks only enqueue paths and a single worker hands them to the Planner. Always starts the watcher, then does a full scan, queues changes during the scan, and serializes work. Unsettled files are re-checked on a timer because no further event arrives when a file stops changing. Dropped, root-changed, or wrapped-ID conditions force a full scan. Destination folders are excluded from events.
-- **Saved position (stretch experiment):** the watcher may persist its event position only after the matching state is committed and only past files that are settled and handled. Decision rule fixed in advance: replay ships only if it is at least five times faster than a full scan at 100,000 files; otherwise the full scan stays and the measurement is published as the result.
-- **Permissions:** access denied on a source is reported with the path and where to fix it in System Settings; never reported as an empty folder.
-- **Concurrency:** a lock allows one file-changing command at a time; others refuse to start with a message. Read-only commands (`search`, `why`, `review` listing) work while `watch` runs.
-- **Search:** filename and path search, current and original, NFC-normalized; user input is quoted so it is plain text; the default word-based tokenizer; document contents are not indexed; results state they reflect what Foldaway last saw.
-- **Positioning (ADR 0003):** the differentiators are the predicted-then-recorded moves, crash recovery, search by old path, and an unattended watcher that does not lose files, each demonstrated by tests; no AI, no unmeasured speed claims.
+  - **Config:** Source folders, top-level `idle_hours` and rules from TOML (built in ticket 02; `idle_hours` replaced `min_age_days`).
+  - **Planner:** deep module. Lists files directly inside a Source folder, checks readiness, asks the RuleEngine for the matching rule, then checks idle time for that rule, names collision candidates, and returns a Plan of decisions with reasons. Takes the file system and the clock as inputs.
+  - **RuleEngine:** pure function (file name and size plus rules in, matching rule out). It never touches files, never looks at dates and never reads the clock (built, ticket 02).
+  - **Mover:** the only module that changes files. Owns the whole move protocol (save intent, re-check source, exclusive rename, mark done) for sort Runs, undo Runs, `fix` Runs and recovery.
+  - **Journal:** Runs and Moves, including identity and states.
+  - **Receipt:** builds the Receipt and `log` output from the Journal.
+  - **Database:** the only module that talks to SQLite; schema, ordered migrations, prepared statements, transactions; also holds Learned rules and the last error.
+  - **Filesystem:** a real seam: a real adapter and, in test builds only, a fault-injecting adapter that can stop the program after the Nth change or alter a file at a chosen moment. Chosen at compile time, never by an environment variable in the shipped program.
+  - **Lock:** one file-changing command at a time.
+  - **Watcher (stretch):** FSEventsWatcher and FakeWatcher.
+- **Idle time (ADR 0005, 0006):** the file's added time comes from `getattrlist` (`ATTR_CMN_ADDEDTIME`; works from a plain C binary and survives `cp -p` and `mv`); last-opened from Spotlight's `kMDItemLastUsedDate` when present. A value of added time is the download start, not the finish, which is harmless for a 24-hour rule. Scanning 1,000 files costs about 15 ms, so a 30-minute timer is cheap. Only one file in one app has been seen with a last-opened date, so output never claims last-opened was used when it was unknown.
+- **Move protocol (ADR 0001):** save all of a Run's Moves as planned in one transaction; for each, re-check the source, exclusive-rename, then mark done in small batched transactions. Recovery handles every interruption point.
+- **File identity:** volume, inode, size and modified time to the nanosecond, recorded when a Move is planned and compared by Recovery and Undo.
+- **Runs:** a Run has a kind (sort, undo or fix) and a state (running, finished, interrupted). "The last Run" means the most recent Run of any state with done Moves. Dry runs and passes that move nothing are not Runs.
+- **Undo:** a new Run with reverse Moves through the same protocol; original Moves become undone once the reverse Move is done. Undoing an undo is not supported in v0.1; created destination folders are left in place.
+- **Same-disk only (ADR 0002):** a move that would cross disks is skipped with a reason.
+- **Schema:** Runs; Moves (run, original and destination path, rule name and a frozen copy of the rule, identity at planning, state, timestamps, reason); Learned rules (extension, destination, enabled, created by which Run); last error and its time; schema version in the database's user-version with ordered transactional migrations and rejection of a future version. Full synchronous journal.
+- **Rules file:** TOML, named rules, first match wins. Conditions: extension, name glob, size. Settings: top-level `idle_hours` (default 24) and per-rule `idle_hours`. Destinations absolute or starting with `~/`, no `..`. Validated by `rules check`.
+- **Learned rules:** lose ties to hand-written rules, so they only cover extensions no hand-written rule covers; they use the top-level idle time.
+- **Notifications:** `osascript` banner, count only, best effort. It showed from Terminal and from launchd; which app name it is attributed to is not verified, and Focus mode was not tested.
+- **Permissions (from the prototype):** a LaunchAgent on an unbundled binary can read `~/Downloads`, and a prompt appeared once. A reset or denied grant gives EPERM with no prompt. Not verified: how to restore the grant for an unbundled binary and whether a real Homebrew upgrade keeps it. A manual check on a real `brew services` install is part of the timer ticket before v0.1.
+- **Concurrency:** one lock; read-only commands (`log`, `status`, `unsorted`, `why`) work while a Run is going.
+- **Positioning (ADR 0003, 0005):** the differentiators are visibility (Receipt), reversibility (`undo`, `fix`) and moving only idle files, each shown by tests; no AI, no unmeasured speed claims.
 
 ## Testing Decisions
 
-- A good test exercises external behaviour only: given a temporary folder with files, a rule file, and a fresh database, run a command and assert on the resulting folder layout, printed output, and database-visible results (through search, `why`, `review`, and undo), never on internal classes or call order.
-- **Seam 1 (primary):** the whole program through the command-line entry point, on temporary folders and a temporary database, run as a separate process where a crash is involved. Rule-matching cases are direct unit tests of RuleEngine inputs and outputs, hand-written by the developer for learning, as part of this seam's suite.
-- **Seam 2 (Filesystem):** the test adapter stops the process after the Nth change (after planned records saved, after the rename, after done, during undo), or alters a file between planning and moving; the test then restarts and asserts on recovery. This simulates the program stopping, not power loss.
-- **Seam 3 (Watcher):** FakeWatcher feeds scripted events, including dropped-event, history-invalid, and a file that stops changing with no further event.
-- Scenarios that must exist: name clash, including different letter case; partial download that becomes complete; file edited between planning and move; file edited between a dry run and the real run; occupied original path during undo; repeat undo; different-disk target using a small disk image made with the system's disk-image tool, skipped with a visible notice when unavailable; unreadable source folder with the message checked; source or destination removed mid-run; one corrupt or unreadable file among many; two commands at once; undo of an interrupted run; accented file names in search.
-- Privacy-permission denial cannot be tested in continuous integration; it is checked by hand once and recorded.
-- Continuous integration on macOS builds and runs everything with AddressSanitizer and UndefinedBehaviorSanitizer from the first milestone.
-- Prior art: none in this repo (it is new). The learning material in the repo's learn workspace describes the crash-point scenarios.
+- A good test exercises external behaviour only: a temporary folder with files, a rules file and a fresh database; run a command (as a separate process, through `tests/harness.hpp`) and assert on folder layout, output and results visible through `log`, `why`, `status` and `undo`. Never on internal classes or call order.
+- **RuleEngine:** direct unit tests, plain values in and answer out (exists).
+- **Planner idle logic:** unit tests with a fixed clock and made-up dates (added, changed, last opened missing and present, per-rule and top-level `idle_hours`, rule-matches-but-not-idle waits).
+- **Filesystem seam:** the fault-injecting adapter stops the process after the Nth change (after intent saved, after rename, after done, during undo) or alters a file between planning and moving; the test restarts and checks recovery. This simulates the program stopping, not power loss.
+- Scenarios that must exist: name clash including different letter case; unfinished download names (`.crdownload`, `.download`, `.part`, `.partial`, `.tmp`, hidden `.com.<vendor>.<Browser>.*`) that later become complete; file edited between planning and move; file edited between a dry run and the real run; occupied original path during undo; repeat undo; different-disk target using a small disk image, skipped with a visible notice when unavailable; unreadable Source folder with the message checked; one unreadable file among many; two commands at once; undo of an interrupted Run; `fix` on each case (own move, still in a Source folder, moved by someone else, no extension, extension covered by a hand-written rule); learned rule kept after undo of its `fix` Run; Backlog yes and no; `run` that moves nothing leaves no Run; "1 file" wording.
+- Permission denial and notification banners cannot be tested in continuous integration; they are checked by hand once and recorded.
+- Continuous integration on macOS builds and runs everything with AddressSanitizer and UndefinedBehaviorSanitizer.
+- Prior art: `tests/harness.hpp`, `tests/rule_engine_test.cpp`, `tests/rules_check_test.cpp`.
 
 ## Out of Scope
 
-- Content-based renaming (version 2, off by default), AI or model-based sorting, reading file contents for rules, indexing document contents.
+- Content-based renaming, AI or model-based sorting, reading file contents for rules, indexing document contents.
 - Cross-disk moves; copying and keeping the source.
 - Recursive sorting of subfolders.
-- Deleting, overwriting, or hard-linking duplicates; duplicate finding itself is a stretch goal that only reports.
-- Windows and Linux, a graphical interface, a menu-bar app (a possible v2 idea), a graphical installer, undoing an undo. (A Homebrew install and a `brew services` recipe are in scope.)
+- Deleting, overwriting or hard-linking duplicates.
+- Windows and Linux, a graphical interface, a graphical installer, undoing an undo.
 - Power-loss durability guarantees; protection against another program racing the same file.
 - Integrations (Spotlight, Shortcuts, Raycast, a protocol server for AI tools).
+- Approval inbox (a prompt per file); rejected in ADR 0005.
+- Stretch only, not in v0.1: `watch` with a fake watcher and FSEvents, saved position, search by old path, menu-bar app, `dupes`, shell completion.
 
 ## Further Notes
 
-- Settled design record: `GLOSSARY.md`, `docs/adr/0001` to `0003`, `docs/research/SYNTHESIS.md` and the four research files it summarises. Hour figures are research-agent estimates, not measurements.
-- Milestones as tracer bullets (ADR 0004): M1 rules and predicted dry run; M2 journaled move and undo; M3 crash recovery; M4 `watch` (fake watcher, then real FSEvents); M5 `why`, `review`, `search`; M6 Homebrew tap, `brew services` recipe, README. M1 to M6 are the shippable product, in about 60 hours. After M2, show `run --dry-run` and `undo` to 2-3 terminal Mac users before building `watch`. Stretch: the saved-position experiment, `dupes`, shell completion. Re-estimate the remaining hours after M3, since M2 is the most under-estimated.
-- The project was first called Stowaway, which clashes with a well-known penetration-testing proxy; it was renamed Foldaway (ADR 0004). License: MIT.
-- Stretch goals, cut first: the saved-position experiment, `dupes` (report only), shell completion, pattern-based rename rules.
-- Teaching: the developer writes the rule matcher, the SQL, and the tests by hand; the watcher plumbing is built together with explanation. A short lesson precedes each milestone. Tickets must not be derived from a learning-only goal.
+- Milestones (CLAUDE.md): M1 rules, dry run, idle check; M2 journaled move, undo, Receipt and `log`, lock (the throwaway prototype of Receipt, `fix`, notification and last-opened data is done); M3 crash recovery, `start` and Backlog, `status`, notifications, `fix` and Learned rules, `unsorted`, `why`, Homebrew tap with the service timer (v0.1); M4 2-3 real users, fixes, README and demo.
+- Tickets 01 (walking skeleton) and 02 (rules file, `rules check`, RuleEngine) are built. Tickets 03-18 predate ADR 0005 and are rewritten from this spec.
+- The prototype is on branch `prototype/feel-and-os` (never merged, kept as a primary source). Its results, including a re-check that reversed the first verdict on last-opened, are in `docs/research/09-prototype-verdict.md`. Section 1's "Design change" there is superseded by ADR 0006.
+- Budget 1-2 months. The project was first called Stowaway, then Tidemark; MIT license.
+- The `review` command is kept small (resolve only) because recovery needs a person's way out for needs-review Moves. Whether it stays a separate command or folds into `status` is open for the tickets.
