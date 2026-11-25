@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,6 +11,7 @@ namespace foldaway {
 struct RulesFile {
   std::vector<std::filesystem::path> sources;  // Source folders, "~/" expanded
   std::vector<Rule> rules;                     // in file order
+  std::int64_t idle_hours = 24;                // the idle time for a Rule that sets none of its own
 };
 
 // One thing wrong with the rules file. line 0 means "no line known".

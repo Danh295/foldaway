@@ -56,6 +56,7 @@ TEST(RulesCheck, ValidFileReportsRuleCountAndSourceFolders) {
   harness::Sandbox sandbox;
   sandbox.write_rules(R"(
 sources = ["~/Downloads", "/Volumes/Data/Inbox"]
+idle_hours = 48
 [[rule]]
 name = "Installers"
 destination = "~/Downloads/Installers"
@@ -63,7 +64,7 @@ extensions = ["DMG", "pkg"]
 name_glob = "*setup*"
 min_size_bytes = 1
 max_size_bytes = 2000
-min_age_days = 30
+idle_hours = 168
 [[rule]]
 name = "Rest"
 destination = "/Users/someone/Misc"
@@ -116,10 +117,14 @@ TEST(RulesCheck, EachMistakeIsReportedWithRuleNameAndLine) {
       {"dot-dot destination", "[[rule]]\nname = \"Up\"\ndestination = \"~/a/../../b\"\n",
        ":3: Rule \"Up\": the destination \"~/a/../../b\" must not contain \"..\""},
       {"toml syntax error", "[[rule]\nname = \"A\"\n", "not valid TOML"},
-      {"age as text", "[[rule]]\nname = \"T\"\ndestination = \"~/A\"\nmin_age_days = \"30\"\n",
-       ":4: Rule \"T\": \"min_age_days\" must be a whole number"},
-      {"age as decimal", "[[rule]]\nname = \"T\"\ndestination = \"~/A\"\nmin_age_days = 30.0\n",
-       ":4: Rule \"T\": \"min_age_days\" must be a whole number"},
+      {"idle time as text", "[[rule]]\nname = \"T\"\ndestination = \"~/A\"\nidle_hours = \"30\"\n",
+       ":4: Rule \"T\": \"idle_hours\" must be a whole number"},
+      {"idle time as decimal", "[[rule]]\nname = \"T\"\ndestination = \"~/A\"\nidle_hours = 30.0\n",
+       ":4: Rule \"T\": \"idle_hours\" must be a whole number"},
+      {"top-level idle time as text", "idle_hours = \"24\"\n[[rule]]\nname = \"A\"\ndestination = \"~/A\"\n",
+       ":1: \"idle_hours\" must be a whole number"},
+      {"negative idle time", "[[rule]]\nname = \"T\"\ndestination = \"~/A\"\nidle_hours = -1\n",
+       ":4: Rule \"T\": \"idle_hours\" must not be negative"},
       {"negative size", "[[rule]]\nname = \"T\"\ndestination = \"~/A\"\nmin_size_bytes = -1\n",
        "\"min_size_bytes\" must not be negative"},
       {"min above max",

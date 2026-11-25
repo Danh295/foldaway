@@ -1,5 +1,4 @@
 #pragma once
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -11,7 +10,7 @@ namespace foldaway {
 // One Rule from the rules file, already checked by Config. What Config guarantees to the RuleEngine:
 //  - extensions are lowercase with no leading dot (matching a file's own name is the RuleEngine's job);
 //  - destination is absolute, with "~/" already expanded and no ".." component;
-//  - sizes and age are not negative, and min_size_bytes <= max_size_bytes when both are given;
+//  - sizes and idle_hours are not negative, and min_size_bytes <= max_size_bytes when both are given;
 //  - a Rule with no conditions at all is allowed and matches every file.
 struct Rule {
   std::string name;
@@ -20,15 +19,15 @@ struct Rule {
   std::optional<std::string> name_glob;     // matched against the file's name
   std::optional<std::uint64_t> min_size_bytes;
   std::optional<std::uint64_t> max_size_bytes;
-  std::optional<std::int64_t> min_age_days;  // age is measured from the modified date
+  std::optional<std::int64_t> idle_hours;    // this Rule's own idle time; empty = use the rules file's idle_hours
   int line = 0;                              // line of the [[rule]] in the rules file
 };
 
-// What the RuleEngine is told about one file. No path and no disk access: values only.
+// What the RuleEngine is told about one file. No path and no disk access: values only. Dates are not here: whether
+// a file is idle is the Planner's question, asked after a Rule has matched.
 struct FileDetails {
   std::string name;  // the file's name inside the Source folder, e.g. "report.final.pdf"
   std::uint64_t size_bytes = 0;
-  std::chrono::system_clock::time_point modified;
 };
 
 }  // namespace foldaway

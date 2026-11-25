@@ -26,6 +26,10 @@ constexpr const char* kDefaultRules = R"(# Foldaway rules. Check this file any t
 # If you leave this out, it is ["~/Downloads"].
 sources = ["~/Downloads"]
 
+# Idle time: a file is moved only once the latest of when it was added, last changed and (if macOS knows) last
+# opened is at least this many hours ago. If you leave this out, it is 24. A Rule can set its own idle_hours.
+idle_hours = 24
+
 # Each [[rule]] is a named Rule. The first Rule that matches a file, in the order written here, wins.
 #
 #   name            required, and must be different for every Rule
@@ -34,7 +38,8 @@ sources = ["~/Downloads"]
 #   name_glob       optional: a name glob such as "*invoice*", matched against the file name
 #   min_size_bytes  optional: the file is at least this big
 #   max_size_bytes  optional: the file is at most this big
-#   min_age_days    optional: days since the file's modified date (not when it was downloaded)
+#   idle_hours      optional: how long a matching file must sit idle before it is moved (this Rule's own idle
+#                   time; if left out, the top-level idle_hours below applies)
 #
 # A Rule with no conditions matches every file, so put it last.
 
@@ -59,9 +64,9 @@ destination = "~/Downloads/Installers"
 extensions = ["dmg", "pkg"]
 )";
 
-const std::set<std::string> kTopLevelKeys{"sources", "rule"};
+const std::set<std::string> kTopLevelKeys{"sources", "idle_hours", "rule"};
 const std::set<std::string> kRuleKeys{"name",           "destination",    "extensions",   "name_glob",
-                                      "min_size_bytes", "max_size_bytes", "min_age_days"};
+                                      "min_size_bytes", "max_size_bytes", "idle_hours"};
 
 int line_of(const toml::node& node) { return static_cast<int>(node.source().begin.line); }
 
@@ -89,9 +94,10 @@ class Loader {
     for (auto&& [key, value] : root) {
       if (!kTopLevelKeys.contains(std::string(key.str()))) {
         add(static_cast<int>(key.source().begin.line), "",
-            "unknown field \"" + std::string(key.str()) + "\" (the top-level fields are \"sources\" and [[rule]])");
+            "unknown field \"" + std::string(key.str()) + "\" (the top-level fields are \"sources\", \"idle_hours\" and [[rule]])");
       }
     }
+    if (auto hours = number(root, "idle_hours", "")) out_.file.idle_hours = static_cast<std::int64_t>(*hours);
     if (const toml::node* sources = root.get("sources")) load_sources(*sources);
     if (out_.file.sources.empty() && !root.contains("sources")) out_.file.sources.push_back(expand("~/Downloads"));
 
@@ -157,7 +163,7 @@ class Loader {
       if (!kRuleKeys.contains(std::string(key.str()))) {
         add(static_cast<int>(key.source().begin.line), label,
             "unknown field \"" + std::string(key.str()) + "\" (allowed: name, destination, extensions, name_glob, "
-            "min_size_bytes, max_size_bytes, min_age_days)");
+            "min_size_bytes, max_size_bytes, idle_hours)");
       }
     }
 
@@ -205,7 +211,7 @@ class Loader {
     if (rule.min_size_bytes && rule.max_size_bytes && *rule.min_size_bytes > *rule.max_size_bytes) {
       add(line_of(*table.get("min_size_bytes")), label, "\"min_size_bytes\" is bigger than \"max_size_bytes\"");
     }
-    if (auto days = number(table, "min_age_days", label)) rule.min_age_days = static_cast<std::int64_t>(*days);
+    if (auto hours = number(table, "idle_hours", label)) rule.idle_hours = static_cast<std::int64_t>(*hours);
 
     out_.file.rules.push_back(std::move(rule));
   }

@@ -17,4 +17,4 @@ This replaces the headline, budget and milestones of [ADR 0004](0004-real-users-
 - One lock file keeps a single run going at a time; scheduled runs skip quietly when it is taken.
 - Learned rules live in the database, not in the rules file, so a person's hand-written rules stay the only thing they must maintain.
 - The intent-record move protocol, undo and crash recovery from ADRs 0001 and 0002 are unchanged and become quiet engineering behind the receipt.
-- Unverified and tested by a prototype before the receipt milestone: whether macOS records last-opened dates, whether a launchd-started program can read `~/Downloads`, and whether a command-line tool can show a notification.
+- A prototype tested three unknowns before the receipt milestone. Results are in `docs/research/09-prototype-verdict.md` and the decisions that followed are in [ADR 0006](0006-idle-time-and-prototype-decisions.md): macOS does record last-opened dates (so the idle rule keeps them); a launchd-started program can read `~/Downloads` but a missing permission fails silently; notifications are best effort.

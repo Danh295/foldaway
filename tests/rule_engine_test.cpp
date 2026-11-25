@@ -2,9 +2,7 @@
 // touched and the clock is never read. The decisions the tests pin down are listed in rule_engine.hpp.
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cstdint>
-#include <limits>
 #include <string>
 #include <vector>
 
@@ -13,11 +11,6 @@
 namespace foldaway {
 namespace {
 
-using std::chrono::hours;
-using std::chrono::system_clock;
-
-const system_clock::time_point kNow = system_clock::time_point{} + hours(24 * 365 * 50);
-
 Rule make_rule(std::string name) {
   Rule rule;
   rule.name = std::move(name);
@@ -25,17 +18,16 @@ Rule make_rule(std::string name) {
   return rule;
 }
 
-FileDetails make_file(std::string name, std::uint64_t size = 0, hours age = hours(0)) {
+FileDetails make_file(std::string name, std::uint64_t size = 0) {
   FileDetails file;
   file.name = std::move(name);
   file.size_bytes = size;
-  file.modified = kNow - age;
   return file;
 }
 
 // The name of the winning Rule, or "<none>", so a failure message says which Rule won.
 std::string winner(const FileDetails& file, const std::vector<Rule>& rules) {
-  const Rule* rule = first_matching_rule(file, rules, kNow);
+  const Rule* rule = first_matching_rule(file, rules);
   return rule ? rule->name : "<none>";
 }
 
@@ -148,44 +140,15 @@ TEST(RuleEngine, EitherSizeBoundCanStandAlone) {
   EXPECT_EQ(winner(make_file("f", 11), {small}), "<none>");
 }
 
-TEST(RuleEngine, MinAgeIsMeasuredFromTheModifiedDateAndIsInclusive) {
-  Rule rule = make_rule("old");
-  rule.min_age_days = 2;
-  EXPECT_EQ(winner(make_file("f", 0, hours(47)), {rule}), "<none>");
-  EXPECT_EQ(winner(make_file("f", 0, hours(48)), {rule}), "old");  // a day is exactly 24 hours
-  EXPECT_EQ(winner(make_file("f", 0, hours(49)), {rule}), "old");
-}
-
-TEST(RuleEngine, MinAgeOfZeroMatchesFilesModifiedUpToNow) {
-  Rule rule = make_rule("any-age");
-  rule.min_age_days = 0;
-  EXPECT_EQ(winner(make_file("f", 0, hours(0)), {rule}), "any-age");
-  EXPECT_EQ(winner(make_file("f", 0, hours(5)), {rule}), "any-age");
-}
-
-TEST(RuleEngine, AFileModifiedInTheFutureIsNotOldEnough) {
-  Rule rule = make_rule("old");
-  rule.min_age_days = 1;
-  EXPECT_EQ(winner(make_file("f", 0, hours(-5)), {rule}), "<none>");
-}
-
-TEST(RuleEngine, AnAbsurdlyLargeMinAgeNeverMatchesAndDoesNotOverflow) {
-  Rule rule = make_rule("never");
-  rule.min_age_days = std::numeric_limits<std::int64_t>::max();
-  EXPECT_EQ(winner(make_file("f", 0, hours(24 * 365 * 40)), {rule}), "<none>");
-}
-
 TEST(RuleEngine, EveryConditionOfARuleMustHold) {
-  Rule rule = make_rule("old-big-pdf");
+  Rule rule = make_rule("big-pdf");
   rule.extensions = {"pdf"};
   rule.name_glob = "report-*";
   rule.min_size_bytes = 100;
-  rule.min_age_days = 1;
-  EXPECT_EQ(winner(make_file("report-1.pdf", 100, hours(24)), {rule}), "old-big-pdf");
-  EXPECT_EQ(winner(make_file("report-1.txt", 100, hours(24)), {rule}), "<none>");  // wrong extension
-  EXPECT_EQ(winner(make_file("notes-1.pdf", 100, hours(24)), {rule}), "<none>");   // wrong name
-  EXPECT_EQ(winner(make_file("report-1.pdf", 99, hours(24)), {rule}), "<none>");   // too small
-  EXPECT_EQ(winner(make_file("report-1.pdf", 100, hours(23)), {rule}), "<none>");  // too new
+  EXPECT_EQ(winner(make_file("report-1.pdf", 100), {rule}), "big-pdf");
+  EXPECT_EQ(winner(make_file("report-1.txt", 100), {rule}), "<none>");  // wrong extension
+  EXPECT_EQ(winner(make_file("notes-1.pdf", 100), {rule}), "<none>");   // wrong name
+  EXPECT_EQ(winner(make_file("report-1.pdf", 99), {rule}), "<none>");   // too small
 }
 
 TEST(RuleEngine, ARuleThatFailsAConditionFallsThroughToTheNextRule) {
@@ -202,7 +165,7 @@ TEST(RuleEngine, ARuleThatFailsAConditionFallsThroughToTheNextRule) {
 TEST(RuleEngine, TheReturnedRuleIsTheOneInTheCallersList) {
   Rule rule = make_rule("only");
   const std::vector<Rule> rules = {rule};
-  EXPECT_EQ(first_matching_rule(make_file("a"), rules, kNow), &rules[0]);
+  EXPECT_EQ(first_matching_rule(make_file("a"), rules), &rules[0]);
 }
 
 }  // namespace

@@ -45,19 +45,23 @@ The state of a Move whose outcome cannot be determined; nothing is changed until
 _Avoid_: Error, conflict
 
 **Settled file**:
-A file judged finished downloading, so it is safe to sort. Not the same as an idle file.
+A file judged finished downloading, so it is safe to sort. A file is not settled if its name ends in `.crdownload`, `.download`, `.part`, `.partial` or `.tmp`, or is a hidden `.com.<vendor>.<Browser>.*` file (the list lives in one place in the code). Not the same as an idle file.
 _Avoid_: Stable file, complete file
 
 **Idle file**:
-A file you have probably finished with: the latest of when it was added, last changed and (if the system knows) last opened is at least the idle time ago, 24 hours unless a rule says otherwise. Only idle files are moved.
+A file you have probably finished with: the latest of when it was added, last changed and (if the system knows) last opened is at least the idle time ago. A file that was never opened has no last-opened date and is judged on the other two. Only idle files are moved. The idle time is checked after a rule matches, so a file that matches a rule but is not idle yet waits; it does not fall through to a later rule.
 _Avoid_: Old file, stale file
+
+**Idle time**:
+How long a file must sit idle before it is moved, in whole hours (`idle_hours`). A rule's own `idle_hours` wins, then the top-level `idle_hours` in the rules file, then 24. A learned rule uses the top-level value.
+_Avoid_: Age, min age, delay
 
 **Receipt**:
 The record of one run: what moved and where, what was left alone and why, and how to undo it.
 _Avoid_: Report, summary, notification
 
 **Learned rule**:
-A rule foldaway adds because you moved a file by hand with `fix` and said yes to "from now on". It lives in the database, never in the rules file, loses ties to your own rules, and can be turned off.
+A rule foldaway adds because you moved a file by hand with `fix` and said yes to "from now on". It lives in the database, never in the rules file, loses ties to your own rules, and can be turned off. It stays after `undo` of the `fix` Run that created it.
 _Avoid_: Suggestion, proposal, auto-rule
 
 **Unsorted file**:
@@ -69,7 +73,7 @@ The files already in a Source folder, and idle, when setup first runs. You choos
 _Avoid_: Existing files, legacy files
 
 **Skip reason**:
-The stated reason a file was left alone: still downloading, no matching rule, excluded, name collision unresolved, wrong kind of item, or different disk.
+The stated reason a file was left alone: still downloading, no matching rule, excluded, name collision unresolved, wrong kind of item, different disk, or no permission to read the Source folder.
 _Avoid_: Ignore reason
 
 **Search history**:
