@@ -15,7 +15,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 ## Commands
 
 - `start`: first-time setup. Creates the default rules file if none exists, prints a dry-run summary, asks one y/N question about the **Backlog**, and ends by printing `brew services start foldaway` (foldaway never edits launchd itself). Tells the user a Downloads permission prompt will appear once.
-- `run [--dry-run] [--backlog]`: tidy the Source folders now. Never prompts, except that `--backlog` asks the Backlog question again. With `--dry-run` it prints the Plan and changes nothing, including the database. A `run` that moves nothing leaves no record.
+- `run [--dry-run] [--backlog] [--scheduled]`: tidy the Source folders now. Never prompts, except that `--backlog` asks the Backlog question again. `--scheduled` is passed only by the Homebrew service (hidden from help): with the lock held it exits 0 silently, while a manual `run` prints a message and exits non-zero. With `--dry-run` it prints the Plan and changes nothing, including the database. A `run` that moves nothing leaves no record.
 - `log [--full]`: list Receipts, newest first. A Receipt groups what moved; `--full` lists every file.
 - `undo [--run N]`: reverse the last Run that moved files, or Run N.
 - `fix <file>`: repair one move. Asks where the file should have gone and, only if no hand-written Rule covers that extension, whether to add a Learned rule "from now on". Prompts need a terminal; without one it prints a clean error.
@@ -24,6 +24,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 - `why <path or name>`: which Rule (or Learned rule) moved a file, or why it was left alone.
 - `review resolve <id>`: mark a needs-review Move resolved without touching any file.
 - `rules check`: validate the rules file.
+- `rules learned`: list Learned rules with numeric ids; `rules learned off <id>` and `rules learned on <id>` switch one.
 - Stretch: `search <text>` (search history by current or earlier path), `watch`, `dupes`.
 
 ## User Stories
@@ -54,7 +55,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 ### Readiness
 
 18. As a user, I want files that are still downloading left alone, so that I never get half a file. A file is unfinished if its name ends in `.crdownload`, `.download`, `.part`, `.partial` or `.tmp`, or is a hidden `.com.<vendor>.<Browser>.*` file (as Brave writes). The list lives in one place in the code.
-19. As a user, I want a file re-checked just before it moves, so that one that started changing after planning is skipped.
+19. As a user, I want equal size and modified time on two checks a few seconds apart, and again just before the move, even when `idle_hours` is 0, so that a download written under its final name and paused is not moved. A heuristic, documented as one. As a user, I want a file re-checked just before it moves, so that one that started changing after planning is skipped.
 20. As a user, I want the quarantine-attribute change not to be trusted as a "finished" signal, so that a guess does not decide whether a file moves (idle time covers misses).
 21. As a user, I want a file whose move would cross to a different disk skipped with a clear reason, so that foldaway never copies and deletes.
 22. As a user, I want a name clash resolved by adding a counter (`name (2).pdf`), found by the move itself refusing to overwrite, so that no file is overwritten even on a case-insensitive disk.
@@ -65,7 +66,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 24. As a user, I want the dry run to state why a file would be left alone (still downloading, not idle yet, no matching rule, wrong kind of item, different disk, no permission), so that I understand every non-move.
 25. As a user, I want the dry run to change nothing on disk and nothing in the database, so that previewing is always safe and never counts as a Run.
 26. As a user, I want the real run to plan again from the current state, so that a stale preview never misleads me.
-27. As a user, I want every Run that moves files to leave a Receipt (what moved and where, what was left alone and why, how to undo it), so that I can see what happened without looking.
+27. As a user, I want every Run that moves files to leave a Receipt (what moved and where, what was left alone and why, how to undo it), so that I can see what happened without looking. Skip reasons are saved with the Run as a count per reason plus a few example names, because a rescan later cannot recover them. A Run that moves nothing saves nothing.
 28. As a user, I want `log` to show Receipts grouped so that 200 files stay short, and `log --full` to list every file.
 29. As a user, I want a best-effort notification with only a count after a Run that moved files, so that I know it happened; `status` and `log` stay the source of truth and nothing depends on a notification being seen.
 30. As a user, I want `unsorted` to list files no rule matches, so that I can add a rule or leave them.
@@ -73,7 +74,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 ### Journal, undo and recovery
 
 31. As a user, I want every move recorded with its original path, destination path, rule, Run and time, saved before the file is touched, so that a crash can never leave a move unrecorded.
-32. As a user, I want `undo` to put back the files of the last Run that moved files, including an interrupted one, so that I can recover from a wrong rule or a crash.
+32. As a user, I want `undo` to put back the files of the most recent sort or fix Run that has Moves still to undo (never an undo Run, so a second `undo` reaches the one before), including an interrupted one, so that I can recover from a wrong rule or a crash.
 33. As a user, I want to undo a specific earlier Run by number.
 34. As a user, I want undo to skip any file whose identity no longer matches or whose original path is now taken, carry on, and report every skip, so that undo never overwrites my newer work and one problem does not block the rest.
 35. As a user, I want undo recorded as its own Run, so that history shows what undo did.
@@ -87,13 +88,13 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 40. As a user, I want `fix` to work on a file foldaway moved and on one still in a Source folder, and to refuse (recording nothing) a file someone else moved.
 41. As a user, I want `fix` to offer "from now on" only for an extension no hand-written rule covers, and otherwise say "Your rules.toml sends .pdf to PDFs. Edit it to change that.", so that a Learned rule that could never fire is never created. A file with no extension is moved with no question.
 42. As a user, I want a Learned rule kept in the database, never in my rules file, losing ties to my own rules and able to be turned off, so that my hand-written rules stay the only thing I maintain.
-43. As a user, I want the Learned rule to stay after I `undo` the `fix` Run, with one printed line naming it and how to turn it off, because undo reverses file moves and never my rules. Undoing a `fix` Run returns the file to where foldaway first found it, so a later Run may move it again.
+43. As a user, I want the Learned rule to stay after I `undo` the `fix` Run, with one printed line naming it and the exact `foldaway rules learned off <id>` command, because undo reverses file moves and never my rules. Undoing a `fix` Run returns the file to where foldaway first found it, so a later Run may move it again. A `fix` Move therefore records two paths: where the file actually was before the fix (for recovery) and where undo should put it.
 
 ### Setup, Backlog and the timer
 
-44. As a user, I want `foldaway start` to show a dry-run summary and ask once whether to tidy the Backlog (idle files already there) or leave them alone for good, so that first use is safe.
-45. As a user, I want `run --backlog` to ask that question again later.
-46. As a Mac user, I want to install it with `brew install` and start it with `brew services start foldaway`, running `foldaway run` every 30 minutes, so that it keeps working after I log in. The service uses the `opt/` path so upgrades keep the same path.
+44. As a user, I want `foldaway start` to show a dry-run summary and ask once whether to tidy the Backlog (idle files already there) or leave them alone for good, so that first use is safe. Answering No saves a cutoff time in the database; files added before the cutoff are never moved, and new arrivals are unaffected.
+45. As a user, I want `run --backlog` to ask that question again later; Yes clears the cutoff.
+46. As a Mac user, I want to install it with `brew install` and start it with `brew services start foldaway`, running `foldaway run --scheduled` every 30 minutes, so that it keeps working after I log in. The service uses the `opt/` path so upgrades keep the same path.
 47. As a user, I want one lock to allow one file-changing command at a time, with scheduled runs skipping quietly when it is taken and other commands refusing with a message, so that two Runs never collide.
 48. As a user, I want a denied folder permission recorded as an error (not reported as an empty folder) and shown by `status` with the time and a try-this message (run `foldaway run` once in a terminal, or grant access in System Settings), so that I know why nothing moves. Nothing moves in that case.
 49. As a user, I want one failing file reported and skipped, so that a single bad file never stops the whole run.
@@ -128,7 +129,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 - **Runs:** a Run has a kind (sort, undo or fix) and a state (running, finished, interrupted). "The last Run" means the most recent Run of any state with done Moves. Dry runs and passes that move nothing are not Runs.
 - **Undo:** a new Run with reverse Moves through the same protocol; original Moves become undone once the reverse Move is done. Undoing an undo is not supported in v0.1; created destination folders are left in place.
 - **Same-disk only (ADR 0002):** a move that would cross disks is skipped with a reason.
-- **Schema:** Runs; Moves (run, original and destination path, rule name and a frozen copy of the rule, identity at planning, state, timestamps, reason); Learned rules (extension, destination, enabled, created by which Run); last error and its time; schema version in the database's user-version with ordered transactional migrations and rejection of a future version. Full synchronous journal.
+- **Schema:** Runs; Moves (run, original and destination path, rule name and a frozen copy of the rule, identity at planning, state, timestamps, reason); Learned rules (id, extension, destination, enabled, created by which Run); per-Run skip counts (reason, count, example names); the Backlog cutoff time; last error and its time; schema version in the database's user-version with ordered transactional migrations and rejection of a future version. Full synchronous journal.
 - **Rules file:** TOML, named rules, first match wins. Conditions: extension, name glob, size. Settings: top-level `idle_hours` (default 24) and per-rule `idle_hours`. Destinations absolute or starting with `~/`, no `..`. Validated by `rules check`.
 - **Learned rules:** lose ties to hand-written rules, so they only cover extensions no hand-written rule covers; they use the top-level idle time.
 - **Notifications:** `osascript` banner, count only, best effort. It showed from Terminal and from launchd; which app name it is attributed to is not verified, and Focus mode was not tested.
