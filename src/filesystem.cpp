@@ -7,7 +7,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <strings.h>
 
@@ -108,9 +111,17 @@ bool RealFilesystem::blocked_by_file(const std::filesystem::path& path) const {
 namespace foldaway {
 namespace {
 
+// Dates are kept within about 300 years of 1970, so turning them into the clock's microseconds (and adding an idle
+// time later) cannot overflow, whatever a disk or Spotlight reports.
+constexpr std::int64_t kMaxSecondsFrom1970 = 10'000'000'000;
+
+std::chrono::system_clock::time_point from_seconds(std::int64_t seconds, std::int64_t microseconds) {
+  const std::int64_t clamped = std::clamp(seconds, -kMaxSecondsFrom1970, kMaxSecondsFrom1970);
+  return std::chrono::system_clock::time_point(std::chrono::seconds(clamped) + std::chrono::microseconds(microseconds));
+}
+
 std::chrono::system_clock::time_point to_time_point(const timespec& t) {
-  return std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
-      std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec)));
+  return from_seconds(t.tv_sec, t.tv_nsec / 1000);
 }
 
 // When the file arrived in its folder, from the file system's date-added attribute (kept by cp -p and mv, unlike
@@ -126,27 +137,42 @@ std::optional<std::chrono::system_clock::time_point> added_time(const std::files
   } reply{};
   if (::getattrlist(path.c_str(), &request, &reply, sizeof reply, FSOPT_NOFOLLOW) != 0) return std::nullopt;
   if (!(reply.returned.commonattr & ATTR_CMN_ADDEDTIME)) return std::nullopt;
-  return to_time_point(reply.added);
+  timespec added;  // copied out, because inside the packed reply it may not be aligned for a timespec
+  std::memcpy(&added, reinterpret_cast<const char*>(&reply) + offsetof(decltype(reply), added), sizeof added);
+  return to_time_point(added);
+}
+
+// A Spotlight date attribute of an item, if it has one.
+std::optional<std::chrono::system_clock::time_point> spotlight_date(MDItemRef item, CFStringRef name) {
+  CFTypeRef value = MDItemCopyAttribute(item, name);
+  if (!value) return std::nullopt;
+  std::optional<std::chrono::system_clock::time_point> result;
+  if (CFGetTypeID(value) == CFDateGetTypeID()) {
+    const double since_1970 = CFDateGetAbsoluteTime(static_cast<CFDateRef>(value)) + kCFAbsoluteTimeIntervalSince1970;
+    if (std::isfinite(since_1970)) {
+      const double clamped = std::clamp(since_1970, -static_cast<double>(kMaxSecondsFrom1970),
+                                        static_cast<double>(kMaxSecondsFrom1970));
+      const double whole = std::floor(clamped);
+      result = from_seconds(static_cast<std::int64_t>(whole), static_cast<std::int64_t>((clamped - whole) * 1e6));
+    }
+  }
+  CFRelease(value);
+  return result;
 }
 
 // When the file was last opened, from Spotlight. Empty when Spotlight has no record. For a file it has no record
-// of, Spotlight may answer with the modified date instead; that is harmless, because the idle check only names
-// last-opened when it is later than both other dates.
+// of, Spotlight answers with the modified date it last saw instead (seen on macOS 26), which may be newer than the
+// file's current one; a last-used date equal to Spotlight's own modified date is therefore not counted as an open.
 std::optional<std::chrono::system_clock::time_point> last_opened_time(const std::filesystem::path& path) {
   CFStringRef cf_path = CFStringCreateWithFileSystemRepresentation(nullptr, path.c_str());
   if (!cf_path) return std::nullopt;
   MDItemRef item = MDItemCreate(nullptr, cf_path);
   CFRelease(cf_path);
   if (!item) return std::nullopt;
-  std::optional<std::chrono::system_clock::time_point> result;
-  if (CFTypeRef value = MDItemCopyAttribute(item, kMDItemLastUsedDate)) {
-    if (CFGetTypeID(value) == CFDateGetTypeID()) {
-      const double since_1970 =
-          CFDateGetAbsoluteTime(static_cast<CFDateRef>(value)) + kCFAbsoluteTimeIntervalSince1970;
-      result = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
-          std::chrono::duration<double>(since_1970)));
-    }
-    CFRelease(value);
+  std::optional<std::chrono::system_clock::time_point> result = spotlight_date(item, kMDItemLastUsedDate);
+  if (result && (result == spotlight_date(item, kMDItemContentModificationDate) ||
+                 result == spotlight_date(item, kMDItemFSContentChangeDate))) {
+    result.reset();
   }
   CFRelease(item);
   return result;

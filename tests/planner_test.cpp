@@ -412,3 +412,12 @@ TEST(PlannerIdle, AFileNoRuleMatchesIsNotAskedForItsDates) {
 
   EXPECT_EQ(world.plan_one().skip, SkipReason::no_matching_rule);
 }
+
+TEST(PlannerIdle, AWaitOfADayOrMoreRoundsUpToTheHour) {
+  IdleWorld world(dates(hours(24), hours(24)));
+  world.rules.idle_hours = 48;
+
+  // 24 hours 30 minutes left.
+  EXPECT_EQ(world.plan_one(kNoon - std::chrono::minutes(30)).detail,
+            "1 day 1 hour left, counted from when it was added");
+}

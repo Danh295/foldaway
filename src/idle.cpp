@@ -10,16 +10,21 @@ std::string amount(std::int64_t n, const char* unit) {
   return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
 }
 
-// Time left in plain words, rounded up to the minute so it never says "0 minutes": "3 days 2 hours",
-// "5 hours 10 minutes", "1 minute".
+// Time left in plain words, always rounded up so the file is idle by the time stated: to the minute under a day
+// ("5 hours 10 minutes", "1 minute"), to the hour from a day on ("3 days 2 hours").
 std::string describe_left(std::chrono::system_clock::duration left) {
   using namespace std::chrono;
   const std::int64_t total_minutes = ceil<minutes>(left).count();
-  const std::int64_t days = total_minutes / (24 * 60);
-  const std::int64_t hours = total_minutes / 60 % 24;
+  if (total_minutes > 24 * 60) {
+    const std::int64_t total_hours = ceil<hours>(left).count();
+    const std::int64_t whole_days = total_hours / 24;
+    const std::int64_t rest = total_hours % 24;
+    return amount(whole_days, "day") + (rest > 0 ? " " + amount(rest, "hour") : "");
+  }
+  const std::int64_t whole_hours = total_minutes / 60;
   const std::int64_t mins = total_minutes % 60;
-  if (days > 0) return amount(days, "day") + (hours > 0 ? " " + amount(hours, "hour") : "");
-  if (hours > 0) return amount(hours, "hour") + (mins > 0 ? " " + amount(mins, "minute") : "");
+  if (whole_hours == 24) return amount(1, "day");
+  if (whole_hours > 0) return amount(whole_hours, "hour") + (mins > 0 ? " " + amount(mins, "minute") : "");
   return amount(std::max<std::int64_t>(mins, 1), "minute");
 }
 
