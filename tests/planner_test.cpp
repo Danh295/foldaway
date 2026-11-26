@@ -49,7 +49,8 @@ class FakeFilesystem final : public foldaway::Filesystem {
       if (!at.has_relative_path()) return std::nullopt;
     }
   }
-  bool blocked_by_file(const fs::path&) const override { return false; }
+  std::set<fs::path> blocked;  // destinations a regular file stands in the way of
+  bool blocked_by_file(const fs::path& path) const override { return blocked.contains(path); }
   std::optional<foldaway::FileState> file_state(const fs::path& path) const override {
     if (auto it = states.find(path); it != states.end()) return it->second;
     auto it = folders.find(path.parent_path());
@@ -248,7 +249,8 @@ TEST(Planner, FileWhoseModifiedTimeAloneChangesIsStillDownloading) {
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
 }
 
-TEST(Planner, FileThatVanishesWhileBeingCheckedIsLeftOutOfThePlan) {
+TEST(Planner, FileThatCannotBeLookedAtAgainIsLeftAloneWithAReason) {
+  // Gone, or unreadable (say the folder lost its permission): either way it is reported, never silently dropped.
   FakeFilesystem disk;
   disk.folders["/in"] = {{file("a.pdf"), file("b.pdf")}, {}};
   disk.disks["/"] = 1;
@@ -260,9 +262,27 @@ TEST(Planner, FileThatVanishesWhileBeingCheckedIsLeftOutOfThePlan) {
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
+  EXPECT_EQ(plan.decisions[0].detail, "gone or unreadable while being checked");
+  EXPECT_TRUE(plan.decisions[1].moves());
+}
+
+TEST(Planner, DestinationThatChangesDuringTheWaitIsCheckedAgain) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  clock.on_wait = [&] { disk.blocked.insert("/out"); };  // someone puts a file named "out" there
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
   ASSERT_EQ(plan.decisions.size(), 1u);
-  EXPECT_EQ(plan.decisions[0].source, fs::path("/in/b.pdf"));
-  EXPECT_TRUE(plan.decisions[0].moves());
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::destination_not_a_folder);
+  EXPECT_TRUE(plan.decisions[0].destination.empty());
 }
 
 TEST(Planner, FileReplacedByAnotherWithTheSameSizeAndTimeIsStillDownloading) {

@@ -219,16 +219,10 @@ Plan Planner::plan(const RulesFile& rules) const {
       } else {
         decision.rule_name = rule->name;
         // Checked before a name is chosen, so a file that stays does not take a name from one that moves.
-        const std::optional<std::uint64_t> destination_disk = filesystem_.disk_of(rule->destination);
-        if (source_id && source_id == filesystem_.folder_identity(rule->destination)) {
-          decision.skip = SkipReason::already_in_destination;
-        } else if (filesystem_.blocked_by_file(rule->destination)) {
-          decision.skip = SkipReason::destination_not_a_folder;
-        } else if (!source_disk || !destination_disk || *source_disk != *destination_disk) {
-          decision.skip = SkipReason::different_disk;  // an unknown disk is not assumed to be the same one
-        } else {
-          candidates.push_back(
-              {plan.decisions.size(), rule->destination, entry.size_bytes, filesystem_.file_state(decision.source)});
+        decision.skip = destination_problem(source_id, source_disk, rule->destination);
+        if (!decision.skip) {
+          candidates.push_back({plan.decisions.size(), rule->destination, source_id, source_disk, entry.size_bytes,
+                                filesystem_.file_state(decision.source)});
         }
       }
       plan.decisions.push_back(std::move(decision));
@@ -238,35 +232,43 @@ Plan Planner::plan(const RulesFile& rules) const {
   return plan;
 }
 
+std::optional<SkipReason> Planner::destination_problem(const std::optional<FolderIdentity>& source_id,
+                                                       std::optional<std::uint64_t> source_disk,
+                                                       const std::filesystem::path& destination) const {
+  const std::optional<std::uint64_t> destination_disk = filesystem_.disk_of(destination);
+  if (source_id && source_id == filesystem_.folder_identity(destination)) return SkipReason::already_in_destination;
+  if (filesystem_.blocked_by_file(destination)) return SkipReason::destination_not_a_folder;
+  // An unknown disk is not assumed to be the same one.
+  if (!source_disk || !destination_disk || *source_disk != *destination_disk) return SkipReason::different_disk;
+  return std::nullopt;
+}
+
 void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidates,
                               std::set<std::string>& claimed) const {
   // Readiness, second look, after one wait for every candidate in the Plan: a file whose size, modified time or
-  // identity changed since the first look is still being written; one that is gone is left out of the Plan. Names
+  // identity changed since the first look, or that can no longer be looked at, is left alone (never dropped, so
+  // nothing goes unexplained). The destination is checked again, as it may have changed during the wait. Names
   // are then chosen in Plan order for the files that passed.
   if (candidates.empty()) return;
   clock_.wait(settle_wait_);
-  std::vector<bool> gone(plan.decisions.size(), false);
   for (const Candidate& candidate : candidates) {
     Decision& decision = plan.decisions[candidate.index];
     const std::optional<FileState> now = filesystem_.file_state(decision.source);
-    if (!now && !filesystem_.exists(decision.source)) {
-      gone[candidate.index] = true;
+    if (!now) {
+      decision.skip = SkipReason::still_downloading;
+      decision.detail = "gone or unreadable while being checked";
       continue;
     }
-    if (!now || !candidate.first_look || *now != *candidate.first_look || now->size_bytes != candidate.listed_size) {
+    if (!candidate.first_look || *now != *candidate.first_look || now->size_bytes != candidate.listed_size) {
       decision.skip = SkipReason::still_downloading;
       decision.detail = "changed while being checked";
       continue;
     }
+    decision.skip = destination_problem(candidate.source_id, candidate.source_disk, candidate.folder);
+    if (decision.skip) continue;
     decision.settled_as = now;
     decision.destination = free_name(candidate.folder, decision.source.filename().string(), claimed);
   }
-  std::vector<Decision> kept;
-  kept.reserve(plan.decisions.size());
-  for (std::size_t i = 0; i < plan.decisions.size(); ++i) {
-    if (!gone[i]) kept.push_back(std::move(plan.decisions[i]));
-  }
-  plan.decisions = std::move(kept);
 }
 
 }  // namespace foldaway

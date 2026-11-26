@@ -42,7 +42,7 @@ struct Decision {
                                       // when the item is left alone
   std::optional<SkipReason> skip;     // set when the item is left alone
   std::string detail;                 // more about the skip, e.g. "folder" for wrong_kind_of_item; may be empty
-  // For a plain file that passed the readiness check: its size and modified time at the second look, which
+  // For a plain file that passed the readiness check: its size, modified time and identity at the second look, which
   // Planner::still_settled compares again just before the move.
   std::optional<FileState> settled_as;
 
@@ -76,7 +76,8 @@ class Planner {
 
   Plan plan(const RulesFile& rules) const;
 
-  // The check just before a move: whether the file still has the size and modified time the Plan saw. False for a
+  // The check just before a move: whether the file still has the size, modified time and identity (disk and
+  // inode) the Plan saw. False for a
   // Decision that does not move or a file that changed or vanished since; such a file is then left alone as still
   // downloading.
   bool still_settled(const Decision& decision) const;
@@ -87,12 +88,17 @@ class Planner {
   struct Candidate {
     std::size_t index = 0;                // into Plan::decisions
     std::filesystem::path folder;         // the Rule's destination folder
+    std::optional<FolderIdentity> source_id;
+    std::optional<std::uint64_t> source_disk;
     std::uint64_t listed_size = 0;        // the size the listing gave, which the Rule was matched against
     std::optional<FileState> first_look;
   };
-  // Waits once, looks at each candidate again, and either names its destination or leaves it alone as still
-  // downloading; drops candidates that are gone.
+  // Waits once, looks at each candidate again, and either names its destination or leaves it alone with a reason.
   void settle_and_name(Plan& plan, const std::vector<Candidate>& candidates, std::set<std::string>& claimed) const;
+  // Why a file in a Source folder (named by its identity and disk) could not move into this destination, if any.
+  std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
+                                                std::optional<std::uint64_t> source_disk,
+                                                const std::filesystem::path& destination) const;
 
   // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
   // file of this Plan; claims it.

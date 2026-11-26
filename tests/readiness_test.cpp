@@ -98,6 +98,20 @@ TEST(Readiness, FileWithTheEarliestModifiedTimeTheDiskHoldsIsChecked) {
   EXPECT_TRUE(contains(result.out, "old.zip -> ~/Sorted/old.zip")) << result.out;
 }
 
+TEST(Readiness, UnsortedDoesNotWaitForTheCheck) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(10);
+  touch(sandbox.downloads() / "report.pdf");  // matched, so a dry run would wait
+
+  const auto start = std::chrono::steady_clock::now();
+  auto result = sandbox.run({"unsorted"});
+  const auto took = std::chrono::steady_clock::now() - start;
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_LT(took, std::chrono::seconds(5));
+}
+
 TEST(Readiness, HiddenBrowserTempNameIgnoresLetterCase) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kEverythingRules);
