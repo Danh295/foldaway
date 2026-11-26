@@ -3,10 +3,14 @@
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <optional>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -78,6 +82,20 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
   return 0;
 }
 
+// The readiness check's wait. FOLDAWAY_TEST_SETTLE_SECONDS (a whole number up to 60) replaces it so the test
+// harness need not wait seconds on every call; it is not a setting for users. Anything else in it is ignored.
+std::chrono::seconds settle_wait() {
+  const char* text = std::getenv("FOLDAWAY_TEST_SETTLE_SECONDS");
+  if (!text) return Planner::kSettleWait;
+  const std::string_view value(text);
+  unsigned seconds = 0;
+  const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), seconds);
+  if (error != std::errc() || end != value.data() + value.size() || value.empty() || seconds > 60) {
+    return Planner::kSettleWait;
+  }
+  return std::chrono::seconds(seconds);
+}
+
 // Prints each Source folder that could not be read. Returns true if there were any.
 bool report_source_problems(const Plan& plan, const std::filesystem::path& home, std::ostream& err) {
   for (const SourceProblem& p : plan.problems) {
@@ -92,7 +110,7 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  const Plan plan = Planner(filesystem, clock).plan(loaded->file);
+  const Plan plan = Planner(filesystem, clock, settle_wait()).plan(loaded->file);
 
   out << "Dry run: nothing is moved and nothing is recorded.\n";
   std::size_t moving = 0;
@@ -125,7 +143,7 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  const Plan plan = Planner(filesystem, clock).plan(loaded->file);
+  const Plan plan = Planner(filesystem, clock, settle_wait()).plan(loaded->file);
 
   std::size_t found = 0;
   for (const Decision& d : plan.decisions) {

@@ -3,7 +3,9 @@
 
 #include <chrono>
 #include <map>
+#include <functional>
 #include <set>
+#include <vector>
 
 #include "planner.hpp"
 
@@ -24,6 +26,8 @@ class FakeFilesystem final : public foldaway::Filesystem {
   std::map<fs::path, FolderListing> folders;
   std::set<fs::path> taken;              // paths that exist besides the folders' own entries
   std::map<fs::path, std::uint64_t> disks;  // folder -> disk; paths under it share it
+  // A file's size and modified time where a test sets them; otherwise its listed size and a fixed modified time.
+  std::map<fs::path, foldaway::FileState> states;
 
   FolderListing list_folder(const fs::path& folder) const override {
     auto it = folders.find(folder);
@@ -46,6 +50,15 @@ class FakeFilesystem final : public foldaway::Filesystem {
     }
   }
   bool blocked_by_file(const fs::path&) const override { return false; }
+  std::optional<foldaway::FileState> file_state(const fs::path& path) const override {
+    if (auto it = states.find(path); it != states.end()) return it->second;
+    auto it = folders.find(path.parent_path());
+    if (it == folders.end()) return std::nullopt;
+    for (const FolderEntry& e : it->second.entries) {
+      if (e.name == path.filename().string()) return foldaway::FileState{e.size_bytes, std::chrono::nanoseconds(0)};
+    }
+    return std::nullopt;
+  }
   // Each listed folder is its own folder; nothing else is a folder.
   std::optional<foldaway::FolderIdentity> folder_identity(const fs::path& path) const override {
     if (!folders.contains(path)) return std::nullopt;
@@ -57,6 +70,14 @@ class FixedClock final : public foldaway::Clock {
  public:
   explicit FixedClock(std::chrono::system_clock::time_point t) : t_(t) {}
   std::chrono::system_clock::time_point now() const override { return t_; }
+  // Waiting takes no real time: it is recorded, and the test's hook runs instead, so a test can change the disk
+  // between the Planner's two looks at a file.
+  void wait(std::chrono::seconds how_long) const override {
+    waits.push_back(how_long);
+    if (on_wait) on_wait();
+  }
+  mutable std::vector<std::chrono::seconds> waits;
+  std::function<void()> on_wait;
 
  private:
   std::chrono::system_clock::time_point t_;
@@ -186,4 +207,132 @@ TEST(Planner, OtherKindsOfEntryAreWrongKindOfItem) {
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::wrong_kind_of_item);
   EXPECT_EQ(plan.decisions[0].detail, "not a plain file");
   EXPECT_TRUE(plan.decisions[0].rule_name.empty());
+}
+
+// Readiness (ticket 05): a file under an ordinary name must keep the same size and modified time across two looks
+// a few seconds apart. The wait goes through the clock, so these tests take no real time.
+
+TEST(Planner, FileWhoseSizeChangesWhileBeingCheckedIsStillDownloading) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("growing.pdf"), file("done.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  clock.on_wait = [&] { disk.states["/in/growing.pdf"] = {20, std::chrono::nanoseconds(0)}; };
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);  // sorted by name
+  EXPECT_TRUE(plan.decisions[0].moves());
+  EXPECT_EQ(plan.decisions[1].skip, SkipReason::still_downloading);
+  EXPECT_EQ(plan.decisions[1].detail, "changed while being checked");
+  EXPECT_TRUE(plan.decisions[1].destination.empty());
+  EXPECT_EQ(clock.waits, std::vector<std::chrono::seconds>{Planner::kSettleWait});
+}
+
+TEST(Planner, FileWhoseModifiedTimeAloneChangesIsStillDownloading) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("paused.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  clock.on_wait = [&] { disk.states["/in/paused.pdf"] = {10, std::chrono::nanoseconds(1)}; };
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
+}
+
+TEST(Planner, FileThatVanishesWhileBeingCheckedIsStillDownloading) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  clock.on_wait = [&] { disk.folders["/in"] = {}; };
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
+}
+
+TEST(Planner, AChangingFileDoesNotTakeTheNameFromASettledOne) {
+  // Two Source folders both hold report.pdf for /out. The first is still being written, so the second keeps the
+  // plain name.
+  FakeFilesystem disk;
+  disk.folders["/a"] = {{file("report.pdf")}, {}};
+  disk.folders["/b"] = {{file("report.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/a", "/b"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  clock.on_wait = [&] { disk.states["/a/report.pdf"] = {99, std::chrono::nanoseconds(0)}; };
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/report.pdf"));
+}
+
+TEST(Planner, NoWaitWhenNoFileNeedsTheCheck) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{{"folder", EntryKind::directory, 0}, file(".DS_Store"), file("x.pdf.crdownload")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 3u);
+  EXPECT_TRUE(clock.waits.empty());
+}
+
+TEST(Planner, SeveralSourceFoldersShareOneWait) {
+  FakeFilesystem disk;
+  disk.folders["/a"] = {{file("one.pdf")}, {}};
+  disk.folders["/b"] = {{file("two.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/a", "/b"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_TRUE(plan.decisions[0].moves());
+  EXPECT_TRUE(plan.decisions[1].moves());
+  EXPECT_EQ(clock.waits.size(), 1u);
+}
+
+TEST(Planner, FileThatChangesBetweenPlanningAndTheMoveFailsTheCheckBeforeTheMove) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf"), file("b.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  const Planner planner(disk, clock);
+  const Plan plan = planner.plan(rules);
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  ASSERT_TRUE(plan.decisions[0].moves());
+  ASSERT_TRUE(plan.decisions[1].moves());
+
+  disk.states["/in/a.pdf"] = {11, std::chrono::nanoseconds(0)};  // a.pdf starts changing after the Plan was made
+
+  EXPECT_FALSE(planner.still_settled(plan.decisions[0]));
+  EXPECT_TRUE(planner.still_settled(plan.decisions[1]));
 }

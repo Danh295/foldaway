@@ -34,8 +34,13 @@ class Sandbox {
   // and as its HOME.
   Result run(const std::vector<std::string>& args) const;
 
+  // The readiness check's wait for the program, through FOLDAWAY_TEST_SETTLE_SECONDS. 0 by default so tests do not
+  // spend seconds on each call; a test of the wait itself sets it.
+  void set_settle_seconds(int seconds) { settle_seconds_ = seconds; }
+
  private:
   std::filesystem::path root_;
+  int settle_seconds_ = 0;
 };
 
 }  // namespace harness

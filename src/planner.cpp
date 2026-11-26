@@ -6,7 +6,9 @@
 #include <array>
 #include <string_view>
 #include <cctype>
+#include <map>
 #include <set>
+#include <vector>
 
 #include "rule_engine.hpp"
 
@@ -21,11 +23,41 @@ bool is_excluded_name(const std::string& name) {
   return std::find(kExcludedNames.begin(), kExcludedNames.end(), name) != kExcludedNames.end();
 }
 
-bool ends_with_ignoring_case(const std::string& text, const std::string& suffix) {
+bool ends_with_ignoring_case(const std::string& text, std::string_view suffix) {
   if (text.size() < suffix.size()) return false;
   return std::equal(suffix.begin(), suffix.end(), text.end() - static_cast<std::ptrdiff_t>(suffix.size()),
                     [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) ==
                                                 std::tolower(static_cast<unsigned char>(b)); });
+}
+
+// Names browsers give a download that is not finished yet. Adding a browser is a one-line change here.
+//  - Name endings, compared without letter case: Chrome ".crdownload", Safari ".download" (a folder), Firefox
+//    ".part", and the common ".partial" and ".tmp". Only general knowledge; none was observed in the prototype.
+//  - A hidden ".com.<vendor>.<Browser>.<random>" file, as Brave writes (observed as ".com.brave.Browser.XXXXXX",
+//    already at full size before it is renamed to the final name). Chrome likely does the same (unverified).
+// The quarantine attribute is deliberately not used as a "finished" signal: its change on completion was seen once
+// and is a guess (ADR 0006). The idle time covers anything this list misses.
+constexpr std::array<std::string_view, 5> kUnfinishedEndings{".crdownload", ".download", ".part", ".partial", ".tmp"};
+constexpr std::string_view kUnfinishedHiddenPrefix = ".com.";  // then <vendor>.<Browser>.<random>
+
+bool is_unfinished_download_name(const std::string& name) {
+  for (std::string_view ending : kUnfinishedEndings) {
+    if (ends_with_ignoring_case(name, ending)) return true;
+  }
+  if (!name.starts_with(kUnfinishedHiddenPrefix)) return false;
+  // ".com.brave.Browser.k2Lm9P": the vendor, the browser and the random part are each non-empty.
+  const std::string_view rest = std::string_view(name).substr(kUnfinishedHiddenPrefix.size());
+  const auto vendor_end = rest.find('.');
+  if (vendor_end == std::string_view::npos || vendor_end == 0) return false;
+  const auto browser_end = rest.find('.', vendor_end + 1);
+  if (browser_end == std::string_view::npos || browser_end == vendor_end + 1) return false;
+  return browser_end + 1 < rest.size();
+}
+
+// Whether an entry gets the readiness check's two looks: a plain file that no name rule has already left alone.
+bool needs_settle_check(const FolderEntry& entry) {
+  return entry.kind == EntryKind::regular_file && !is_excluded_name(entry.name) &&
+         !is_unfinished_download_name(entry.name);
 }
 
 // Plain words for an item that is not a plain file.
@@ -116,8 +148,13 @@ const char* describe(SkipReason reason) {
     case SkipReason::already_in_destination: return "already in its destination folder";
     case SkipReason::destination_not_a_folder: return "destination is not a folder";
     case SkipReason::excluded: return "excluded";
+    case SkipReason::still_downloading: return "still downloading";
   }
   return "unknown";
+}
+
+bool Planner::still_settled(const Decision& decision) const {
+  return decision.moves() && decision.settled_as && filesystem_.file_state(decision.source) == decision.settled_as;
 }
 
 Plan Planner::plan(const RulesFile& rules) const {
@@ -128,6 +165,12 @@ Plan Planner::plan(const RulesFile& rules) const {
   // folder, otherwise by its tidied path.
   std::set<FolderIdentity> scanned;
   std::set<std::string> scanned_paths;
+  struct Scanned {
+    std::filesystem::path folder;
+    std::optional<FolderIdentity> id;
+    FolderListing listing;
+  };
+  std::vector<Scanned> sources;
   for (const std::filesystem::path& folder : rules.sources) {
     const std::optional<FolderIdentity> source_id = filesystem_.folder_identity(folder);
     if (source_id && !scanned.insert(*source_id).second) continue;
@@ -139,15 +182,37 @@ Plan Planner::plan(const RulesFile& rules) const {
       plan.problems.push_back({folder, listing.error});
       continue;
     }
-    const std::optional<std::uint64_t> source_disk = filesystem_.disk_of(folder);
     std::sort(listing.entries.begin(), listing.entries.end(),
               [](const FolderEntry& a, const FolderEntry& b) { return a.name < b.name; });
+    sources.push_back({folder, source_id, std::move(listing)});
+  }
+
+  // Readiness, first look: the size and modified time of every plain file under an ordinary name, then one wait
+  // for all of them. The second look is in the loop below.
+  std::map<std::filesystem::path, std::optional<FileState>> first_look;
+  for (const Scanned& source : sources) {
+    for (const FolderEntry& entry : source.listing.entries) {
+      if (needs_settle_check(entry)) {
+        first_look[source.folder / entry.name] = filesystem_.file_state(source.folder / entry.name);
+      }
+    }
+  }
+  if (!first_look.empty()) clock_.wait(settle_wait_);
+
+  for (const auto& [folder, source_id, listing] : sources) {
+    const std::optional<std::uint64_t> source_disk = filesystem_.disk_of(folder);
     for (const FolderEntry& entry : listing.entries) {
       Decision decision;
       decision.source_folder = folder;
       decision.source = folder / entry.name;
       if (is_excluded_name(entry.name)) {
         decision.skip = SkipReason::excluded;
+        plan.decisions.push_back(std::move(decision));
+        continue;
+      }
+      if (is_unfinished_download_name(entry.name)) {
+        // Checked before the kind of item, because Safari's unfinished download is a "name.download" folder.
+        decision.skip = SkipReason::still_downloading;
         plan.decisions.push_back(std::move(decision));
         continue;
       }
@@ -159,7 +224,17 @@ Plan Planner::plan(const RulesFile& rules) const {
         plan.decisions.push_back(std::move(decision));
         continue;
       }
-      const Rule* rule = first_matching_rule({entry.name, entry.size_bytes}, rules.rules);
+      // Readiness, second look: anything that changed or vanished since the first look is still being written.
+      const std::optional<FileState> before = first_look.at(decision.source);
+      const std::optional<FileState> now = filesystem_.file_state(decision.source);
+      if (!before || !now || *before != *now) {
+        decision.skip = SkipReason::still_downloading;
+        decision.detail = "changed while being checked";
+        plan.decisions.push_back(std::move(decision));
+        continue;
+      }
+      decision.settled_as = now;
+      const Rule* rule = first_matching_rule({entry.name, now->size_bytes}, rules.rules);
       if (!rule) {
         decision.skip = SkipReason::no_matching_rule;
       } else {

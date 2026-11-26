@@ -44,13 +44,16 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
   for (auto& s : storage) argv.push_back(s.data());
   argv.push_back(nullptr);
 
-  // The child gets a copy of our environment with HOME replaced by the sandbox, built before fork.
+  // The child gets a copy of our environment with HOME replaced by the sandbox and the readiness wait set
+  // (see set_settle_seconds), built before fork.
   std::vector<std::string> env_storage;
   for (char** e = environ; *e; ++e) {
     if (std::string_view(*e).starts_with("HOME=")) continue;
+    if (std::string_view(*e).starts_with("FOLDAWAY_TEST_SETTLE_SECONDS=")) continue;
     env_storage.emplace_back(*e);
   }
   env_storage.push_back("HOME=" + root_.string());
+  env_storage.push_back("FOLDAWAY_TEST_SETTLE_SECONDS=" + std::to_string(settle_seconds_));
   std::vector<char*> envp;
   for (auto& s : env_storage) envp.push_back(s.data());
   envp.push_back(nullptr);

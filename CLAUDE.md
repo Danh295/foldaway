@@ -25,7 +25,8 @@ ctest --test-dir build --output-on-failure       # run all tests
 Tests run the real `foldaway` binary as a separate process through `tests/harness.hpp`. A `Sandbox` gives each test a
 fresh temp folder with an empty Downloads folder and a database path; the program runs with that folder as its working
 directory and `HOME` (so `~/Downloads` is the sandbox's Downloads and the rules file is `Sandbox::rules_path()`). It is
-not yet told the database path (see ticket 05).
+not yet told the database path (see ticket 05). The harness also sets `FOLDAWAY_TEST_SETTLE_SECONDS=0` so the
+readiness check's 3-second wait is skipped; `Sandbox::set_settle_seconds` restores a real wait for one test.
 Sanitizers cover our code, not fetched dependencies. After editing a file within the same second as a build, `touch` it
 or rebuild: make's timestamps can miss the change. CI is `.github/workflows/ci.yml` (macOS, sanitizers on).
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -28,6 +29,14 @@ struct FolderIdentity {
   auto operator<=>(const FolderIdentity&) const = default;
 };
 
+// What the readiness check compares between two looks at a file: a download still being written changes one of
+// these.
+struct FileState {
+  std::uint64_t size_bytes = 0;
+  std::chrono::nanoseconds modified{0};  // the modified time, since 1970
+  bool operator==(const FileState&) const = default;
+};
+
 // The seam between foldaway and the disk. The Planner only reads through it, so tests can hand it a made-up disk.
 // Later tickets add the changing operations (and a fault-injecting test adapter) here.
 class Filesystem {
@@ -53,6 +62,10 @@ class Filesystem {
   // Whether a folder could never be made at this path because the path itself, or the nearest part of it that
   // exists, is something other than a folder (such as a regular file). Following symbolic links.
   virtual bool blocked_by_file(const std::filesystem::path& path) const = 0;
+
+  // The size and modified time of whatever is at this path, not following symbolic links. Empty if nothing is
+  // there or it cannot be looked at.
+  virtual std::optional<FileState> file_state(const std::filesystem::path& path) const = 0;
 };
 
 // The real disk.
@@ -63,6 +76,7 @@ class RealFilesystem final : public Filesystem {
   std::optional<std::uint64_t> disk_of(const std::filesystem::path& path) const override;
   std::optional<FolderIdentity> folder_identity(const std::filesystem::path& path) const override;
   bool blocked_by_file(const std::filesystem::path& path) const override;
+  std::optional<FileState> file_state(const std::filesystem::path& path) const override;
 };
 
 }  // namespace foldaway

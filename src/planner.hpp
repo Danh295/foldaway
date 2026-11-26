@@ -25,6 +25,9 @@ enum class SkipReason {
   destination_not_a_folder,
   // A name foldaway never plans, such as Finder's own ".DS_Store".
   excluded,
+  // An unfinished download: a temporary download name, or a file whose size or modified time changed while it was
+  // being checked (see Planner::settle_wait).
+  still_downloading,
 };
 
 // Plain words for a Skip reason, as printed: "no matching rule".
@@ -39,6 +42,9 @@ struct Decision {
                                       // when the item is left alone
   std::optional<SkipReason> skip;     // set when the item is left alone
   std::string detail;                 // more about the skip, e.g. "folder" for wrong_kind_of_item; may be empty
+  // For a plain file that passed the readiness check: its size and modified time at the second look, which
+  // Planner::still_settled compares again just before the move.
+  std::optional<FileState> settled_as;
 
   bool moves() const { return !skip.has_value(); }
 };
@@ -59,9 +65,21 @@ struct Plan {
 // reads; nothing on disk changes. It takes the file system and the clock as inputs so tests can supply both.
 class Planner {
  public:
-  Planner(const Filesystem& filesystem, const Clock& clock) : filesystem_(filesystem), clock_(clock) {}
+  // The readiness check, a heuristic: a plain file under an ordinary name is settled only if its size and modified
+  // time are the same on two looks this far apart (one wait for the whole Plan, even when idle_hours is 0). It
+  // catches a download written under its final name that is still growing or was paused mid-write within the gap;
+  // it cannot catch one paused for longer, which the idle time covers.
+  static constexpr std::chrono::seconds kSettleWait{3};
+
+  Planner(const Filesystem& filesystem, const Clock& clock, std::chrono::seconds settle_wait = kSettleWait)
+      : filesystem_(filesystem), clock_(clock), settle_wait_(settle_wait) {}
 
   Plan plan(const RulesFile& rules) const;
+
+  // The check just before a move: whether the file still has the size and modified time the Plan saw. False for a
+  // Decision that does not move or a file that changed or vanished since; such a file is then left alone as still
+  // downloading.
+  bool still_settled(const Decision& decision) const;
 
  private:
   // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
@@ -73,6 +91,7 @@ class Planner {
 
   const Filesystem& filesystem_;
   const Clock& clock_;
+  std::chrono::seconds settle_wait_;
 };
 
 }  // namespace foldaway

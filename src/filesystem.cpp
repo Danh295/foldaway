@@ -84,6 +84,15 @@ std::optional<FolderIdentity> RealFilesystem::folder_identity(const std::filesys
   return FolderIdentity{static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
 }
 
+std::optional<FileState> RealFilesystem::file_state(const std::filesystem::path& path) const {
+  struct stat info {};
+  if (::lstat(path.c_str(), &info) != 0) return std::nullopt;
+  FileState state;
+  state.size_bytes = info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
+  state.modified = std::chrono::seconds(info.st_mtimespec.tv_sec) + std::chrono::nanoseconds(info.st_mtimespec.tv_nsec);
+  return state;
+}
+
 bool RealFilesystem::blocked_by_file(const std::filesystem::path& path) const {
   std::filesystem::path at = path.lexically_normal();
   if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
