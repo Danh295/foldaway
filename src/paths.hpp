@@ -16,4 +16,7 @@ std::filesystem::path rules_file_path(const std::filesystem::path& home);
 // "~/x" becomes "<home>/x" and "~" becomes "<home>"; anything else is returned unchanged.
 std::string expand_home(const std::string& text, const std::filesystem::path& home);
 
+// The reverse, for output: "<home>/x" is shown as "~/x" and "<home>" as "~"; anything else is shown in full.
+std::string display_path(const std::filesystem::path& path, const std::filesystem::path& home);
+
 }  // namespace foldaway

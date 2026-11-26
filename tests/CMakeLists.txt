@@ -1,4 +1,4 @@
-add_executable(foldaway_tests cli_test.cpp harness.cpp rules_check_test.cpp rule_engine_test.cpp)
+add_executable(foldaway_tests cli_test.cpp harness.cpp rules_check_test.cpp rule_engine_test.cpp dry_run_test.cpp planner_test.cpp)
 target_include_directories(foldaway_tests PRIVATE .)
 target_link_libraries(foldaway_tests PRIVATE GTest::gtest_main foldaway_core foldaway_warnings)
 # The tests run the real program as a separate process; they learn where it is built from here.

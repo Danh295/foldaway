@@ -4,27 +4,37 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <system_error>
+#include <optional>
 #include <ostream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
+#include "clock.hpp"
 #include "config.hpp"
+#include "filesystem.hpp"
 #include "paths.hpp"
+#include "planner.hpp"
 #include "version.hpp"
 
 namespace foldaway {
 namespace {
 
-// `rules check`: make sure a rules file exists, then report whether it is valid. Returns the exit status.
-int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+// "1 file", "2 files".
+std::string count(std::size_t n, const std::string& one, const std::string& many) {
+  return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+// Makes sure a rules file exists (creating the default one on first use), then loads it. Prints every problem and
+// returns nothing if the file cannot be used.
+std::optional<LoadResult> load_rules(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   const std::filesystem::path path = rules_file_path(home);
   try {
     if (ensure_default_rules_file(path)) out << "Created a default rules file at " << path.string() << "\n";
   } catch (const std::system_error& e) {
     err << e.what() << "\n";
-    return 1;
+    return std::nullopt;
   }
 
   LoadResult loaded = load_rules_file(path, home);
@@ -36,15 +46,79 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
       if (!p.rule_name.empty()) err << "Rule \"" << p.rule_name << "\": ";
       err << p.message << "\n";
     }
-    err << loaded.problems.size() << (loaded.problems.size() == 1 ? " problem" : " problems") << " found in "
-        << path.string() << "\n";
-    return 1;
+    err << count(loaded.problems.size(), "problem", "problems") << " found in " << path.string() << "\n";
+    return std::nullopt;
   }
+  return loaded;
+}
 
-  out << "Rules file " << path.string() << " is valid: " << loaded.file.rules.size()
-      << (loaded.file.rules.size() == 1 ? " Rule" : " Rules") << "\n";
-  for (const auto& source : loaded.file.sources) out << "Source folder: " << source.string() << "\n";
+// `rules check`: make sure a rules file exists, then report whether it is valid. Returns the exit status.
+int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  std::optional<LoadResult> loaded = load_rules(home, out, err);
+  if (!loaded) return 1;
+  out << "Rules file " << rules_file_path(home).string() << " is valid: "
+      << count(loaded->file.rules.size(), "Rule", "Rules") << "\n";
+  for (const auto& source : loaded->file.sources) out << "Source folder: " << source.string() << "\n";
   return 0;
+}
+
+// Prints each Source folder that could not be read. Returns true if there were any.
+bool report_source_problems(const Plan& plan, const std::filesystem::path& home, std::ostream& err) {
+  for (const SourceProblem& p : plan.problems) {
+    err << "Source folder " << display_path(p.folder, home) << " cannot be read: " << p.error.message() << "\n";
+  }
+  return !plan.problems.empty();
+}
+
+// `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
+int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  std::optional<LoadResult> loaded = load_rules(home, out, err);
+  if (!loaded) return 1;
+  RealFilesystem filesystem;
+  SystemClock clock;
+  const Plan plan = Planner(filesystem, clock).plan(loaded->file);
+
+  out << "Dry run: nothing is moved and nothing is recorded.\n";
+  std::size_t moving = 0;
+  const std::filesystem::path* heading = nullptr;
+  for (const Decision& d : plan.decisions) {
+    if (!heading || *heading != d.source_folder) {
+      heading = &d.source_folder;
+      out << "Source folder " << display_path(d.source_folder, home) << "\n";
+    }
+    out << "  " << d.source.filename().string();
+    if (d.moves()) {
+      ++moving;
+      out << " -> " << display_path(d.destination, home) << " (Rule \"" << d.rule_name << "\")\n";
+    } else {
+      out << ": left alone, " << describe(*d.skip);
+      if (!d.detail.empty()) out << " (" << d.detail << ")";
+      if (!d.rule_name.empty()) out << " (Rule \"" << d.rule_name << "\")";
+      out << "\n";
+    }
+  }
+  out << count(moving, "file", "files") << " would move; "
+      << count(plan.decisions.size() - moving, "item", "items") << " left alone.\n";
+  return report_source_problems(plan, home, err) ? 1 : 0;
+}
+
+// `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
+// so they are not listed. Reads only.
+int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  std::optional<LoadResult> loaded = load_rules(home, out, err);
+  if (!loaded) return 1;
+  RealFilesystem filesystem;
+  SystemClock clock;
+  const Plan plan = Planner(filesystem, clock).plan(loaded->file);
+
+  std::size_t found = 0;
+  for (const Decision& d : plan.decisions) {
+    if (d.skip != SkipReason::no_matching_rule) continue;
+    ++found;
+    out << display_path(d.source, home) << "\n";
+  }
+  out << "No Rule matches " << count(found, "file", "files") << ".\n";
+  return report_source_problems(plan, home, err) ? 1 : 0;
 }
 
 }  // namespace
@@ -53,12 +127,30 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App app{"Foldaway: sorts your files by your rules, and remembers every move.", "foldaway"};
   app.set_version_flag("--version", std::string("foldaway ") + FOLDAWAY_VERSION);
 
+  app.require_subcommand(0, 1);  // one command per call, so a later command's status cannot hide an earlier failure
+
   int status = 0;
   const std::filesystem::path home = home_folder();
   CLI::App* rules = app.add_subcommand("rules", "Work with the rules file");
   rules->require_subcommand(1);
   rules->add_subcommand("check", "Check the rules file for mistakes")->callback([&] {
     status = rules_check(home, out, err);
+  });
+
+  bool dry = false;
+  CLI::App* run = app.add_subcommand("run", "Tidy the Source folders now");
+  run->add_flag("--dry-run", dry, "Print the Plan and change nothing");
+  run->callback([&] {
+    if (!dry) {
+      err << "Moving files is not built yet. Try: foldaway run --dry-run\n";
+      status = 1;
+      return;
+    }
+    status = dry_run(home, out, err);
+  });
+
+  app.add_subcommand("unsorted", "List files no Rule matches")->callback([&] {
+    status = unsorted(home, out, err);
   });
 
   if (args.size() <= 1) {

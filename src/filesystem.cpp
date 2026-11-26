@@ -1,0 +1,74 @@
+#include "filesystem.hpp"
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+
+#include <cerrno>
+#include <cstring>
+
+namespace foldaway {
+
+FolderListing RealFilesystem::list_folder(const std::filesystem::path& folder) const {
+  FolderListing listing;
+  DIR* dir = ::opendir(folder.c_str());
+  if (!dir) {
+    listing.error = std::error_code(errno, std::generic_category());
+    return listing;
+  }
+  const int fd = ::dirfd(dir);
+  while (true) {
+    // readdir returns null both at the end and on an error; only errno tells them apart, so it is cleared right
+    // before each call (fstatat below may have left it set).
+    errno = 0;
+    const dirent* item = ::readdir(dir);
+    if (!item) break;
+    const char* name = item->d_name;
+    if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) continue;
+    struct stat info {};
+    if (::fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT) continue;  // vanished while listing
+      // Any other failure (no search permission on the folder, a disk error) means the folder's files cannot be
+      // looked at, so the folder is reported as unreadable rather than shown with files silently missing.
+      listing.error = std::error_code(errno, std::generic_category());
+      break;
+    }
+    FolderEntry entry;
+    entry.name = name;
+    if (S_ISREG(info.st_mode)) entry.kind = EntryKind::regular_file;
+    else if (S_ISDIR(info.st_mode)) entry.kind = EntryKind::directory;
+    else if (S_ISLNK(info.st_mode)) entry.kind = EntryKind::symbolic_link;
+    else entry.kind = EntryKind::other;
+    entry.size_bytes = info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
+    listing.entries.push_back(std::move(entry));
+  }
+  if (const int read_error = errno; !listing.error && read_error != 0) {
+    listing.error = std::error_code(read_error, std::generic_category());
+  }
+  if (listing.error) listing.entries.clear();
+  ::closedir(dir);
+  return listing;
+}
+
+bool RealFilesystem::exists(const std::filesystem::path& path) const {
+  struct stat info {};
+  return ::lstat(path.c_str(), &info) == 0;
+}
+
+std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path& path) const {
+  std::filesystem::path at = path;
+  while (true) {
+    struct stat info {};
+    if (::stat(at.c_str(), &info) == 0) return static_cast<std::uint64_t>(info.st_dev);
+    if (!at.has_relative_path()) return std::nullopt;  // even the root could not be read
+    at = at.parent_path();
+  }
+}
+
+std::optional<FolderIdentity> RealFilesystem::folder_identity(const std::filesystem::path& path) const {
+  struct stat info {};
+  if (::stat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) return std::nullopt;
+  return FolderIdentity{static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
+}
+
+}  // namespace foldaway

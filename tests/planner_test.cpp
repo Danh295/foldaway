@@ -1,0 +1,167 @@
+// The Planner with a made-up disk and a fixed clock: cases that are hard to stage on a real disk.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <map>
+#include <set>
+
+#include "planner.hpp"
+
+namespace {
+using foldaway::Decision;
+using foldaway::EntryKind;
+using foldaway::FolderEntry;
+using foldaway::FolderListing;
+using foldaway::Plan;
+using foldaway::Planner;
+using foldaway::Rule;
+using foldaway::RulesFile;
+using foldaway::SkipReason;
+namespace fs = std::filesystem;
+
+class FakeFilesystem final : public foldaway::Filesystem {
+ public:
+  std::map<fs::path, FolderListing> folders;
+  std::set<fs::path> taken;              // paths that exist besides the folders' own entries
+  std::map<fs::path, std::uint64_t> disks;  // folder -> disk; paths under it share it
+
+  FolderListing list_folder(const fs::path& folder) const override {
+    auto it = folders.find(folder);
+    if (it == folders.end()) return {{}, std::make_error_code(std::errc::no_such_file_or_directory)};
+    return it->second;
+  }
+  bool exists(const fs::path& path) const override {
+    if (taken.contains(path)) return true;
+    auto it = folders.find(path.parent_path());
+    if (it == folders.end()) return false;
+    for (const FolderEntry& e : it->second.entries) {
+      if (e.name == path.filename().string()) return true;
+    }
+    return false;
+  }
+  std::optional<std::uint64_t> disk_of(const fs::path& path) const override {
+    for (fs::path at = path;; at = at.parent_path()) {
+      if (auto it = disks.find(at); it != disks.end()) return it->second;
+      if (!at.has_relative_path()) return std::nullopt;
+    }
+  }
+  // Each listed folder is its own folder; nothing else is a folder.
+  std::optional<foldaway::FolderIdentity> folder_identity(const fs::path& path) const override {
+    if (!folders.contains(path)) return std::nullopt;
+    return foldaway::FolderIdentity{0, std::hash<std::string>{}(path.string())};
+  }
+};
+
+class FixedClock final : public foldaway::Clock {
+ public:
+  explicit FixedClock(std::chrono::system_clock::time_point t) : t_(t) {}
+  std::chrono::system_clock::time_point now() const override { return t_; }
+
+ private:
+  std::chrono::system_clock::time_point t_;
+};
+
+Rule rule(std::string name, fs::path destination, std::vector<std::string> extensions) {
+  Rule r;
+  r.name = std::move(name);
+  r.destination = std::move(destination);
+  r.extensions = std::move(extensions);
+  return r;
+}
+
+FolderEntry file(std::string name) { return {std::move(name), EntryKind::regular_file, 10}; }
+
+const auto kNoon = std::chrono::system_clock::time_point(std::chrono::hours(24 * 20000));
+
+}  // namespace
+
+TEST(Planner, StampsThePlanWithTheClocksTime) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  EXPECT_EQ(plan.planned_at, kNoon);
+  EXPECT_TRUE(plan.decisions.empty());
+}
+
+TEST(Planner, UnknownDestinationDiskIsTreatedAsADifferentDisk) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf")}, {}};
+  disk.disks["/in"] = 1;  // nothing says which disk /out is on
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::different_disk);
+  EXPECT_EQ(plan.decisions[0].rule_name, "PDFs");
+  EXPECT_TRUE(plan.decisions[0].destination.empty());
+}
+
+TEST(Planner, SkippedFileDoesNotTakeANameFromOneThatMoves) {
+  // Two Source folders on different disks both hold report.pdf for /out on disk 1. Only the one on disk 1 moves,
+  // and it keeps the plain name even though the other was listed first.
+  FakeFilesystem disk;
+  disk.folders["/a"] = {{file("report.pdf")}, {}};
+  disk.folders["/b"] = {{file("report.pdf")}, {}};
+  disk.disks = {{"/a", 2}, {"/b", 1}, {"/out", 1}};
+  RulesFile rules;
+  rules.sources = {"/a", "/b"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::different_disk);
+  EXPECT_TRUE(plan.decisions[1].moves());
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/report.pdf"));
+}
+
+TEST(Planner, CounterNamesKeepTheExtensionAndHandleHiddenAndExtensionlessNames) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("archive.tar.gz"), file(".env"), file("README")}, {}};
+  disk.disks["/"] = 1;
+  disk.taken = {"/out/archive.tar.gz", "/out/.env", "/out/README"};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  Rule everything;
+  everything.name = "All";
+  everything.destination = "/out";
+  rules.rules = {everything};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 3u);  // sorted by name
+  EXPECT_EQ(plan.decisions[0].destination, fs::path("/out/.env (2)"));
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/README (2)"));
+  EXPECT_EQ(plan.decisions[2].destination, fs::path("/out/archive.tar (2).gz"));
+}
+
+TEST(Planner, OtherKindsOfEntryAreWrongKindOfItem) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{{"pipe", EntryKind::other, 0}}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  Rule everything;
+  everything.name = "All";
+  everything.destination = "/out";
+  rules.rules = {everything};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::wrong_kind_of_item);
+  EXPECT_EQ(plan.decisions[0].detail, "not a plain file");
+  EXPECT_TRUE(plan.decisions[0].rule_name.empty());
+}
