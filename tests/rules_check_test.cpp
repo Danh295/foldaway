@@ -181,6 +181,22 @@ extensions = ["pdf"]
   EXPECT_TRUE(contains(result.err, "is also a Source folder (~/Downloads/PDFs/)")) << result.err;
 }
 
+TEST(RulesCheck, ADestinationThatIsASourceFolderInOtherLetterCaseIsAnError) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(sources = ["~/Downloads", "~/Desktop"]
+[[rule]]
+name = "PDFs"
+destination = "~/desktop"
+extensions = ["pdf"]
+)");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, ":4: Rule \"PDFs\": ")) << result.err;
+  EXPECT_TRUE(contains(result.err, "the destination \"~/desktop\" is also a Source folder (~/Desktop)")) << result.err;
+}
+
 TEST(RulesCheck, ADestinationInsideASourceFolderIsFine) {
   harness::Sandbox sandbox;
   sandbox.write_rules(R"(sources = ["~/Downloads"]

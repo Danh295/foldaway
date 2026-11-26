@@ -151,10 +151,12 @@ class Loader {
 
   // A destination that is itself a Source folder would have its sorted files sorted again on the next Run. A
   // destination merely inside a Source folder is fine: only files directly inside a Source folder are considered.
+  // Letter case is ignored (A-Z), because most Mac disks treat "~/desktop" and "~/Desktop" as one folder.
   void check_destination_is_not_a_source(const std::filesystem::path& destination, int line,
                                          const std::string& label, const std::string& written) {
+    const std::string wanted = lowercase(tidy(destination).string());
     for (std::size_t i = 0; i < out_.file.sources.size(); ++i) {
-      if (tidy(out_.file.sources[i]) == tidy(destination)) {
+      if (lowercase(tidy(out_.file.sources[i]).string()) == wanted) {
         add(line, label, "the destination \"" + written + "\" is also a Source folder (" + source_texts_[i] +
                              "), so files sorted there would be sorted again");
         return;
