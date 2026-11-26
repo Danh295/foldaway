@@ -99,7 +99,10 @@ class Loader {
     }
     if (auto hours = number(root, "idle_hours", "")) out_.file.idle_hours = static_cast<std::int64_t>(*hours);
     if (const toml::node* sources = root.get("sources")) load_sources(*sources);
-    if (out_.file.sources.empty() && !root.contains("sources")) out_.file.sources.push_back(expand("~/Downloads"));
+    if (out_.file.sources.empty() && !root.contains("sources")) {
+      out_.file.sources.push_back(expand("~/Downloads"));
+      source_texts_.push_back("~/Downloads");
+    }
 
     if (const toml::node* rules = root.get("rule")) {
       const toml::array* list = rules->as_array();
@@ -135,6 +138,29 @@ class Loader {
         continue;
       }
       out_.file.sources.push_back(expand(text->get()));
+      source_texts_.push_back(text->get());
+    }
+  }
+
+  // "a/b/" and "a/./b" are the same folder as "a/b"; links are not followed (Config never reads the disk).
+  static std::filesystem::path tidy(const std::filesystem::path& p) {
+    std::filesystem::path out = p.lexically_normal();
+    if (!out.has_filename() && out.has_relative_path()) out = out.parent_path();
+    return out;
+  }
+
+  // A destination that is itself a Source folder would have its sorted files sorted again on the next Run. A
+  // destination merely inside a Source folder is fine: only files directly inside a Source folder are considered.
+  // Letter case is ignored (A-Z), because most Mac disks treat "~/desktop" and "~/Desktop" as one folder.
+  void check_destination_is_not_a_source(const std::filesystem::path& destination, int line,
+                                         const std::string& label, const std::string& written) {
+    const std::string wanted = lowercase(tidy(destination).string());
+    for (std::size_t i = 0; i < out_.file.sources.size(); ++i) {
+      if (lowercase(tidy(out_.file.sources[i]).string()) == wanted) {
+        add(line, label, "the destination \"" + written + "\" is also a Source folder (" + source_texts_[i] +
+                             "), so files sorted there would be sorted again");
+        return;
+      }
     }
   }
 
@@ -175,6 +201,7 @@ class Loader {
         add(line_of(*n), label, "the destination \"" + s->get() + "\" " + why);
       } else {
         rule.destination = expand(s->get());
+        check_destination_is_not_a_source(rule.destination, line_of(*n), label, s->get());
       }
     } else {
       add(rule.line, label, "this Rule has no destination");
@@ -235,6 +262,7 @@ class Loader {
   const std::filesystem::path& home_;
   LoadResult& out_;
   std::map<std::string, int> names_;
+  std::vector<std::string> source_texts_;  // each Source folder as written, parallel to out_.file.sources
 };
 
 }  // namespace
@@ -252,10 +280,17 @@ LoadResult load_rules_file(const std::filesystem::path& path, const std::filesys
   }
   std::stringstream text;
   text << in.rdbuf();
+  return load_rules_text(text.str(), path.string(), home);
+}
 
+const char* default_rules_text() { return kDefaultRules; }
+
+LoadResult load_rules_text(const std::string& text, const std::string& source_name,
+                           const std::filesystem::path& home) {
+  LoadResult result;
   toml::table root;
   try {
-    root = toml::parse(text.str(), path.string());
+    root = toml::parse(text, source_name);
   } catch (const toml::parse_error& e) {
     result.problems.push_back({static_cast<int>(e.source().begin.line), "",
                                "not valid TOML: " + std::string(e.description())});

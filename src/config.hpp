@@ -31,6 +31,13 @@ struct LoadResult {
 // because nothing after it can be trusted). Never changes the file.
 LoadResult load_rules_file(const std::filesystem::path& path, const std::filesystem::path& home);
 
+// The same check on rules-file text already in memory; source_name names it in TOML error messages.
+LoadResult load_rules_text(const std::string& text, const std::string& source_name,
+                           const std::filesystem::path& home);
+
+// The text of the default rules file.
+const char* default_rules_text();
+
 // Writes the default rules file if none exists, never replacing an existing file. Returns true if it created one.
 bool ensure_default_rules_file(const std::filesystem::path& path);
 

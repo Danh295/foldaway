@@ -1,0 +1,68 @@
+#pragma once
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace foldaway {
+
+// What kind of thing a folder entry is, seen without following symbolic links.
+enum class EntryKind { regular_file, directory, symbolic_link, other };
+
+struct FolderEntry {
+  std::string name;  // the entry's name inside its folder
+  EntryKind kind = EntryKind::other;
+  std::uint64_t size_bytes = 0;
+};
+
+struct FolderListing {
+  std::vector<FolderEntry> entries;  // in no particular order
+  std::error_code error;             // set when the folder itself could not be read; entries is then empty
+};
+
+struct FolderIdentity {
+  std::uint64_t disk = 0;
+  std::uint64_t inode = 0;
+  auto operator<=>(const FolderIdentity&) const = default;
+};
+
+// The seam between foldaway and the disk. The Planner only reads through it, so tests can hand it a made-up disk.
+// Later tickets add the changing operations (and a fault-injecting test adapter) here.
+class Filesystem {
+ public:
+  virtual ~Filesystem() = default;
+
+  // The entries directly inside a folder (not "." or ".."). An entry that vanishes while being listed is left out.
+  virtual FolderListing list_folder(const std::filesystem::path& folder) const = 0;
+
+  // Whether anything (a file, a folder, even a broken symbolic link) is at this path. On a case-insensitive disk,
+  // "Report.pdf" exists when "report.pdf" does, which is what collision naming needs.
+  virtual bool exists(const std::filesystem::path& path) const = 0;
+
+  // A number naming the disk the path is on, following symbolic links. A path that does not exist yet is on the
+  // disk of its nearest existing parent folder, because that is where it would be created. Empty if not even "/"
+  // can be read.
+  virtual std::optional<std::uint64_t> disk_of(const std::filesystem::path& path) const = 0;
+
+  // Which folder a path names, following symbolic links, as its disk and inode: "~/downloads", a trailing "/" or a
+  // symbolic link to the folder all give the same answer. Empty if the path is not an existing folder.
+  virtual std::optional<FolderIdentity> folder_identity(const std::filesystem::path& path) const = 0;
+
+  // Whether a folder could never be made at this path because the path itself, or the nearest part of it that
+  // exists, is something other than a folder (such as a regular file). Following symbolic links.
+  virtual bool blocked_by_file(const std::filesystem::path& path) const = 0;
+};
+
+// The real disk.
+class RealFilesystem final : public Filesystem {
+ public:
+  FolderListing list_folder(const std::filesystem::path& folder) const override;
+  bool exists(const std::filesystem::path& path) const override;
+  std::optional<std::uint64_t> disk_of(const std::filesystem::path& path) const override;
+  std::optional<FolderIdentity> folder_identity(const std::filesystem::path& path) const override;
+  bool blocked_by_file(const std::filesystem::path& path) const override;
+};
+
+}  // namespace foldaway
