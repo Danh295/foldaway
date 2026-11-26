@@ -125,8 +125,9 @@ std::chrono::system_clock::time_point to_time_point(const timespec& t) {
 }
 
 // When the file arrived in its folder, from the file system's date-added attribute (kept by cp -p and mv, unlike
-// the modified date). Empty if the disk does not record it.
-std::optional<std::chrono::system_clock::time_point> added_time(const std::filesystem::path& path) {
+// the modified date). Empty if the disk does not record it. Sets failed when the file could not be looked at
+// (it vanished, or no permission), which is not the same as a disk that keeps no such date.
+std::optional<std::chrono::system_clock::time_point> added_time(const std::filesystem::path& path, bool& failed) {
   attrlist request{};
   request.bitmapcount = ATTR_BIT_MAP_COUNT;
   request.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ADDEDTIME;
@@ -135,7 +136,10 @@ std::optional<std::chrono::system_clock::time_point> added_time(const std::files
     attribute_set_t returned;
     timespec added;
   } reply{};
-  if (::getattrlist(path.c_str(), &request, &reply, sizeof reply, FSOPT_NOFOLLOW) != 0) return std::nullopt;
+  if (::getattrlist(path.c_str(), &request, &reply, sizeof reply, FSOPT_NOFOLLOW) != 0) {
+    failed = errno != ENOTSUP && errno != EINVAL;  // those two mean the disk does not offer the attribute
+    return std::nullopt;
+  }
   if (!(reply.returned.commonattr & ATTR_CMN_ADDEDTIME)) return std::nullopt;
   timespec added;  // copied out, because inside the packed reply it may not be aligned for a timespec
   std::memcpy(&added, reinterpret_cast<const char*>(&reply) + offsetof(decltype(reply), added), sizeof added);
@@ -185,7 +189,9 @@ std::optional<FileDates> RealFilesystem::file_dates(const std::filesystem::path&
   if (::lstat(path.c_str(), &info) != 0) return std::nullopt;
   FileDates dates;
   dates.modified = to_time_point(info.st_mtimespec);
-  dates.added = added_time(path);
+  bool failed = false;
+  dates.added = added_time(path, failed);
+  if (failed) return std::nullopt;
   dates.last_opened = last_opened_time(path);
   return dates;
 }

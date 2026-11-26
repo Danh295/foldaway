@@ -23,8 +23,10 @@ namespace fs = std::filesystem;
 
 namespace {
 timespec to_timespec(std::chrono::system_clock::time_point t) {
-  const auto since = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch());
-  return {static_cast<time_t>(since.count() / 1'000'000'000), static_cast<long>(since.count() % 1'000'000'000)};
+  // Whole seconds rounded down, so the nanoseconds part is never negative, even before 1970.
+  const auto whole = std::chrono::floor<std::chrono::seconds>(t.time_since_epoch());
+  const auto rest = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch() - whole);
+  return {static_cast<time_t>(whole.count()), static_cast<long>(rest.count())};
 }
 }  // namespace
 

@@ -413,6 +413,22 @@ TEST(PlannerIdle, AFileNoRuleMatchesIsNotAskedForItsDates) {
   EXPECT_EQ(world.plan_one().skip, SkipReason::no_matching_rule);
 }
 
+TEST(PlannerIdle, IdleTimeZeroMovesAFileEvenWithADateInTheFuture) {
+  IdleWorld world(dates(hours(1), hours(-24 * 365)));  // modified a year from now, as a bad archive can leave it
+  world.rules.rules[0].idle_hours = 0;
+
+  EXPECT_TRUE(world.plan_one().moves());
+}
+
+TEST(PlannerIdle, LastOpenedLessThanASecondAfterAddedIsNotNamed) {
+  // Spotlight's dates are rounded differently from the disk's, so one moment can arrive a little apart.
+  foldaway::FileDates d = dates(hours(2), hours(5));
+  d.last_opened = *d.added + std::chrono::milliseconds(500);
+  IdleWorld world(d);
+
+  EXPECT_EQ(world.plan_one().detail, "22 hours left, counted from when it was added");
+}
+
 TEST(PlannerIdle, AWaitOfADayOrMoreRoundsUpToTheHour) {
   IdleWorld world(dates(hours(24), hours(24)));
   world.rules.idle_hours = 48;

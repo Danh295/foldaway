@@ -36,14 +36,17 @@ std::int64_t idle_hours_for(const Rule& rule, const RulesFile& rules) {
 
 std::optional<std::string> idle_wait(const FileDates& dates, std::int64_t idle_hours,
                                      std::chrono::system_clock::time_point now) {
-  // Ties go to added, then modified, so last-opened is named only when it alone is the latest date.
+  if (idle_hours <= 0) return std::nullopt;  // 0 means as soon as the file is settled, even if a date is in the future
+  // Ties go to added, then modified, so last-opened is named only when it alone is the latest date. It must be
+  // more than a second later to count: it comes from Spotlight, whose dates are rounded differently from the disk's,
+  // so the same moment can arrive a microsecond apart.
   std::chrono::system_clock::time_point latest = dates.modified;
   const char* counted_from = "last changed";
   if (dates.added && *dates.added >= latest) {
     latest = *dates.added;
     counted_from = "added";
   }
-  if (dates.last_opened && *dates.last_opened > latest) {
+  if (dates.last_opened && *dates.last_opened > latest + std::chrono::seconds(1)) {
     latest = *dates.last_opened;
     counted_from = "last opened";
   }
