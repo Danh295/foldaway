@@ -127,9 +127,9 @@ TEST(Planner, SkippedFileDoesNotTakeANameFromOneThatMoves) {
 
 TEST(Planner, CounterNamesKeepTheExtensionAndHandleHiddenAndExtensionlessNames) {
   FakeFilesystem disk;
-  disk.folders["/in"] = {{file("archive.tar.gz"), file(".env"), file("README")}, {}};
+  disk.folders["/in"] = {{file("archive.tar.gz"), file(".env"), file("README"), file("notes.")}, {}};
   disk.disks["/"] = 1;
-  disk.taken = {"/out/archive.tar.gz", "/out/.env", "/out/README"};
+  disk.taken = {"/out/archive.tar.gz", "/out/.env", "/out/README", "/out/notes."};
   RulesFile rules;
   rules.sources = {"/in"};
   Rule everything;
@@ -140,10 +140,11 @@ TEST(Planner, CounterNamesKeepTheExtensionAndHandleHiddenAndExtensionlessNames) 
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
-  ASSERT_EQ(plan.decisions.size(), 3u);  // sorted by name
+  ASSERT_EQ(plan.decisions.size(), 4u);  // sorted by name
   EXPECT_EQ(plan.decisions[0].destination, fs::path("/out/.env (2)"));
   EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/README (2)"));
   EXPECT_EQ(plan.decisions[2].destination, fs::path("/out/archive.tar (2).gz"));
+  EXPECT_EQ(plan.decisions[3].destination, fs::path("/out/notes. (2)"));
 }
 
 TEST(Planner, OtherKindsOfEntryAreWrongKindOfItem) {

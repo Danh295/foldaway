@@ -180,7 +180,7 @@ TEST(DryRun, WithNoRulesFileUsesTheDefaultRulesAndCreatesNothing) {
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_TRUE(contains(result.out, "a.pdf -> ~/Downloads/PDFs/a.pdf (Rule \"PDFs\")")) << result.out;
-  EXPECT_TRUE(contains(result.out, "foldaway rules check")) << result.out;
+  EXPECT_TRUE(contains(result.err, "foldaway rules check")) << result.err;
   EXPECT_EQ(snapshot(sandbox.root()), before);
   EXPECT_FALSE(fs::exists(sandbox.rules_path()));
 }

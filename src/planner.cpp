@@ -59,11 +59,12 @@ std::string fold_name(const std::string& text) {
 }
 
 // "report.pdf" with counter 2 is "report (2).pdf"; "README" is "README (2)". The counter goes before the last
-// extension only ("archive.tar (2).gz"), and a leading dot starts a hidden name, not an extension (".env (2)").
+// extension only ("archive.tar (2).gz"); as in the RuleEngine, a leading dot starts a hidden name and a trailing dot
+// ends one, so neither is an extension (".env (2)", "notes. (2)").
 std::string with_counter(const std::string& name, int counter) {
   const std::string mark = " (" + std::to_string(counter) + ")";
   const auto dot = name.rfind('.');
-  if (dot == std::string::npos || dot == 0) return name + mark;
+  if (dot == std::string::npos || dot == 0 || dot + 1 == name.size()) return name + mark;
   return name.substr(0, dot) + mark + name.substr(dot);
 }
 

@@ -59,12 +59,13 @@ bool RealFilesystem::exists(const std::filesystem::path& path) const {
 std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path& path) const {
   std::filesystem::path at = path.lexically_normal();
   if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
+  bool walked_up = false;
   while (true) {
     struct stat info {};
     if (::stat(at.c_str(), &info) == 0) {
       // A missing path directly under /Volumes is a drive that is not plugged in, not a folder on the boot disk.
       // (Compared without letter case, as the boot disk ignores it: "/volumes/Backup" is the same place.)
-      if (at != path && ::strcasecmp(at.c_str(), "/Volumes") == 0) return std::nullopt;
+      if (walked_up && ::strcasecmp(at.c_str(), "/Volumes") == 0) return std::nullopt;
       return static_cast<std::uint64_t>(info.st_dev);
     }
     // Walk up only past a path that is simply not there yet. Any other error, or a symbolic link whose target is
@@ -73,6 +74,7 @@ std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path
     if (::lstat(at.c_str(), &info) == 0) return std::nullopt;
     if (!at.has_relative_path()) return std::nullopt;  // even the root could not be read
     at = at.parent_path();
+    walked_up = true;
   }
 }
 
