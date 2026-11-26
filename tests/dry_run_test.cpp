@@ -185,6 +185,18 @@ TEST(DryRun, WithNoRulesFileUsesTheDefaultRulesAndCreatesNothing) {
   EXPECT_FALSE(fs::exists(sandbox.rules_path()));
 }
 
+TEST(DryRun, BrokenLinkAsTheRulesFileIsAnErrorNotTheDefaultRules) {
+  harness::Sandbox sandbox;
+  fs::create_directories(sandbox.rules_path().parent_path());
+  fs::create_symlink(sandbox.root() / "gone.toml", sandbox.rules_path());
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_FALSE(contains(result.out, "using the default Rules")) << result.out;
+  EXPECT_TRUE(contains(result.err, "rules file")) << result.err;
+}
+
 TEST(Unsorted, WithNoRulesFileUsesTheDefaultRulesAndCreatesNothing) {
   harness::Sandbox sandbox;
   touch(sandbox.downloads() / "notes.txt");
