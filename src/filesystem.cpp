@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <strings.h>
 
 namespace foldaway {
 
@@ -62,7 +63,8 @@ std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path
     struct stat info {};
     if (::stat(at.c_str(), &info) == 0) {
       // A missing path directly under /Volumes is a drive that is not plugged in, not a folder on the boot disk.
-      if (at == "/Volumes" && at != path) return std::nullopt;
+      // (Compared without letter case, as the boot disk ignores it: "/volumes/Backup" is the same place.)
+      if (at != path && ::strcasecmp(at.c_str(), "/Volumes") == 0) return std::nullopt;
       return static_cast<std::uint64_t>(info.st_dev);
     }
     // Walk up only past a path that is simply not there yet. Any other error, or a symbolic link whose target is
