@@ -1,14 +1,14 @@
-# 03: `run --dry-run` prints the prediction
+# 03: Dry run prediction
 
-**What to build:** The user runs `run --dry-run` and sees, for every item directly inside each source folder, either the rule and the predicted destination or the reason it would be skipped. Nothing on disk or in any database changes. The real file-listing capability enters as the Filesystem module's real adapter, which the Planner receives as an input.
+**What to build:** A user runs `foldaway run --dry-run` and sees, for every file directly inside a Source folder, the rule that matched and the predicted destination, or the Skip reason. Nothing changes on disk or in the database. `unsorted` lists files no rule matches.
 
 **Blocked by:** 02 Rules file and `rules check`
 
 **Status:** ready-for-agent
 
-- [ ] Only items directly inside a source folder are considered; subfolder contents are never listed.
-- [ ] Directories, symbolic links, and app bundles are skipped with a stated reason; no-match files are reported as such; a destination on a different disk is reported as a skip with that reason.
-- [ ] Destination folders that sit inside a source folder are never treated as candidates.
-- [ ] A name clash at the destination is predicted with the counter name that would be used.
-- [ ] The dry run creates no files or folders, and no database is created or changed; a test asserts the folder tree and database location are byte-for-byte unchanged afterwards.
-- [ ] An unreadable source folder produces a clear access-denied message, never an empty result.
+- [ ] The Planner lists only files directly inside each Source folder; directories, symbolic links and app bundles are skipped with a stated reason; destination folders inside a Source folder are never re-sorted.
+- [ ] Each line shows the file, the Rule (or Learned rule once it exists) and the predicted destination, or the Skip reason: no matching rule, wrong kind of item, or different disk.
+- [ ] A name clash shows the `name (2).pdf` candidate the move would use; the real move (ticket 06) still finds the name by refusing to overwrite.
+- [ ] The dry run changes no file and writes nothing to the database, and is not a Run.
+- [ ] `unsorted` lists files no rule matches, with a count that says "1 file", not "1 files".
+- [ ] Behaviour tests run the real binary on a temporary folder and rules file; the Planner takes the file system and the clock as inputs.
