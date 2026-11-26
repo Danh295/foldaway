@@ -1,0 +1,53 @@
+#include "idle.hpp"
+
+#include <algorithm>
+
+namespace foldaway {
+namespace {
+
+// "1 hour", "2 hours".
+std::string amount(std::int64_t n, const char* unit) {
+  return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
+}
+
+// Time left in plain words, rounded up to the minute so it never says "0 minutes": "3 days 2 hours",
+// "5 hours 10 minutes", "1 minute".
+std::string describe_left(std::chrono::system_clock::duration left) {
+  using namespace std::chrono;
+  const std::int64_t total_minutes = ceil<minutes>(left).count();
+  const std::int64_t days = total_minutes / (24 * 60);
+  const std::int64_t hours = total_minutes / 60 % 24;
+  const std::int64_t mins = total_minutes % 60;
+  if (days > 0) return amount(days, "day") + (hours > 0 ? " " + amount(hours, "hour") : "");
+  if (hours > 0) return amount(hours, "hour") + (mins > 0 ? " " + amount(mins, "minute") : "");
+  return amount(std::max<std::int64_t>(mins, 1), "minute");
+}
+
+}  // namespace
+
+std::int64_t idle_hours_for(const Rule& rule, const RulesFile& rules) {
+  return rule.idle_hours.value_or(rules.idle_hours);
+}
+
+std::optional<std::string> idle_wait(const FileDates& dates, std::int64_t idle_hours,
+                                     std::chrono::system_clock::time_point now) {
+  // Ties go to added, then modified, so last-opened is named only when it alone is the latest date.
+  std::chrono::system_clock::time_point latest = dates.modified;
+  const char* counted_from = "last changed";
+  if (dates.added && *dates.added >= latest) {
+    latest = *dates.added;
+    counted_from = "added";
+  }
+  if (dates.last_opened && *dates.last_opened > latest) {
+    latest = *dates.last_opened;
+    counted_from = "last opened";
+  }
+  // Config only checks that idle_hours is not negative; capping it at about 1,000 years keeps the sum below from
+  // overflowing while still meaning "never" for any real file.
+  const std::int64_t capped = std::clamp<std::int64_t>(idle_hours, 0, 24 * 366 * 1000);
+  const auto idle_from = latest + std::chrono::hours(capped);
+  if (now >= idle_from) return std::nullopt;
+  return describe_left(idle_from - now) + " left, counted from when it was " + counted_from;
+}
+
+}  // namespace foldaway

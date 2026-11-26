@@ -8,6 +8,7 @@
 #include <cctype>
 #include <set>
 
+#include "idle.hpp"
 #include "rule_engine.hpp"
 
 namespace foldaway {
@@ -108,6 +109,21 @@ std::filesystem::path Planner::free_name(const std::filesystem::path& folder, co
   }
 }
 
+bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,
+                         std::chrono::system_clock::time_point now) const {
+  const std::optional<FileDates> dates = filesystem_.file_dates(decision.source);
+  if (!dates) {
+    decision.skip = SkipReason::unreadable_file;
+    return false;
+  }
+  if (std::optional<std::string> wait = idle_wait(*dates, idle_hours_for(rule, rules), now)) {
+    decision.skip = SkipReason::not_idle_yet;
+    decision.detail = std::move(*wait);
+    return false;
+  }
+  return true;
+}
+
 const char* describe(SkipReason reason) {
   switch (reason) {
     case SkipReason::no_matching_rule: return "no matching rule";
@@ -116,6 +132,8 @@ const char* describe(SkipReason reason) {
     case SkipReason::already_in_destination: return "already in its destination folder";
     case SkipReason::destination_not_a_folder: return "destination is not a folder";
     case SkipReason::excluded: return "excluded";
+    case SkipReason::not_idle_yet: return "not idle yet";
+    case SkipReason::unreadable_file: return "file cannot be read";
   }
   return "unknown";
 }
@@ -172,6 +190,9 @@ Plan Planner::plan(const RulesFile& rules) const {
           decision.skip = SkipReason::destination_not_a_folder;
         } else if (!source_disk || !destination_disk || *source_disk != *destination_disk) {
           decision.skip = SkipReason::different_disk;  // an unknown disk is not assumed to be the same one
+        } else if (!check_idle(decision, *rule, rules, plan.planned_at)) {
+          // Waits for this Rule: the idle check comes after the match, so the file never falls through to a later
+          // Rule. Destination problems are reported first, as they would stop the move even once the file is idle.
         } else {
           decision.destination = free_name(rule->destination, entry.name, claimed);
         }

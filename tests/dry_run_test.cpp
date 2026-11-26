@@ -2,6 +2,7 @@
 
 #include <sys/stat.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -14,7 +15,16 @@ namespace fs = std::filesystem;
 
 bool contains(const std::string& hay, const std::string& needle) { return hay.find(needle) != std::string::npos; }
 
+// Makes a file that arrived and last changed 30 days ago, so it is idle under any idle time a test sets.
 void touch(const fs::path& p, const std::string& text = "x") {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary) << text;
+  const auto long_ago = std::chrono::system_clock::now() - std::chrono::hours(24 * 30);
+  harness::set_file_dates(p, long_ago, long_ago);
+}
+
+// Makes a file that arrived just now.
+void touch_new(const fs::path& p, const std::string& text = "x") {
   fs::create_directories(p.parent_path());
   std::ofstream(p, std::ios::binary) << text;
 }
@@ -545,4 +555,52 @@ TEST(Unsorted, SaysSoWhenEveryFileMatchesARule) {
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_TRUE(contains(result.out, "No Rule matches 0 files.")) << result.out;
+}
+
+// Idle time.
+
+TEST(DryRun, ACopyThatKeptAnOldModifiedDateWaitsFromWhenItWasAdded) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);  // default idle time: 24 hours
+  // As a copy that keeps dates would: it arrives now, but its modified date is a year old.
+  const fs::path file = sandbox.downloads() / "report.pdf";
+  touch_new(file);
+  harness::set_file_dates(file, std::chrono::system_clock::now() - std::chrono::hours(24 * 365));
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, not idle yet (")) << result.out;
+  EXPECT_TRUE(contains(result.out, " left, counted from when it was added) (Rule \"PDFs\")")) << result.out;
+  EXPECT_FALSE(contains(result.out, "last opened")) << result.out;
+  EXPECT_TRUE(contains(result.out, "0 files would move")) << result.out;
+}
+
+TEST(DryRun, ARuleWithIdleTimeZeroMovesANewFile) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+idle_hours = 48
+[[rule]]
+name = "PDFs"
+destination = "~/Downloads/PDFs"
+extensions = ["pdf"]
+idle_hours = 0
+)");
+  touch_new(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf -> ~/Downloads/PDFs/report.pdf (Rule \"PDFs\")")) << result.out;
+}
+
+TEST(DryRun, TheTopLevelIdleTimeAppliesToARuleWithoutItsOwn) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules("idle_hours = 0\n" + std::string(kPdfRules));
+  touch_new(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf -> ~/Downloads/PDFs/report.pdf (Rule \"PDFs\")")) << result.out;
 }

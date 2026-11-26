@@ -25,6 +25,10 @@ enum class SkipReason {
   destination_not_a_folder,
   // A name foldaway never plans, such as Finder's own ".DS_Store".
   excluded,
+  // The file matches a Rule but is not idle yet; detail says how long is left. It waits for that Rule.
+  not_idle_yet,
+  // The file's dates could not be read (it vanished after listing, or no permission), so its idle time is unknown.
+  unreadable_file,
 };
 
 // Plain words for a Skip reason, as printed: "no matching rule".
@@ -68,6 +72,9 @@ class Planner {
   // file of this Plan; claims it.
   std::filesystem::path free_name(const std::filesystem::path& folder, const std::string& name,
                                   std::set<std::string>& claimed) const;
+  // True if the file in decision is idle for rule at now (the Plan's one time); otherwise sets decision's Skip reason and detail.
+  bool check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,
+                  std::chrono::system_clock::time_point now) const;
   // What a claimed destination name is remembered by, so two spellings of one folder share their names.
   std::string claim_key(const std::filesystem::path& folder, const std::string& name) const;
 

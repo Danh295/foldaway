@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <limits>
 #include <map>
 #include <set>
 
@@ -24,6 +25,9 @@ class FakeFilesystem final : public foldaway::Filesystem {
   std::map<fs::path, FolderListing> folders;
   std::set<fs::path> taken;              // paths that exist besides the folders' own entries
   std::map<fs::path, std::uint64_t> disks;  // folder -> disk; paths under it share it
+  // A file's dates; a file not listed here was added and last changed long ago, so it is idle.
+  std::map<fs::path, foldaway::FileDates> dates;
+  std::set<fs::path> unreadable;  // files whose dates cannot be read
 
   FolderListing list_folder(const fs::path& folder) const override {
     auto it = folders.find(folder);
@@ -46,6 +50,12 @@ class FakeFilesystem final : public foldaway::Filesystem {
     }
   }
   bool blocked_by_file(const fs::path&) const override { return false; }
+  std::optional<foldaway::FileDates> file_dates(const fs::path& path) const override {
+    if (unreadable.contains(path)) return std::nullopt;
+    if (auto it = dates.find(path); it != dates.end()) return it->second;
+    const auto long_ago = std::chrono::system_clock::time_point(std::chrono::hours(24 * 10000));
+    return foldaway::FileDates{long_ago, long_ago, std::nullopt};
+  }
   // Each listed folder is its own folder; nothing else is a folder.
   std::optional<foldaway::FolderIdentity> folder_identity(const fs::path& path) const override {
     if (!folders.contains(path)) return std::nullopt;
@@ -186,4 +196,219 @@ TEST(Planner, OtherKindsOfEntryAreWrongKindOfItem) {
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::wrong_kind_of_item);
   EXPECT_EQ(plan.decisions[0].detail, "not a plain file");
   EXPECT_TRUE(plan.decisions[0].rule_name.empty());
+}
+
+// Idle time. kNoon is "now"; each file's dates are set in hours before it.
+
+namespace {
+using std::chrono::hours;
+using std::chrono::seconds;
+
+foldaway::FileDates dates(std::optional<hours> added_ago, hours changed_ago,
+                          std::optional<hours> opened_ago = std::nullopt) {
+  foldaway::FileDates d;
+  if (added_ago) d.added = kNoon - *added_ago;
+  d.modified = kNoon - changed_ago;
+  if (opened_ago) d.last_opened = kNoon - *opened_ago;
+  return d;
+}
+
+// One Source folder /in holding a.pdf with the given dates, one PDFs Rule to /out on the same disk.
+struct IdleWorld {
+  FakeFilesystem disk;
+  RulesFile rules;
+  explicit IdleWorld(foldaway::FileDates d) {
+    disk.folders["/in"] = {{file("a.pdf")}, {}};
+    disk.disks["/"] = 1;
+    disk.dates["/in/a.pdf"] = d;
+    rules.sources = {"/in"};
+    rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  }
+  Decision plan_one(std::chrono::system_clock::time_point now = kNoon) const {
+    FixedClock clock(now);
+    const Plan plan = Planner(disk, clock).plan(rules);
+    EXPECT_EQ(plan.decisions.size(), 1u);
+    return plan.decisions.at(0);
+  }
+};
+
+}  // namespace
+
+TEST(PlannerIdle, MatchingFileThatIsTooNewWaits) {
+  IdleWorld world(dates(hours(2), hours(2)));  // default idle time: 24 hours
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.rule_name, "PDFs");
+  EXPECT_TRUE(d.destination.empty());
+  EXPECT_EQ(d.detail, "22 hours left, counted from when it was added");
+}
+
+TEST(PlannerIdle, ChangedLaterThanAddedCounts) {
+  IdleWorld world(dates(hours(30), hours(3)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.detail, "21 hours left, counted from when it was last changed");
+}
+
+TEST(PlannerIdle, LastOpenedLaterThanTheOthersCounts) {
+  IdleWorld world(dates(hours(30), hours(30), hours(1)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.detail, "23 hours left, counted from when it was last opened");
+}
+
+TEST(PlannerIdle, MissingLastOpenedIsNotAnErrorAndTheOtherTwoDecide) {
+  IdleWorld world(dates(hours(30), hours(25)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_TRUE(d.moves());
+  EXPECT_EQ(d.destination, fs::path("/out/a.pdf"));
+}
+
+TEST(PlannerIdle, MissingAddedDateLeavesModifiedToDecide) {
+  IdleWorld world(dates(std::nullopt, hours(4)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.detail, "20 hours left, counted from when it was last changed");
+}
+
+TEST(PlannerIdle, LastOpenedThatTiesAnotherDateIsNotNamed) {
+  // For a file it has no record of, Spotlight can answer with the modified date; that must not be called an open.
+  IdleWorld world(dates(hours(30), hours(3), hours(3)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.detail, "21 hours left, counted from when it was last changed");
+}
+
+TEST(PlannerIdle, LastOpenedEarlierThanTheOthersIsNotNamed) {
+  IdleWorld world(dates(hours(2), hours(5), hours(10)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.detail, "22 hours left, counted from when it was added");
+}
+
+TEST(PlannerIdle, TheTopLevelIdleTimeReplacesTheDefault) {
+  IdleWorld world(dates(hours(3), hours(3)));
+  world.rules.idle_hours = 2;
+
+  EXPECT_TRUE(world.plan_one().moves());
+}
+
+TEST(PlannerIdle, ARulesOwnIdleTimeWinsOverTheTopLevelOne) {
+  IdleWorld world(dates(hours(30), hours(30)));
+  world.rules.idle_hours = 1;
+  world.rules.rules[0].idle_hours = 48;
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.detail, "18 hours left, counted from when it was added");
+}
+
+TEST(PlannerIdle, ARulesOwnIdleTimeCanBeShorterThanTheTopLevelOne) {
+  IdleWorld world(dates(hours(3), hours(3)));
+  world.rules.idle_hours = 48;
+  world.rules.rules[0].idle_hours = 2;
+
+  EXPECT_TRUE(world.plan_one().moves());
+}
+
+TEST(PlannerIdle, ExactlyTheIdleTimeAgoIsIdle) {
+  IdleWorld world(dates(hours(24), hours(24)));
+
+  EXPECT_TRUE(world.plan_one().moves());
+}
+
+TEST(PlannerIdle, OneSecondShortOfTheIdleTimeWaitsAMinute) {
+  IdleWorld world(dates(hours(24), hours(24)));
+
+  const Decision d = world.plan_one(kNoon - seconds(1));
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.detail, "1 minute left, counted from when it was added");
+}
+
+TEST(PlannerIdle, IdleTimeZeroMovesAFileAddedJustNow) {
+  IdleWorld world(dates(hours(0), hours(0)));
+  world.rules.idle_hours = 0;
+
+  EXPECT_TRUE(world.plan_one().moves());
+}
+
+TEST(PlannerIdle, ALongWaitIsShownInDaysAndHours) {
+  IdleWorld world(dates(hours(1), hours(1)));
+  world.rules.rules[0].idle_hours = 168;
+
+  EXPECT_EQ(world.plan_one().detail, "6 days 23 hours left, counted from when it was added");
+}
+
+TEST(PlannerIdle, AHugeIdleTimeWaitsWithoutOverflowing) {
+  IdleWorld world(dates(hours(1), hours(1)));
+  world.rules.idle_hours = std::numeric_limits<std::int64_t>::max();
+
+  EXPECT_EQ(world.plan_one().skip, SkipReason::not_idle_yet);
+}
+
+TEST(PlannerIdle, AMatchingFileThatIsNotIdleWaitsAndDoesNotFallThroughToALaterRule) {
+  IdleWorld world(dates(hours(30), hours(30)));
+  world.rules.rules[0].idle_hours = 48;
+  Rule everything;  // matches every file and would move it at once
+  everything.name = "Everything";
+  everything.destination = "/other";
+  everything.idle_hours = 0;
+  world.rules.rules.push_back(everything);
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.rule_name, "PDFs");
+  EXPECT_TRUE(d.destination.empty());
+}
+
+TEST(PlannerIdle, AWaitingFileDoesNotTakeTheNameOfOneThatMoves) {
+  // /a/a.pdf is listed first but waits, so /b/a.pdf, which moves, keeps the plain name.
+  FakeFilesystem disk;
+  disk.folders["/a"] = {{file("a.pdf")}, {}};
+  disk.folders["/b"] = {{file("a.pdf")}, {}};
+  disk.disks["/"] = 1;
+  disk.dates["/a/a.pdf"] = dates(hours(1), hours(1));
+  RulesFile rules;
+  rules.sources = {"/a", "/b"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/a.pdf"));
+}
+
+TEST(PlannerIdle, AFileWhoseDatesCannotBeReadIsLeftAlone) {
+  IdleWorld world(dates(hours(30), hours(30)));
+  world.disk.unreadable = {"/in/a.pdf"};
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::unreadable_file);
+  EXPECT_EQ(d.rule_name, "PDFs");
+}
+
+TEST(PlannerIdle, AFileNoRuleMatchesIsNotAskedForItsDates) {
+  IdleWorld world(dates(hours(1), hours(1)));
+  world.rules.rules = {rule("Images", "/out", {"png"})};
+  world.disk.unreadable = {"/in/a.pdf"};
+
+  EXPECT_EQ(world.plan_one().skip, SkipReason::no_matching_rule);
 }

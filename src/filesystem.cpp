@@ -2,7 +2,10 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <CoreServices/CoreServices.h>
+#include <sys/attr.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cerrno>
 #include <cstring>
@@ -98,6 +101,67 @@ bool RealFilesystem::blocked_by_file(const std::filesystem::path& path) const {
     if (!at.has_relative_path()) return false;
     at = at.parent_path();
   }
+}
+
+}  // namespace foldaway
+
+namespace foldaway {
+namespace {
+
+std::chrono::system_clock::time_point to_time_point(const timespec& t) {
+  return std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+      std::chrono::seconds(t.tv_sec) + std::chrono::nanoseconds(t.tv_nsec)));
+}
+
+// When the file arrived in its folder, from the file system's date-added attribute (kept by cp -p and mv, unlike
+// the modified date). Empty if the disk does not record it.
+std::optional<std::chrono::system_clock::time_point> added_time(const std::filesystem::path& path) {
+  attrlist request{};
+  request.bitmapcount = ATTR_BIT_MAP_COUNT;
+  request.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_ADDEDTIME;
+  struct __attribute__((aligned(4), packed)) {
+    std::uint32_t length;
+    attribute_set_t returned;
+    timespec added;
+  } reply{};
+  if (::getattrlist(path.c_str(), &request, &reply, sizeof reply, FSOPT_NOFOLLOW) != 0) return std::nullopt;
+  if (!(reply.returned.commonattr & ATTR_CMN_ADDEDTIME)) return std::nullopt;
+  return to_time_point(reply.added);
+}
+
+// When the file was last opened, from Spotlight. Empty when Spotlight has no record. For a file it has no record
+// of, Spotlight may answer with the modified date instead; that is harmless, because the idle check only names
+// last-opened when it is later than both other dates.
+std::optional<std::chrono::system_clock::time_point> last_opened_time(const std::filesystem::path& path) {
+  CFStringRef cf_path = CFStringCreateWithFileSystemRepresentation(nullptr, path.c_str());
+  if (!cf_path) return std::nullopt;
+  MDItemRef item = MDItemCreate(nullptr, cf_path);
+  CFRelease(cf_path);
+  if (!item) return std::nullopt;
+  std::optional<std::chrono::system_clock::time_point> result;
+  if (CFTypeRef value = MDItemCopyAttribute(item, kMDItemLastUsedDate)) {
+    if (CFGetTypeID(value) == CFDateGetTypeID()) {
+      const double since_1970 =
+          CFDateGetAbsoluteTime(static_cast<CFDateRef>(value)) + kCFAbsoluteTimeIntervalSince1970;
+      result = std::chrono::system_clock::time_point(std::chrono::duration_cast<std::chrono::system_clock::duration>(
+          std::chrono::duration<double>(since_1970)));
+    }
+    CFRelease(value);
+  }
+  CFRelease(item);
+  return result;
+}
+
+}  // namespace
+
+std::optional<FileDates> RealFilesystem::file_dates(const std::filesystem::path& path) const {
+  struct stat info {};
+  if (::lstat(path.c_str(), &info) != 0) return std::nullopt;
+  FileDates dates;
+  dates.modified = to_time_point(info.st_mtimespec);
+  dates.added = added_time(path);
+  dates.last_opened = last_opened_time(path);
+  return dates;
 }
 
 }  // namespace foldaway
