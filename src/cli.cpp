@@ -39,7 +39,7 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
   // Not following links: a rules file that is a broken link is a broken rules file, not a missing one.
   const bool missing = std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found;
   if (missing && if_missing == IfMissing::use_default_in_memory) {
-    // A notice, so on stderr: `unsorted` output stays a clean list of paths.
+    // A notice about the setup, not part of the result, so on stderr: stdout holds only the Plan or the list.
     err << "No rules file yet at " << path.string()
         << "; using the default Rules. Run \"foldaway rules check\" to create it.\n";
     loaded = load_rules_text(default_rules_text(), "default rules", home);
