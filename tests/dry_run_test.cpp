@@ -171,6 +171,33 @@ TEST(DryRun, ChangesNothingOnDiskAndWritesNoDatabase) {
   EXPECT_FALSE(fs::exists(sandbox.root() / "Library"));
 }
 
+TEST(DryRun, WithNoRulesFileUsesTheDefaultRulesAndCreatesNothing) {
+  harness::Sandbox sandbox;  // no rules file written
+  touch(sandbox.downloads() / "a.pdf");
+  const auto before = snapshot(sandbox.root());
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "a.pdf -> ~/Downloads/PDFs/a.pdf (Rule \"PDFs\")")) << result.out;
+  EXPECT_TRUE(contains(result.out, "foldaway rules check")) << result.out;
+  EXPECT_EQ(snapshot(sandbox.root()), before);
+  EXPECT_FALSE(fs::exists(sandbox.rules_path()));
+}
+
+TEST(Unsorted, WithNoRulesFileUsesTheDefaultRulesAndCreatesNothing) {
+  harness::Sandbox sandbox;
+  touch(sandbox.downloads() / "notes.txt");
+  const auto before = snapshot(sandbox.root());
+
+  auto result = sandbox.run({"unsorted"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "~/Downloads/notes.txt\n")) << result.out;
+  EXPECT_EQ(snapshot(sandbox.root()), before);
+  EXPECT_FALSE(fs::exists(sandbox.rules_path()));
+}
+
 TEST(DryRun, FileAlreadyInItsRulesDestinationIsLeftAlone) {
   harness::Sandbox sandbox;
   sandbox.write_rules(R"(

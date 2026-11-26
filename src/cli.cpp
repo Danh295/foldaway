@@ -26,18 +26,32 @@ std::string count(std::size_t n, const std::string& one, const std::string& many
   return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
-// Makes sure a rules file exists (creating the default one on first use), then loads it. Prints every problem and
-// returns nothing if the file cannot be used.
-std::optional<LoadResult> load_rules(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  const std::filesystem::path path = rules_file_path(home);
-  try {
-    if (ensure_default_rules_file(path)) out << "Created a default rules file at " << path.string() << "\n";
-  } catch (const std::system_error& e) {
-    err << e.what() << "\n";
-    return std::nullopt;
-  }
+enum class IfMissing { create_default, use_default_in_memory };
 
-  LoadResult loaded = load_rules_file(path, home);
+// Loads the rules file. When there is none, `rules check` creates the default one (first use), while read-only
+// commands such as a dry run use the default Rules in memory and write nothing. Prints every problem and returns
+// nothing if the rules cannot be used.
+std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissing if_missing, std::ostream& out,
+                                     std::ostream& err) {
+  const std::filesystem::path path = rules_file_path(home);
+  LoadResult loaded;
+  std::error_code ec;
+  const bool missing = !std::filesystem::exists(path, ec) && !ec;
+  if (missing && if_missing == IfMissing::use_default_in_memory) {
+    out << "No rules file yet at " << path.string()
+        << "; using the default Rules. Run \"foldaway rules check\" to create it.\n";
+    loaded = load_rules_text(default_rules_text(), "default rules", home);
+  } else {
+    if (if_missing == IfMissing::create_default) {
+      try {
+        if (ensure_default_rules_file(path)) out << "Created a default rules file at " << path.string() << "\n";
+      } catch (const std::system_error& e) {
+        err << e.what() << "\n";
+        return std::nullopt;
+      }
+    }
+    loaded = load_rules_file(path, home);
+  }
   if (!loaded.ok()) {
     for (const Problem& p : loaded.problems) {
       err << path.string();
@@ -54,7 +68,7 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, std::ost
 
 // `rules check`: make sure a rules file exists, then report whether it is valid. Returns the exit status.
 int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, out, err);
+  std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
   if (!loaded) return 1;
   out << "Rules file " << rules_file_path(home).string() << " is valid: "
       << count(loaded->file.rules.size(), "Rule", "Rules") << "\n";
@@ -72,7 +86,7 @@ bool report_source_problems(const Plan& plan, const std::filesystem::path& home,
 
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
 int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, out, err);
+  std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
@@ -105,7 +119,7 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
 // so they are not listed. Reads only.
 int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, out, err);
+  std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;

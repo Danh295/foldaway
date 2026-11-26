@@ -252,10 +252,17 @@ LoadResult load_rules_file(const std::filesystem::path& path, const std::filesys
   }
   std::stringstream text;
   text << in.rdbuf();
+  return load_rules_text(text.str(), path.string(), home);
+}
 
+const char* default_rules_text() { return kDefaultRules; }
+
+LoadResult load_rules_text(const std::string& text, const std::string& source_name,
+                           const std::filesystem::path& home) {
+  LoadResult result;
   toml::table root;
   try {
-    root = toml::parse(text.str(), path.string());
+    root = toml::parse(text, source_name);
   } catch (const toml::parse_error& e) {
     result.problems.push_back({static_cast<int>(e.source().begin.line), "",
                                "not valid TOML: " + std::string(e.description())});
