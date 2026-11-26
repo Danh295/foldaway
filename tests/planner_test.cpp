@@ -45,6 +45,7 @@ class FakeFilesystem final : public foldaway::Filesystem {
       if (!at.has_relative_path()) return std::nullopt;
     }
   }
+  bool blocked_by_file(const fs::path&) const override { return false; }
   // Each listed folder is its own folder; nothing else is a folder.
   std::optional<foldaway::FolderIdentity> folder_identity(const fs::path& path) const override {
     if (!folders.contains(path)) return std::nullopt;

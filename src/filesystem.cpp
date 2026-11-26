@@ -84,4 +84,20 @@ std::optional<FolderIdentity> RealFilesystem::folder_identity(const std::filesys
   return FolderIdentity{static_cast<std::uint64_t>(info.st_dev), static_cast<std::uint64_t>(info.st_ino)};
 }
 
+bool RealFilesystem::blocked_by_file(const std::filesystem::path& path) const {
+  std::filesystem::path at = path.lexically_normal();
+  if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
+  while (true) {
+    struct stat info {};
+    if (::stat(at.c_str(), &info) == 0) return !S_ISDIR(info.st_mode);
+    // ENOENT: not there yet; ENOTDIR: something above is not a folder. Either way, look further up. Any other
+    // error (or a broken link) says nothing about a file in the way; the disk check deals with those.
+    const int error = errno;
+    if (error != ENOENT && error != ENOTDIR) return false;
+    if (error == ENOENT && ::lstat(at.c_str(), &info) == 0) return false;
+    if (!at.has_relative_path()) return false;
+    at = at.parent_path();
+  }
+}
+
 }  // namespace foldaway

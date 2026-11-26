@@ -3,6 +3,8 @@
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <algorithm>
+#include <array>
+#include <string_view>
 #include <cctype>
 #include <set>
 
@@ -10,6 +12,14 @@
 
 namespace foldaway {
 namespace {
+
+// Names that are never planned, whatever the Rules say: files Finder keeps in every folder (moving ".localized"
+// would change Finder's name for Downloads). The one place for such names; unfinished-download names go beside it.
+constexpr std::array<std::string_view, 3> kExcludedNames{".DS_Store", ".localized", "Icon\r"};
+
+bool is_excluded_name(const std::string& name) {
+  return std::find(kExcludedNames.begin(), kExcludedNames.end(), name) != kExcludedNames.end();
+}
 
 bool ends_with_ignoring_case(const std::string& text, const std::string& suffix) {
   if (text.size() < suffix.size()) return false;
@@ -103,6 +113,8 @@ const char* describe(SkipReason reason) {
     case SkipReason::wrong_kind_of_item: return "wrong kind of item";
     case SkipReason::different_disk: return "different disk";
     case SkipReason::already_in_destination: return "already in its destination folder";
+    case SkipReason::destination_not_a_folder: return "destination is not a folder";
+    case SkipReason::excluded: return "excluded";
   }
   return "unknown";
 }
@@ -133,6 +145,11 @@ Plan Planner::plan(const RulesFile& rules) const {
       Decision decision;
       decision.source_folder = folder;
       decision.source = folder / entry.name;
+      if (is_excluded_name(entry.name)) {
+        decision.skip = SkipReason::excluded;
+        plan.decisions.push_back(std::move(decision));
+        continue;
+      }
       if (entry.kind != EntryKind::regular_file) {
         // Only plain files move. Folders (including destination folders inside a Source folder, so sorted files
         // are never re-sorted), app bundles and symbolic links stay where they are.
@@ -150,6 +167,8 @@ Plan Planner::plan(const RulesFile& rules) const {
         const std::optional<std::uint64_t> destination_disk = filesystem_.disk_of(rule->destination);
         if (source_id && source_id == filesystem_.folder_identity(rule->destination)) {
           decision.skip = SkipReason::already_in_destination;
+        } else if (filesystem_.blocked_by_file(rule->destination)) {
+          decision.skip = SkipReason::destination_not_a_folder;
         } else if (!source_disk || !destination_disk || *source_disk != *destination_disk) {
           decision.skip = SkipReason::different_disk;  // an unknown disk is not assumed to be the same one
         } else {

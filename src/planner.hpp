@@ -21,6 +21,10 @@ enum class SkipReason {
   // The matching Rule's destination is the file's own Source folder, so there is nowhere to move it. Without this,
   // the file would collide with itself and be renamed "name (2)" on every Run.
   already_in_destination,
+  // The matching Rule's destination, or a folder above it, is a regular file, so the move could never happen.
+  destination_not_a_folder,
+  // A name foldaway never plans, such as Finder's own ".DS_Store".
+  excluded,
 };
 
 // Plain words for a Skip reason, as printed: "no matching rule".

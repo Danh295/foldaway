@@ -210,12 +210,67 @@ TEST(Unsorted, WithNoRulesFileUsesTheDefaultRulesAndCreatesNothing) {
   EXPECT_FALSE(fs::exists(sandbox.rules_path()));
 }
 
-TEST(DryRun, FileAlreadyInItsRulesDestinationIsLeftAlone) {
+TEST(DryRun, FinderFilesAreExcluded) {
   harness::Sandbox sandbox;
   sandbox.write_rules(R"(
 [[rule]]
+name = "Everything"
+destination = "~/Sorted"
+name_glob = "*"
+)");
+  touch(sandbox.downloads() / ".DS_Store");
+  touch(sandbox.downloads() / ".localized");
+  touch(sandbox.downloads() / "Icon\r");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, ".DS_Store: left alone, excluded")) << result.out;
+  EXPECT_TRUE(contains(result.out, ".localized: left alone, excluded")) << result.out;
+  EXPECT_TRUE(contains(result.out, "Icon\r: left alone, excluded")) << result.out;
+  EXPECT_TRUE(contains(result.out, "0 files would move; 3 items left alone.")) << result.out;
+}
+
+TEST(DryRun, DestinationThatIsAFileIsNotAFolder) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "PDFs");  // a file where the destination folder should be
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, destination is not a folder (Rule \"PDFs\")"))
+      << result.out;
+}
+
+TEST(DryRun, DestinationBelowAFileIsNotAFolder) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+[[rule]]
+name = "Deep"
+destination = "~/Blocked/Sub"
+extensions = ["pdf"]
+)");
+  touch(sandbox.root() / "Blocked");
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, destination is not a folder (Rule \"Deep\")"))
+      << result.out;
+}
+
+TEST(DryRun, FileAlreadyInItsRulesDestinationIsLeftAlone) {
+  harness::Sandbox sandbox;
+  // Written as the Source folder's own path this is a `rules check` error; reached through a link it is the same
+  // folder by another name, which only the Planner can see.
+  fs::create_directory_symlink(sandbox.downloads(), sandbox.root() / "DownloadsAlias");
+  sandbox.write_rules(R"(
+[[rule]]
 name = "Keep"
-destination = "~/Downloads"
+destination = "~/DownloadsAlias"
 extensions = ["pdf"]
 )");
   touch(sandbox.downloads() / "report.pdf");
@@ -463,6 +518,22 @@ TEST(Unsorted, CountsSeveralFiles) {
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_TRUE(contains(result.out, "~/Downloads/a.txt\n~/Downloads/b.mov\n")) << result.out;
   EXPECT_TRUE(contains(result.out, "No Rule matches 2 files.")) << result.out;
+}
+
+TEST(Unsorted, FinderFilesAreNotListed) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / ".DS_Store");
+  touch(sandbox.downloads() / ".localized");
+  touch(sandbox.downloads() / "Icon\r");
+
+  auto result = sandbox.run({"unsorted"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_FALSE(contains(result.out, ".DS_Store")) << result.out;
+  EXPECT_FALSE(contains(result.out, ".localized")) << result.out;
+  EXPECT_FALSE(contains(result.out, "Icon")) << result.out;
+  EXPECT_TRUE(contains(result.out, "No Rule matches 0 files.")) << result.out;
 }
 
 TEST(Unsorted, SaysSoWhenEveryFileMatchesARule) {

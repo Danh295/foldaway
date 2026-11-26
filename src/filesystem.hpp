@@ -49,6 +49,10 @@ class Filesystem {
   // Which folder a path names, following symbolic links, as its disk and inode: "~/downloads", a trailing "/" or a
   // symbolic link to the folder all give the same answer. Empty if the path is not an existing folder.
   virtual std::optional<FolderIdentity> folder_identity(const std::filesystem::path& path) const = 0;
+
+  // Whether a folder could never be made at this path because the path itself, or the nearest part of it that
+  // exists, is something other than a folder (such as a regular file). Following symbolic links.
+  virtual bool blocked_by_file(const std::filesystem::path& path) const = 0;
 };
 
 // The real disk.
@@ -58,6 +62,7 @@ class RealFilesystem final : public Filesystem {
   bool exists(const std::filesystem::path& path) const override;
   std::optional<std::uint64_t> disk_of(const std::filesystem::path& path) const override;
   std::optional<FolderIdentity> folder_identity(const std::filesystem::path& path) const override;
+  bool blocked_by_file(const std::filesystem::path& path) const override;
 };
 
 }  // namespace foldaway
