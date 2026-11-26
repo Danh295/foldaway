@@ -565,7 +565,8 @@ TEST(DryRun, ACopyThatKeptAnOldModifiedDateWaitsFromWhenItWasAdded) {
   // As a copy that keeps dates would: it arrives now, but its modified date is a year old.
   const fs::path file = sandbox.downloads() / "report.pdf";
   touch_new(file);
-  harness::set_file_dates(file, std::chrono::system_clock::now() - std::chrono::hours(24 * 365));
+  const auto now = std::chrono::system_clock::now();
+  harness::set_file_dates(file, now - std::chrono::hours(24 * 365), now);
 
   auto result = sandbox.run({"run", "--dry-run"});
 

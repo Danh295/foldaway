@@ -37,18 +37,18 @@ std::int64_t idle_hours_for(const Rule& rule, const RulesFile& rules) {
 std::optional<std::string> idle_wait(const FileDates& dates, std::int64_t idle_hours,
                                      std::chrono::system_clock::time_point now) {
   if (idle_hours <= 0) return std::nullopt;  // 0 means as soon as the file is settled, even if a date is in the future
-  // Ties go to added, then modified, so last-opened is named only when it alone is the latest date. It must be
-  // more than a second later to count: it comes from Spotlight, whose dates are rounded differently from the disk's,
-  // so the same moment can arrive a microsecond apart.
+  // Ties go to added, then modified, so last-opened is named only when it alone is the latest date. To be named it
+  // must be more than a second later: it comes from Spotlight, whose dates are rounded differently from the disk's,
+  // so the same moment can arrive a microsecond apart. The wait itself always runs from the very latest date.
   std::chrono::system_clock::time_point latest = dates.modified;
   const char* counted_from = "last changed";
   if (dates.added && *dates.added >= latest) {
     latest = *dates.added;
     counted_from = "added";
   }
-  if (dates.last_opened && *dates.last_opened > latest + std::chrono::seconds(1)) {
+  if (dates.last_opened && *dates.last_opened > latest) {
+    if (*dates.last_opened > latest + std::chrono::seconds(1)) counted_from = "last opened";
     latest = *dates.last_opened;
-    counted_from = "last opened";
   }
   // Config only checks that idle_hours is not negative; capping it at about 1,000 years keeps the sum below from
   // overflowing while still meaning "never" for any real file.

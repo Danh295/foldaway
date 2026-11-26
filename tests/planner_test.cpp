@@ -426,7 +426,19 @@ TEST(PlannerIdle, LastOpenedLessThanASecondAfterAddedIsNotNamed) {
   d.last_opened = *d.added + std::chrono::milliseconds(500);
   IdleWorld world(d);
 
-  EXPECT_EQ(world.plan_one().detail, "22 hours left, counted from when it was added");
+  // The wait runs from the open (22 hours and half a second, rounded up), but the words name the added date.
+  EXPECT_EQ(world.plan_one().detail, "22 hours 1 minute left, counted from when it was added");
+}
+
+TEST(PlannerIdle, AnOpenLessThanASecondAfterAddedStillDelaysTheMove) {
+  foldaway::FileDates d = dates(hours(24), hours(30));
+  d.last_opened = *d.added + std::chrono::milliseconds(500);
+  IdleWorld world(d);
+
+  const Decision decision = world.plan_one();  // exactly 24 hours after added, half a second short after the open
+
+  EXPECT_EQ(decision.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(decision.detail, "1 minute left, counted from when it was added");
 }
 
 TEST(PlannerIdle, AWaitOfADayOrMoreRoundsUpToTheHour) {
