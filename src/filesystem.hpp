@@ -36,6 +36,12 @@ struct FileDates {
   std::optional<std::chrono::system_clock::time_point> last_opened;  // only when macOS recorded an open
 };
 
+// The added date to use: the one the disk recorded, or, on a disk that records none (exFAT, a network share), the
+// file's status-change time, which a copy or move into the folder sets to the arrival time even when it keeps the
+// old modified date.
+std::chrono::system_clock::time_point added_date(std::optional<std::chrono::system_clock::time_point> recorded,
+                                                 std::chrono::system_clock::time_point status_changed);
+
 // The seam between foldaway and the disk. The Planner only reads through it, so tests can hand it a made-up disk.
 // Later tickets add the changing operations (and a fault-injecting test adapter) here.
 class Filesystem {

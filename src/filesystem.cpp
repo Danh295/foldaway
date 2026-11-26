@@ -184,14 +184,20 @@ std::optional<std::chrono::system_clock::time_point> last_opened_time(const std:
 
 }  // namespace
 
+std::chrono::system_clock::time_point added_date(std::optional<std::chrono::system_clock::time_point> recorded,
+                                                 std::chrono::system_clock::time_point status_changed) {
+  return recorded.value_or(status_changed);
+}
+
 std::optional<FileDates> RealFilesystem::file_dates(const std::filesystem::path& path) const {
   struct stat info {};
   if (::lstat(path.c_str(), &info) != 0) return std::nullopt;
   FileDates dates;
   dates.modified = to_time_point(info.st_mtimespec);
   bool failed = false;
-  dates.added = added_time(path, failed);
+  const std::optional<std::chrono::system_clock::time_point> recorded = added_time(path, failed);
   if (failed) return std::nullopt;
+  dates.added = added_date(recorded, to_time_point(info.st_ctimespec));
   dates.last_opened = last_opened_time(path);
   return dates;
 }

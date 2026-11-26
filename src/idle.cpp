@@ -28,15 +28,17 @@ std::string describe_left(std::chrono::system_clock::duration left) {
   return amount(std::max<std::int64_t>(mins, 1), "minute");
 }
 
+// How far past now a date may be before it counts as in the future.
+constexpr auto kFutureGrace = std::chrono::minutes(5);
+
 }  // namespace
 
 std::int64_t idle_hours_for(const Rule& rule, const RulesFile& rules) {
   return rule.idle_hours.value_or(rules.idle_hours);
 }
 
-std::optional<std::string> idle_wait(const FileDates& dates, std::int64_t idle_hours,
-                                     std::chrono::system_clock::time_point now) {
-  if (idle_hours <= 0) return std::nullopt;  // 0 means as soon as the file is settled, even if a date is in the future
+IdleVerdict idle_verdict(const FileDates& dates, std::int64_t idle_hours, std::chrono::system_clock::time_point now) {
+  if (idle_hours <= 0) return {};  // 0 means as soon as the file is settled, even if a date is in the future
   // Ties go to added, then modified, so last-opened is named only when it alone is the latest date. To be named it
   // must be more than a second later: it comes from Spotlight, whose dates are rounded differently from the disk's,
   // so the same moment can arrive a microsecond apart. The wait itself always runs from the very latest date.
@@ -50,12 +52,15 @@ std::optional<std::string> idle_wait(const FileDates& dates, std::int64_t idle_h
     if (*dates.last_opened > latest + std::chrono::seconds(1)) counted_from = "last opened";
     latest = *dates.last_opened;
   }
+  // A date later than now cannot be explained (a bad archive, a wrong camera clock), so the file is flagged rather
+  // than guessed about. A few minutes' grace covers a file written while the Plan is being made.
+  if (latest > now + kFutureGrace) return {IdleState::date_in_future, std::string("when it was ") + counted_from};
   // Config only checks that idle_hours is not negative; capping it at about 1,000 years keeps the sum below from
   // overflowing while still meaning "never" for any real file.
   const std::int64_t capped = std::clamp<std::int64_t>(idle_hours, 0, 24 * 366 * 1000);
   const auto idle_from = latest + std::chrono::hours(capped);
-  if (now >= idle_from) return std::nullopt;
-  return describe_left(idle_from - now) + " left, counted from when it was " + counted_from;
+  if (now >= idle_from) return {};
+  return {IdleState::waiting, describe_left(idle_from - now) + " left, counted from when it was " + counted_from};
 }
 
 }  // namespace foldaway

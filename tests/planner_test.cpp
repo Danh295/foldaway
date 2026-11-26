@@ -50,7 +50,9 @@ class FakeFilesystem final : public foldaway::Filesystem {
     }
   }
   bool blocked_by_file(const fs::path&) const override { return false; }
+  mutable int date_lookups = 0;  // how many times file_dates was asked
   std::optional<foldaway::FileDates> file_dates(const fs::path& path) const override {
+    ++date_lookups;
     if (unreadable.contains(path)) return std::nullopt;
     if (auto it = dates.find(path); it != dates.end()) return it->second;
     const auto long_ago = std::chrono::system_clock::time_point(std::chrono::hours(24 * 10000));
@@ -448,4 +450,72 @@ TEST(PlannerIdle, AWaitOfADayOrMoreRoundsUpToTheHour) {
   // 24 hours 30 minutes left.
   EXPECT_EQ(world.plan_one(kNoon - std::chrono::minutes(30)).detail,
             "1 day 1 hour left, counted from when it was added");
+}
+
+TEST(PlannerIdle, AModifiedDateInTheFutureIsFlaggedAndNeverMoves) {
+  IdleWorld world(dates(hours(30), hours(-24 * 365)));  // as a bad archive can leave it
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::date_in_future);
+  EXPECT_EQ(d.rule_name, "PDFs");
+  EXPECT_TRUE(d.destination.empty());
+  EXPECT_EQ(d.detail, "when it was last changed");
+}
+
+TEST(PlannerIdle, ALastOpenedDateInTheFutureIsFlagged) {
+  IdleWorld world(dates(hours(30), hours(30), hours(-48)));
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::date_in_future);
+  EXPECT_EQ(d.detail, "when it was last opened");
+}
+
+TEST(PlannerIdle, ADateAMinuteAheadJustWaits) {
+  // A file written while the Plan is being made can carry a date a moment after the Plan's time.
+  IdleWorld world(dates(hours(30), hours(0)));
+  world.disk.dates["/in/a.pdf"].modified = kNoon + std::chrono::minutes(1);
+
+  const Decision d = world.plan_one();
+
+  EXPECT_EQ(d.skip, SkipReason::not_idle_yet);
+  EXPECT_EQ(d.detail, "1 day 1 hour left, counted from when it was last changed");
+}
+
+TEST(PlannerIdle, IdleTimeZeroStillMovesAFileWithAFutureDate) {
+  IdleWorld world(dates(hours(30), hours(-24 * 365)));
+  world.rules.idle_hours = 0;
+
+  EXPECT_TRUE(world.plan_one().moves());
+}
+
+// Match only: for `unsorted`, which needs to know only which Rule matches.
+
+TEST(PlannerMatchOnly, StopsAfterTheRuleMatchWithoutLookingAtDates) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf"), file("b.txt")}, {}};
+  disk.disks["/"] = 1;
+  disk.dates["/in/a.pdf"] = dates(hours(1), hours(1));  // would not be idle yet
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules, foldaway::PlanDepth::match_only);
+
+  EXPECT_EQ(disk.date_lookups, 0);
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].rule_name, "PDFs");
+  EXPECT_FALSE(plan.decisions[0].skip.has_value());
+  EXPECT_TRUE(plan.decisions[0].destination.empty());
+  EXPECT_EQ(plan.decisions[1].skip, SkipReason::no_matching_rule);
+}
+
+TEST(PlannerMatchOnly, AFullPlanStillLooksAtDates) {
+  IdleWorld world(dates(hours(30), hours(30)));
+
+  world.plan_one();
+
+  EXPECT_EQ(world.disk.date_lookups, 1);
 }

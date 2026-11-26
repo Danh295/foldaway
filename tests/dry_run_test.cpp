@@ -595,6 +595,23 @@ idle_hours = 0
   EXPECT_TRUE(contains(result.out, "report.pdf -> ~/Downloads/PDFs/report.pdf (Rule \"PDFs\")")) << result.out;
 }
 
+TEST(DryRun, AFileWithAModifiedDateInTheFutureIsLeftAloneAndSaysSo) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  const fs::path file = sandbox.downloads() / "report.pdf";
+  touch_new(file);
+  const auto now = std::chrono::system_clock::now();
+  harness::set_file_dates(file, now + std::chrono::hours(24 * 365 * 5), now - std::chrono::hours(48));
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out,
+                       "report.pdf: left alone, date is in the future (when it was last changed) (Rule \"PDFs\")"))
+      << result.out;
+  EXPECT_TRUE(contains(result.out, "0 files would move")) << result.out;
+}
+
 TEST(DryRun, TheTopLevelIdleTimeAppliesToARuleWithoutItsOwn) {
   harness::Sandbox sandbox;
   sandbox.write_rules("idle_hours = 0\n" + std::string(kPdfRules));

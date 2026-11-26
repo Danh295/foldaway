@@ -116,12 +116,14 @@ bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& 
     decision.skip = SkipReason::unreadable_file;
     return false;
   }
-  if (std::optional<std::string> wait = idle_wait(*dates, idle_hours_for(rule, rules), now)) {
-    decision.skip = SkipReason::not_idle_yet;
-    decision.detail = std::move(*wait);
-    return false;
+  IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(rule, rules), now);
+  switch (verdict.state) {
+    case IdleState::idle: return true;
+    case IdleState::waiting: decision.skip = SkipReason::not_idle_yet; break;
+    case IdleState::date_in_future: decision.skip = SkipReason::date_in_future; break;
   }
-  return true;
+  decision.detail = std::move(verdict.detail);
+  return false;
 }
 
 const char* describe(SkipReason reason) {
@@ -134,11 +136,12 @@ const char* describe(SkipReason reason) {
     case SkipReason::excluded: return "excluded";
     case SkipReason::not_idle_yet: return "not idle yet";
     case SkipReason::unreadable_file: return "file cannot be read";
+    case SkipReason::date_in_future: return "date is in the future";
   }
   return "unknown";
 }
 
-Plan Planner::plan(const RulesFile& rules) const {
+Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
   Plan plan;
   plan.planned_at = clock_.now();
   std::set<std::string> claimed;        // destinations already given to earlier files in this Plan
@@ -180,6 +183,8 @@ Plan Planner::plan(const RulesFile& rules) const {
       const Rule* rule = first_matching_rule({entry.name, entry.size_bytes}, rules.rules);
       if (!rule) {
         decision.skip = SkipReason::no_matching_rule;
+      } else if (depth == PlanDepth::match_only) {
+        decision.rule_name = rule->name;  // nothing more: no dates, no destination
       } else {
         decision.rule_name = rule->name;
         // Checked before a name is chosen, so a file that stays does not take a name from one that moves.

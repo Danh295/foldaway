@@ -29,6 +29,15 @@ enum class SkipReason {
   not_idle_yet,
   // The file's dates could not be read (it vanished after listing, or no permission), so its idle time is unknown.
   unreadable_file,
+  // The file's latest date is later than now, so its idle time cannot be told; detail names the date. Never moved.
+  date_in_future,
+};
+
+// How far a Plan goes for each file.
+enum class PlanDepth {
+  full,        // every check: destination, idle time, collision naming
+  match_only,  // stop once the matching Rule is known: no dates, no destination. A file a Rule matches then has
+               // rule_name set and neither skip nor destination. For `unsorted`, which only lists unmatched files.
 };
 
 // Plain words for a Skip reason, as printed: "no matching rule".
@@ -65,7 +74,7 @@ class Planner {
  public:
   Planner(const Filesystem& filesystem, const Clock& clock) : filesystem_(filesystem), clock_(clock) {}
 
-  Plan plan(const RulesFile& rules) const;
+  Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;
 
  private:
   // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
