@@ -120,6 +120,40 @@ extensions = ["pdf"]
   EXPECT_TRUE(contains(result.out, "report.pdf: left alone, different disk (Rule \"Elsewhere\")")) << result.out;
 }
 
+TEST(DryRun, DestinationOnADriveThatIsNotPluggedInIsADifferentDisk) {
+  harness::Sandbox sandbox;
+  ASSERT_FALSE(fs::exists("/Volumes/foldaway-test-not-mounted"));
+  sandbox.write_rules(R"(
+[[rule]]
+name = "Backup"
+destination = "/Volumes/foldaway-test-not-mounted/PDFs"
+extensions = ["pdf"]
+)");
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, different disk (Rule \"Backup\")")) << result.out;
+}
+
+TEST(DryRun, DestinationThroughABrokenLinkIsADifferentDisk) {
+  harness::Sandbox sandbox;
+  fs::create_directory_symlink("/Volumes/foldaway-test-not-mounted/Archive", sandbox.root() / "Archive");
+  sandbox.write_rules(R"(
+[[rule]]
+name = "Archive"
+destination = "~/Archive"
+extensions = ["pdf"]
+)");
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, different disk (Rule \"Archive\")")) << result.out;
+}
+
 TEST(DryRun, ChangesNothingOnDiskAndWritesNoDatabase) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kPdfRules);
