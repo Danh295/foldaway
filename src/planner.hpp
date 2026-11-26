@@ -82,6 +82,18 @@ class Planner {
   bool still_settled(const Decision& decision) const;
 
  private:
+  // A file that would move once it passes the readiness check, with what the first look saw. Its destination name
+  // is chosen only after the check, so a file that is still changing does not take a name from one that moves.
+  struct Candidate {
+    std::size_t index = 0;                // into Plan::decisions
+    std::filesystem::path folder;         // the Rule's destination folder
+    std::uint64_t listed_size = 0;        // the size the listing gave, which the Rule was matched against
+    std::optional<FileState> first_look;
+  };
+  // Waits once, looks at each candidate again, and either names its destination or leaves it alone as still
+  // downloading; drops candidates that are gone.
+  void settle_and_name(Plan& plan, const std::vector<Candidate>& candidates, std::set<std::string>& claimed) const;
+
   // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
   // file of this Plan; claims it.
   std::filesystem::path free_name(const std::filesystem::path& folder, const std::string& name,

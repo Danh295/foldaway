@@ -86,10 +86,13 @@ std::optional<FolderIdentity> RealFilesystem::folder_identity(const std::filesys
 
 std::optional<FileState> RealFilesystem::file_state(const std::filesystem::path& path) const {
   struct stat info {};
-  if (::lstat(path.c_str(), &info) != 0) return std::nullopt;
+  if (::lstat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode)) return std::nullopt;
   FileState state;
   state.size_bytes = info.st_size > 0 ? static_cast<std::uint64_t>(info.st_size) : 0;
-  state.modified = std::chrono::seconds(info.st_mtimespec.tv_sec) + std::chrono::nanoseconds(info.st_mtimespec.tv_nsec);
+  state.modified_seconds = info.st_mtimespec.tv_sec;
+  state.modified_nanoseconds = info.st_mtimespec.tv_nsec;
+  state.disk = static_cast<std::uint64_t>(info.st_dev);
+  state.inode = static_cast<std::uint64_t>(info.st_ino);
   return state;
 }
 

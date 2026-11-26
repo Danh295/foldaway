@@ -1,5 +1,4 @@
 #pragma once
-#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -29,11 +28,17 @@ struct FolderIdentity {
   auto operator<=>(const FolderIdentity&) const = default;
 };
 
-// What the readiness check compares between two looks at a file: a download still being written changes one of
-// these.
+// What the readiness check compares between two looks at a plain file: a download still being written changes its
+// size or modified time, and a file replaced by another under the same name changes its disk or inode (together,
+// the glossary's File identity).
 struct FileState {
   std::uint64_t size_bytes = 0;
-  std::chrono::nanoseconds modified{0};  // the modified time, since 1970
+  // The modified time as the disk gives it, seconds and nanoseconds since 1970 kept apart: joining them into one
+  // number can overflow for the earliest dates a disk can hold.
+  std::int64_t modified_seconds = 0;
+  std::int64_t modified_nanoseconds = 0;
+  std::uint64_t disk = 0;
+  std::uint64_t inode = 0;
   bool operator==(const FileState&) const = default;
 };
 
@@ -63,8 +68,8 @@ class Filesystem {
   // exists, is something other than a folder (such as a regular file). Following symbolic links.
   virtual bool blocked_by_file(const std::filesystem::path& path) const = 0;
 
-  // The size and modified time of whatever is at this path, not following symbolic links. Empty if nothing is
-  // there or it cannot be looked at.
+  // The size, modified time and identity of the plain file at this path, not following symbolic links. Empty if
+  // nothing is there, it is not a plain file, or it cannot be looked at.
   virtual std::optional<FileState> file_state(const std::filesystem::path& path) const = 0;
 };
 

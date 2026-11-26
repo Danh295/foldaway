@@ -55,7 +55,7 @@ class FakeFilesystem final : public foldaway::Filesystem {
     auto it = folders.find(path.parent_path());
     if (it == folders.end()) return std::nullopt;
     for (const FolderEntry& e : it->second.entries) {
-      if (e.name == path.filename().string()) return foldaway::FileState{e.size_bytes, std::chrono::nanoseconds(0)};
+      if (e.name == path.filename().string()) return foldaway::FileState{e.size_bytes};
     }
     return std::nullopt;
   }
@@ -220,7 +220,7 @@ TEST(Planner, FileWhoseSizeChangesWhileBeingCheckedIsStillDownloading) {
   rules.sources = {"/in"};
   rules.rules = {rule("PDFs", "/out", {"pdf"})};
   FixedClock clock(kNoon);
-  clock.on_wait = [&] { disk.states["/in/growing.pdf"] = {20, std::chrono::nanoseconds(0)}; };
+  clock.on_wait = [&] { disk.states["/in/growing.pdf"] = {20}; };
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
@@ -240,7 +240,7 @@ TEST(Planner, FileWhoseModifiedTimeAloneChangesIsStillDownloading) {
   rules.sources = {"/in"};
   rules.rules = {rule("PDFs", "/out", {"pdf"})};
   FixedClock clock(kNoon);
-  clock.on_wait = [&] { disk.states["/in/paused.pdf"] = {10, std::chrono::nanoseconds(1)}; };
+  clock.on_wait = [&] { disk.states["/in/paused.pdf"] = {10, 0, 1}; };
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
@@ -248,7 +248,24 @@ TEST(Planner, FileWhoseModifiedTimeAloneChangesIsStillDownloading) {
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
 }
 
-TEST(Planner, FileThatVanishesWhileBeingCheckedIsStillDownloading) {
+TEST(Planner, FileThatVanishesWhileBeingCheckedIsLeftOutOfThePlan) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf"), file("b.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  clock.on_wait = [&] { disk.folders["/in"] = {{file("b.pdf")}, {}}; };
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].source, fs::path("/in/b.pdf"));
+  EXPECT_TRUE(plan.decisions[0].moves());
+}
+
+TEST(Planner, FileReplacedByAnotherWithTheSameSizeAndTimeIsStillDownloading) {
   FakeFilesystem disk;
   disk.folders["/in"] = {{file("a.pdf")}, {}};
   disk.disks["/"] = 1;
@@ -256,12 +273,29 @@ TEST(Planner, FileThatVanishesWhileBeingCheckedIsStillDownloading) {
   rules.sources = {"/in"};
   rules.rules = {rule("PDFs", "/out", {"pdf"})};
   FixedClock clock(kNoon);
-  clock.on_wait = [&] { disk.folders["/in"] = {}; };
+  clock.on_wait = [&] { disk.states["/in/a.pdf"] = {10, 0, 0, 0, 7}; };  // same size and time, another inode
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
   ASSERT_EQ(plan.decisions.size(), 1u);
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
+}
+
+TEST(Planner, OnlyFilesThatWouldMoveAreChecked) {
+  // A file no Rule matches keeps that reason even while it changes, and costs no wait.
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("notes.txt")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::no_matching_rule);
+  EXPECT_TRUE(clock.waits.empty());
 }
 
 TEST(Planner, AChangingFileDoesNotTakeTheNameFromASettledOne) {
@@ -275,7 +309,7 @@ TEST(Planner, AChangingFileDoesNotTakeTheNameFromASettledOne) {
   rules.sources = {"/a", "/b"};
   rules.rules = {rule("PDFs", "/out", {"pdf"})};
   FixedClock clock(kNoon);
-  clock.on_wait = [&] { disk.states["/a/report.pdf"] = {99, std::chrono::nanoseconds(0)}; };
+  clock.on_wait = [&] { disk.states["/a/report.pdf"] = {99}; };
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
@@ -331,7 +365,7 @@ TEST(Planner, FileThatChangesBetweenPlanningAndTheMoveFailsTheCheckBeforeTheMove
   ASSERT_TRUE(plan.decisions[0].moves());
   ASSERT_TRUE(plan.decisions[1].moves());
 
-  disk.states["/in/a.pdf"] = {11, std::chrono::nanoseconds(0)};  // a.pdf starts changing after the Plan was made
+  disk.states["/in/a.pdf"] = {11};  // a.pdf starts changing after the Plan was made
 
   EXPECT_FALSE(planner.still_settled(plan.decisions[0]));
   EXPECT_TRUE(planner.still_settled(plan.decisions[1]));

@@ -3,6 +3,8 @@
 // ".crdownload", Safari's ".download" and Firefox's ".part" are general knowledge.
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/xattr.h>
 
 #include <atomic>
@@ -69,12 +71,42 @@ TEST(Readiness, NamesThatOnlyLookSimilarAreNotUnfinished) {
   touch(sandbox.downloads() / "partial-notes.txt");
   touch(sandbox.downloads() / "tmp.txt");
   touch(sandbox.downloads() / ".com.example");  // not .com.<vendor>.<Browser>.<something>
+  fs::create_directories(sandbox.downloads() / "build.tmp");  // a folder: only Safari's ".download" counts
+  fs::create_symlink("partial-notes.txt", sandbox.downloads() / "notes.part");
 
   auto result = sandbox.run({"run", "--dry-run"});
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_FALSE(contains(result.out, "still downloading")) << result.out;
+  EXPECT_TRUE(contains(result.out, "build.tmp: left alone, wrong kind of item (folder)")) << result.out;
+  EXPECT_TRUE(contains(result.out, "notes.part: left alone, wrong kind of item (symbolic link)")) << result.out;
   EXPECT_TRUE(contains(result.out, "3 files would move")) << result.out;
+}
+
+TEST(Readiness, FileWithTheEarliestModifiedTimeTheDiskHoldsIsChecked) {
+  // Joining seconds and nanoseconds into one number overflowed for this date (found by review, caught by UBSan).
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  const fs::path old = sandbox.downloads() / "old.zip";
+  touch(old);
+  const timespec times[2] = {{0, UTIME_OMIT}, {-9223372037, 0}};
+  ASSERT_EQ(utimensat(AT_FDCWD, old.c_str(), times, 0), 0);
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "old.zip -> ~/Sorted/old.zip")) << result.out;
+}
+
+TEST(Readiness, HiddenBrowserTempNameIgnoresLetterCase) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  touch(sandbox.downloads() / ".COM.Vendor.Browser.abc");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, ".COM.Vendor.Browser.abc: left alone, still downloading")) << result.out;
 }
 
 TEST(Readiness, FileBeingWrittenUnderItsFinalNameIsStillDownloading) {
