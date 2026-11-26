@@ -148,6 +148,26 @@ TEST(Planner, CounterNamesKeepTheExtensionAndHandleHiddenAndExtensionlessNames) 
   EXPECT_EQ(plan.decisions[3].destination, fs::path("/out/notes. (2)"));
 }
 
+TEST(Planner, ATrailingSlashDoesNotMakeANewFolderADifferentOne) {
+  // Nothing on this made-up disk has a folder identity for /x, so names are claimed by path.
+  FakeFilesystem disk;
+  disk.folders["/a"] = {{file("report.pdf")}, {}};
+  disk.folders["/b"] = {{{"report.pdf", EntryKind::regular_file, 99}}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/a", "/b"};
+  Rule small = rule("Small", "/x/PDFs/", {});
+  small.max_size_bytes = 10;
+  rules.rules = {small, rule("Big", "/x/PDFs", {})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].destination.filename(), fs::path("report.pdf"));
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/x/PDFs/report (2).pdf"));
+}
+
 TEST(Planner, OtherKindsOfEntryAreWrongKindOfItem) {
   FakeFilesystem disk;
   disk.folders["/in"] = {{{"pipe", EntryKind::other, 0}}, {}};

@@ -84,14 +84,15 @@ std::string Planner::claim_key(const std::filesystem::path& folder, const std::s
   // The folder is named by the identity of its nearest existing folder plus the parts below it that do not exist
   // yet, so two spellings of one folder (or a symbolic link to it or to a parent) share names. Letter case and
   // accent spelling are folded, the cautious choice because most Mac disks treat those names as the same.
-  std::filesystem::path at = folder.lexically_normal();
-  if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
+  std::filesystem::path tidied = folder.lexically_normal();
+  if (!tidied.has_filename() && tidied.has_relative_path()) tidied = tidied.parent_path();  // drop a trailing "/"
+  std::filesystem::path at = tidied;
   std::string below = "/" + name;
   while (true) {
     if (const auto id = filesystem_.folder_identity(at)) {
       return fold_name(std::to_string(id->disk) + ":" + std::to_string(id->inode) + below);
     }
-    if (!at.has_relative_path()) return fold_name(folder.lexically_normal().string() + "/" + name);
+    if (!at.has_relative_path()) return fold_name(tidied.string() + "/" + name);
     below = "/" + at.filename().string() + below;
     at = at.parent_path();
   }
