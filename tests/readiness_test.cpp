@@ -90,7 +90,11 @@ TEST(Readiness, FileWithTheEarliestModifiedTimeTheDiskHoldsIsChecked) {
   const fs::path old = sandbox.downloads() / "old.zip";
   touch(old);
   const timespec times[2] = {{0, UTIME_OMIT}, {-9223372037, 0}};
-  ASSERT_EQ(utimensat(AT_FDCWD, old.c_str(), times, 0), 0);
+  struct stat info {};
+  if (utimensat(AT_FDCWD, old.c_str(), times, 0) != 0 || stat(old.c_str(), &info) != 0 ||
+      info.st_mtimespec.tv_sec != -9223372037) {
+    GTEST_SKIP() << "the temporary folder's disk cannot hold this date";
+  }
 
   auto result = sandbox.run({"run", "--dry-run"});
 

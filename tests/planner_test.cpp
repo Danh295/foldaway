@@ -56,7 +56,10 @@ class FakeFilesystem final : public foldaway::Filesystem {
     auto it = folders.find(path.parent_path());
     if (it == folders.end()) return std::nullopt;
     for (const FolderEntry& e : it->second.entries) {
-      if (e.name == path.filename().string()) return foldaway::FileState{e.size_bytes};
+      // Like the real disk: only a plain file has a FileState.
+      if (e.name == path.filename().string() && e.kind == EntryKind::regular_file) {
+        return foldaway::FileState{e.size_bytes};
+      }
     }
     return std::nullopt;
   }
