@@ -380,6 +380,13 @@ TEST(Run, ADestinationReachingTheDataFoldersParentThroughALinkIsRefused) {
   });
 }
 
+TEST(Run, ADestinationReachingASubfolderOfTheDataFolderThroughALinkIsRefused) {
+  expect_reserved_destination("~/Alias", [](harness::Sandbox& sandbox) {
+    fs::create_directories(sandbox.data_folder() / "nested");
+    fs::create_directory_symlink(sandbox.data_folder() / "nested", sandbox.root() / "Alias");
+  });
+}
+
 TEST(Run, ADestinationBesideTheDataFolderIsAllowed) {
   harness::Sandbox sandbox;
   sandbox.write_rules(R"(

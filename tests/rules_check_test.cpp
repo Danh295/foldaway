@@ -286,3 +286,20 @@ extensions = ["pdf"]
   EXPECT_TRUE(contains(result.err, ":3: Rule \"Linked\": the destination \"~/Shortcut\" is in foldaway's own data folder"))
       << result.err;
 }
+
+TEST(RulesCheck, RejectsADestinationThatReachesASubfolderOfTheDataFolderThroughALink) {
+  harness::Sandbox sandbox;
+  const auto nested = sandbox.root() / "Library" / "Application Support" / "Foldaway" / "nested";
+  std::filesystem::create_directories(nested);
+  std::filesystem::create_directory_symlink(nested, sandbox.root() / "Alias");
+  sandbox.write_rules(R"([[rule]]
+name = "Linked"
+destination = "~/Alias/deeper"
+extensions = ["pdf"]
+)");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, ":3: Rule \"Linked\": ")) << result.err;
+}

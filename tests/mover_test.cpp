@@ -43,6 +43,7 @@ class SteeredFilesystem final : public foldaway::Filesystem {
     if (after_file_dates) after_file_dates(path);
     return dates;
   }
+  fs::path resolved_path(const fs::path& path) const override { return real_.resolved_path(path); }
   std::function<void(const fs::path&)> before_create_folders;
   std::error_code create_folders(const fs::path& folder, std::vector<fs::path>& made) override {
     if (before_create_folders) before_create_folders(folder);

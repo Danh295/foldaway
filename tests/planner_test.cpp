@@ -75,6 +75,7 @@ class FakeFilesystem final : public foldaway::Filesystem {
     const auto long_ago = std::chrono::system_clock::time_point(std::chrono::hours(24 * 10000));
     return foldaway::FileDates{long_ago, long_ago, std::nullopt};
   }
+  fs::path resolved_path(const fs::path& path) const override { return path; }  // no links on this disk
   // The Planner never changes the disk; these only satisfy the interface.
   std::error_code create_folders(const fs::path&, std::vector<fs::path>&) override {
     return std::make_error_code(std::errc::read_only_file_system);

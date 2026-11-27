@@ -92,6 +92,10 @@ class Filesystem {
   // the file cannot be looked at (it vanished, or no permission).
   virtual std::optional<FileDates> file_dates(const std::filesystem::path& path) const = 0;
 
+  // The path with every symbolic link in its existing part followed, and "." and ".." resolved; a part that does not
+  // exist yet is kept as written. The path unchanged if even that cannot be worked out.
+  virtual std::filesystem::path resolved_path(const std::filesystem::path& path) const = 0;
+
   // The changing operations. Neither ever deletes or replaces anything.
 
   // Makes a folder and any missing folders above it, adding to made each folder this call itself made (highest
@@ -115,6 +119,7 @@ class RealFilesystem final : public Filesystem {
   bool blocked_by_file(const std::filesystem::path& path) const override;
   std::optional<FileState> file_state(const std::filesystem::path& path) const override;
   std::optional<FileDates> file_dates(const std::filesystem::path& path) const override;
+  std::filesystem::path resolved_path(const std::filesystem::path& path) const override;
   std::error_code create_folders(const std::filesystem::path& folder,
                                  std::vector<std::filesystem::path>& made) override;
   std::error_code rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) override;

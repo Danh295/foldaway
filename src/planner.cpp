@@ -130,28 +130,11 @@ bool starts_with_parts(const std::vector<std::string>& parts, std::size_t from, 
 
 bool at_or_below(const Filesystem& filesystem, const std::filesystem::path& path,
                  const std::filesystem::path& folder) {
-  const std::vector<std::string> parts = folded_parts(path);
-  const std::vector<std::string> folder_parts = folded_parts(folder);
-  if (starts_with_parts(parts, 0, folder_parts)) return true;  // by spelling
-
-  // By what the disk says: the folder is named by its nearest existing folder (the anchor) and the names below
-  // that. path is at or below it if some existing folder at or above path is the anchor and path's names below
-  // that folder start with the same names.
-  std::size_t anchor_depth = folder_parts.size();
-  std::optional<FolderIdentity> anchor;
-  for (std::filesystem::path at = folder.lexically_normal();; at = at.parent_path(), --anchor_depth) {
-    if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
-    if ((anchor = filesystem.folder_identity(at)) || !at.has_relative_path() || anchor_depth == 0) break;
-  }
-  if (!anchor) return false;
-  const std::vector<std::string> below_anchor(folder_parts.begin() + static_cast<std::ptrdiff_t>(anchor_depth),
-                                              folder_parts.end());
-  std::size_t depth = parts.size();
-  for (std::filesystem::path at = path.lexically_normal();; at = at.parent_path(), --depth) {
-    if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();
-    if (filesystem.folder_identity(at) == anchor && starts_with_parts(parts, depth, below_anchor)) return true;
-    if (!at.has_relative_path() || depth == 0) return false;
-  }
+  // By spelling as written, then by spelling once every link in either path is followed, so a link to the folder,
+  // to a folder inside it, or to a folder above it is caught wherever it sits.
+  if (starts_with_parts(folded_parts(path), 0, folded_parts(folder))) return true;
+  return starts_with_parts(folded_parts(filesystem.resolved_path(path)), 0,
+                           folded_parts(filesystem.resolved_path(folder)));
 }
 
 // As in the RuleEngine, a leading dot starts a hidden name and a trailing dot ends one, so neither is an extension.

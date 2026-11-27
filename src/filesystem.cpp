@@ -103,6 +103,12 @@ std::optional<FileState> RealFilesystem::file_state(const std::filesystem::path&
   return state;
 }
 
+std::filesystem::path RealFilesystem::resolved_path(const std::filesystem::path& path) const {
+  std::error_code error;
+  std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
+  return error ? path : resolved;
+}
+
 std::error_code RealFilesystem::create_folders(const std::filesystem::path& folder,
                                                std::vector<std::filesystem::path>& made) {
   // One mkdir per level, from the top down: mkdir itself says whether it made the folder (success) or found
