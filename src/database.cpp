@@ -289,28 +289,13 @@ void Database::mark_failed(std::int64_t move_id, const std::string& reason, Time
   expect_one_change(db_, "marking a Move failed");
 }
 
-void Database::finish_run(std::int64_t run_id, Time at) {
+void Database::finish_run(std::int64_t run_id, Time at, const std::vector<SkipCount>& skips) {
+  Transaction transaction(db_);
   Statement(db_, "UPDATE runs SET state = 'finished', finished_at = ? WHERE id = ? AND state = 'running'")
       .bind(1, microseconds(at))
       .bind(2, run_id)
       .run();
   expect_one_change(db_, "finishing a Run");
-}
-
-void Database::forget_run(std::int64_t run_id) {
-  Transaction transaction(db_);
-  const std::int64_t done = Statement(db_, "SELECT count(*) FROM moves WHERE run_id = ? AND state <> 'failed'")
-                                .bind(1, run_id)
-                                .one_number();
-  if (done != 0) throw DatabaseError("refusing to forget a Run that has Moves which may have happened");
-  Statement(db_, "DELETE FROM moves WHERE run_id = ?").bind(1, run_id).run();
-  Statement(db_, "DELETE FROM runs WHERE id = ?").bind(1, run_id).run();
-  expect_one_change(db_, "forgetting a Run");
-  transaction.commit();
-}
-
-void Database::save_skip_counts(std::int64_t run_id, const std::vector<SkipCount>& skips) {
-  Transaction transaction(db_);
   Statement count(db_, "INSERT INTO skip_counts (run_id, reason, count) VALUES (?, ?, ?)");
   Statement example(db_, "INSERT INTO skip_examples (skip_count_id, position, name) VALUES (?, ?, ?)");
   for (const SkipCount& skip : skips) {
@@ -325,6 +310,18 @@ void Database::save_skip_counts(std::int64_t run_id, const std::vector<SkipCount
   transaction.commit();
 }
 
+void Database::forget_run(std::int64_t run_id) {
+  Transaction transaction(db_);
+  const std::int64_t done = Statement(db_, "SELECT count(*) FROM moves WHERE run_id = ? AND state <> 'failed'")
+                                .bind(1, run_id)
+                                .one_number();
+  if (done != 0) throw DatabaseError("refusing to forget a Run that has Moves which may have happened");
+  Statement(db_, "DELETE FROM moves WHERE run_id = ?").bind(1, run_id).run();
+  Statement(db_, "DELETE FROM runs WHERE id = ?").bind(1, run_id).run();
+  expect_one_change(db_, "forgetting a Run");
+  transaction.commit();
+}
+
 std::vector<RunRecord> Database::runs_newest_first() {
   // One read transaction, so a Run being written meanwhile is seen whole or not at all.
   if (sqlite3_exec(db_, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
@@ -336,7 +333,9 @@ std::vector<RunRecord> Database::runs_newest_first() {
   } end{db_};
 
   std::vector<RunRecord> runs;
-  Statement run_rows(db_, "SELECT id, kind, state, started_at FROM runs ORDER BY id DESC");
+  Statement run_rows(db_,
+                     "SELECT id, kind, state, started_at FROM runs WHERE EXISTS "
+                     "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'done') ORDER BY id DESC");
   while (run_rows.next_row()) {
     RunRecord run;
     run.id = run_rows.number(0);

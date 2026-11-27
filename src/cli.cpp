@@ -192,21 +192,11 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
   return report_source_problems(plan, home, err) ? 1 : 0;
 }
 
-// Completes the Receipt of a Run that moved files by saving what it left alone, and says how to see and undo it.
-// Returns false (having said why) if that record could not be saved. A Run that moved nothing has no Receipt, and
-// one whose record already failed is left as it is for recovery.
-bool save_receipt(const Plan& plan, const RunOutcome& outcome, Database& database, std::ostream& out,
-                  std::ostream& err) {
-  if (!outcome.run_id || outcome.moved_count() == 0 || !outcome.database_error.empty()) return true;
-  try {
-    database.save_skip_counts(*outcome.run_id, skip_counts(plan, outcome));
-  } catch (const DatabaseError& e) {
-    err << "foldaway: the list of what was left alone could not be saved with the Receipt: " << e.what() << "\n";
-    return false;
-  }
+// After a Run that moved files and finished its record (which saved its Receipt), says how to see and undo it.
+void point_to_receipt(const RunOutcome& outcome, std::ostream& out) {
+  if (!outcome.run_id || outcome.moved_count() == 0 || !outcome.database_error.empty()) return;
   out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *outcome.run_id
       << "\" puts these files back.\n";
-  return true;
 }
 
 // `run`: carry out the Plan. Never asks a question. Holds the Lock from before planning until the last Move is
@@ -286,7 +276,7 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
   out << (moved == 0 ? std::string("Nothing moved") : "Moved " + count(moved, "file", "files"));
   if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
   out << ".\n";
-  const bool receipt_saved = save_receipt(plan, outcome, *database, out, err);
+  point_to_receipt(outcome, out);
   const bool source_problems = report_source_problems(plan, home, err);
   if (moved > 0) notify_moved(moved);  // last, and best effort: it never changes the outcome
   if (!outcome.database_error.empty()) {
@@ -294,7 +284,7 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
         << ". The files listed above as moved did move; the rest were not touched.\n";
     return 1;
   }
-  return source_problems || !receipt_saved ? 1 : 0;
+  return source_problems ? 1 : 0;
 }
 
 // `log [--full]`: every Receipt, newest first. Reads only, and makes no database when there is none yet.

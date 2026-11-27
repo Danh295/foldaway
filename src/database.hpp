@@ -49,14 +49,14 @@ class Database {
   void mark_done(std::int64_t move_id, Time at);
   // A Move that did not happen, with the reason in words.
   void mark_failed(std::int64_t move_id, const std::string& reason, Time at);
-  void finish_run(std::int64_t run_id, Time at);
+  // Marks a Run finished and saves, in the same transaction, what it left alone (one SkipCount per reason), so a
+  // finished Run's Receipt is never missing that part.
+  void finish_run(std::int64_t run_id, Time at, const std::vector<SkipCount>& skips);
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
-  // Saves what a Run left alone, one SkipCount per reason, in one transaction. Only for a Run that moved files.
-  void save_skip_counts(std::int64_t run_id, const std::vector<SkipCount>& skips);
-
-  // Every Run, newest first, with its Moves and Skip counts: what the Receipts are made from.
+  // Every Run with at least one done Move, newest first, with its Moves and Skip counts: what the Receipts are made
+  // from. A Run with only its intent record (still starting, or stopped before its first move) is left out.
   std::vector<RunRecord> runs_newest_first();
 
  private:

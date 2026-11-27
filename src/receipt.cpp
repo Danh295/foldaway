@@ -84,7 +84,8 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   out << "Run " << run.id << ", " << run.kind << ", " << local_time(run.started_at) << ": moved "
       << count(moved, "file", "files");
   if (left > 0) out << ", left " << count(left, "item", "items") << " alone";
-  if (run.state != "finished") out << " (the Run did not finish)";
+  // Still going (log reads while a Run works) or stopped part way; recovery (ticket 10) tells which.
+  if (run.state != "finished") out << " (not finished: still going, or stopped part way)";
   out << "\n";
 
   for (const Group& g : groups) {
@@ -104,8 +105,8 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
     if (shown < g.moves.size()) out << "    +" << (g.moves.size() - shown) << " more\n";
   }
   if (unsettled > 0) {
-    out << "  Not known yet: " << count(unsettled, "file", "files")
-        << " the Run was about to move when it stopped\n";
+    out << "  Not settled yet: " << count(unsettled, "file", "files")
+        << " planned but not recorded as moved\n";
   }
   if (!run.skips.empty()) {
     out << "  Left alone:\n";

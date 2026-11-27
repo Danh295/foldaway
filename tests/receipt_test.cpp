@@ -219,6 +219,43 @@ TEST(Receipt, SkipCountsAreSavedWithTheRun) {
   EXPECT_EQ(examples[2].at("name"), "c.txt");
 }
 
+// A Run that has only its intent record (still starting, or stopped before its first move) has no Receipt yet.
+TEST(Receipt, ARunWithNoDoneMoveIsNotListed) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kTwoRules);
+  touch(sandbox.downloads() / "one.pdf");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  harness::execute(sandbox.database_path(),
+                   "INSERT INTO runs (id, kind, state, started_at) VALUES (2, 'sort', 'running', 0);"
+                   "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
+                   "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at) "
+                   "VALUES (2, '/a/two.pdf', '/b/two.pdf', 'PDFs', '', 1, 1, 1, 0, 0, 'planned', 0);");
+
+  auto log = sandbox.run({"log"});
+
+  EXPECT_EQ(log.exit_status, 0) << log.err;
+  EXPECT_TRUE(log.out.starts_with("Run 1, ")) << log.out;
+  EXPECT_FALSE(contains(log.out, "Run 2")) << log.out;
+}
+
+TEST(Receipt, ARunThatHasNotFinishedSaysSoAndCountsItsUnsettledMoves) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kTwoRules);
+  touch(sandbox.downloads() / "one.pdf");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  harness::execute(sandbox.database_path(),
+                   "UPDATE runs SET state = 'running', finished_at = NULL;"
+                   "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
+                   "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at) "
+                   "VALUES (1, '/a/two.pdf', '/b/two.pdf', 'PDFs', '', 1, 1, 1, 0, 0, 'planned', 0);");
+
+  auto log = sandbox.run({"log"});
+
+  EXPECT_EQ(log.exit_status, 0) << log.err;
+  EXPECT_TRUE(contains(log.out, ": moved 1 file (not finished: still going, or stopped part way)\n")) << log.out;
+  EXPECT_TRUE(contains(log.out, "  Not settled yet: 1 file planned but not recorded as moved\n")) << log.out;
+}
+
 TEST(Notification, ARunThatMovedFilesNotifiesWithOnlyTheCount) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kTwoRules);
