@@ -37,8 +37,11 @@ target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # CoreFoundation folds file names the way a Mac disk compares them (letter case and accent spelling).
 target_link_libraries(foldaway_core PUBLIC "-framework CoreFoundation")
+# Never in a Release configuration, whatever the option says: the option's value is saved in the build folder the
+# first time, so a folder reconfigured as Release (or a multi-config generator such as Xcode, where the
+# configuration is picked at build time) could otherwise keep the hooks.
 if(FOLDAWAY_TEST_HOOKS)
-  target_compile_definitions(foldaway_core PRIVATE FOLDAWAY_TEST_HOOKS)
+  target_compile_definitions(foldaway_core PRIVATE $<$<NOT:$<CONFIG:Release>>:FOLDAWAY_TEST_HOOKS>)
 endif()
 
 add_executable(foldaway src/main.cpp)
