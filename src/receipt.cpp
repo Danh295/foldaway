@@ -26,19 +26,47 @@ std::string local_time(std::chrono::system_clock::time_point at) {
   return text;
 }
 
-// One reason's tally while the Plan is walked.
-void add(std::vector<SkipCount>& counts, std::map<std::string, std::size_t>& index, SkipReason reason,
-         const Decision& decision, const std::string& detail) {
-  const std::string words = describe(reason);
+// Adds one item left alone to its reason's tally.
+void add(std::vector<SkipCount>& counts, std::map<std::string, std::size_t>& index, const std::string& words,
+         const std::string& name, const std::string& detail) {
   auto [it, added] = index.try_emplace(words, counts.size());
   if (added) counts.push_back({.reason = words, .count = 0, .examples = {}});
   SkipCount& skip = counts[it->second];
   ++skip.count;
   if (skip.examples.size() < SkipCount::kExamples) {
-    std::string example = decision.source.filename().string();
+    std::string example = name;
     if (!detail.empty()) example += " (" + detail + ")";
     skip.examples.push_back(std::move(example));
   }
+}
+
+// Text from the Journal made safe to print: control characters (a newline, a carriage return as in Finder's
+// "Icon\r", a terminal escape) are shown as \n, \r or \xHH, and a backslash as \\, so one name stays on one line
+// and cannot steer the terminal. What is stored is unchanged.
+std::string printable(const std::string& text) {
+  std::string shown;
+  for (const char c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (c == '\\') {
+      shown += "\\\\";
+    } else if (c == '\n') {
+      shown += "\\n";
+    } else if (c == '\r') {
+      shown += "\\r";
+    } else if (byte < 0x20 || byte == 0x7f) {
+      static constexpr char kHex[] = "0123456789abcdef";
+      shown += "\\x";
+      shown += kHex[byte >> 4];
+      shown += kHex[byte & 0xf];
+    } else {
+      shown += c;
+    }
+  }
+  return shown;
+}
+
+std::string printable(const std::filesystem::path& path, const std::filesystem::path& home) {
+  return printable(display_path(path, home));
 }
 
 }  // namespace
@@ -50,11 +78,13 @@ std::vector<SkipCount> skip_counts(const Plan& plan, const RunOutcome& outcome) 
   std::map<std::string, std::size_t> index;
   for (const Decision& d : plan.decisions) {
     if (d.skip) {
-      add(counts, index, *d.skip, d, d.detail);
+      add(counts, index, describe(*d.skip), d.source.filename().string(), d.detail);
       continue;
     }
     const auto it = by_decision.find(&d);
-    if (it != by_decision.end() && it->second->skip) add(counts, index, *it->second->skip, d, it->second->detail);
+    if (it != by_decision.end() && it->second->skip) {
+      add(counts, index, describe(*it->second->skip), d.source.filename().string(), it->second->detail);
+    }
   }
   return counts;
 }
@@ -79,28 +109,44 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
     if (added) groups.push_back({m.rule_name, folder, {}});
     groups[it->second].moves.push_back(&m);
   }
+  // A finished Run saved what it left alone as it finished. An unfinished one has saved only its refused Moves so
+  // far, each with its reason ("words (detail)"), which are shown instead.
+  const bool finished = run.state == "finished";
+  std::vector<SkipCount> skips = run.skips;
+  if (!finished) {
+    std::map<std::string, std::size_t> by_reason;
+    for (const MoveRecord& m : run.moves) {
+      if (m.state != "failed") continue;
+      const std::size_t split = m.reason.find(" (");
+      const std::string words = m.reason.substr(0, split);
+      const bool bracketed = split != std::string::npos && m.reason.ends_with(")");
+      const std::string detail = bracketed ? m.reason.substr(split + 2, m.reason.size() - split - 3) : "";
+      add(skips, by_reason, words, m.original.filename().string(), detail);
+    }
+  }
   std::int64_t left = 0;
-  for (const SkipCount& s : run.skips) left += s.count;
+  for (const SkipCount& s : skips) left += s.count;
 
   out << "Run " << run.id << ", " << run.kind << ", " << local_time(run.started_at) << ": moved "
       << count(moved, "file", "files");
   if (left > 0) out << ", left " << count(left, "item", "items") << " alone";
   // Still going (log reads while a Run works) or stopped part way; recovery (ticket 10) tells which.
-  if (run.state != "finished") out << " (not finished: still going, or stopped part way)";
+  if (!finished) out << " (not finished: still going, or stopped part way)";
   out << "\n";
 
   for (const Group& g : groups) {
-    out << "  Rule \"" << g.rule_name << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
-        << " to " << display_path(g.folder, home) << ":\n";
+    out << "  Rule \"" << printable(g.rule_name) << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
+        << " to " << printable(g.folder, home) << ":\n";
     const std::size_t shown = full ? g.moves.size() : std::min(g.moves.size(), kReceiptNamesShown);
     for (std::size_t i = 0; i < shown; ++i) {
       const MoveRecord& m = *g.moves[i];
       if (full) {
-        out << "    " << display_path(m.original, home) << " -> " << display_path(m.destination, home) << "\n";
+        out << "    " << printable(m.original, home) << " -> " << printable(m.destination, home) << "\n";
       } else if (m.original.filename() == m.destination.filename()) {
-        out << "    " << m.original.filename().string() << "\n";
+        out << "    " << printable(m.original.filename().string()) << "\n";
       } else {
-        out << "    " << m.original.filename().string() << " -> " << m.destination.filename().string() << "\n";
+        out << "    " << printable(m.original.filename().string()) << " -> "
+            << printable(m.destination.filename().string()) << "\n";
       }
     }
     if (shown < g.moves.size()) out << "    +" << (g.moves.size() - shown) << " more\n";
@@ -109,11 +155,11 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
     out << "  Not settled yet: " << count(unsettled, "file", "files")
         << " planned but not recorded as moved\n";
   }
-  if (!run.skips.empty()) {
-    out << "  Left alone:\n";
-    for (const SkipCount& s : run.skips) {
-      out << "    " << s.reason << ": " << s.count << " (";
-      for (std::size_t i = 0; i < s.examples.size(); ++i) out << (i ? ", " : "") << s.examples[i];
+  if (!skips.empty()) {
+    out << (finished ? "  Left alone:\n" : "  Left alone so far:\n");
+    for (const SkipCount& s : skips) {
+      out << "    " << printable(s.reason) << ": " << s.count << " (";
+      for (std::size_t i = 0; i < s.examples.size(); ++i) out << (i ? ", " : "") << printable(s.examples[i]);
       if (static_cast<std::int64_t>(s.examples.size()) < s.count) {
         out << ", +" << (s.count - static_cast<std::int64_t>(s.examples.size())) << " more";
       }

@@ -39,7 +39,8 @@ struct MoveRecord {
   std::filesystem::path original;
   std::filesystem::path destination;
   std::string rule_name;
-  std::string state;  // "planned", "done", "failed", ... as stored
+  std::string state;   // "planned", "done", "failed", ... as stored
+  std::string reason;  // for a failed Move, why: the Skip reason's words, then any detail in brackets
 };
 
 // A Run as read back from the Journal, with its Moves (in the order they were planned) and its Skip counts.

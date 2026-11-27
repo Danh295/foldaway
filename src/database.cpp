@@ -346,7 +346,7 @@ std::vector<RunRecord> Database::runs_newest_first() {
     runs.push_back(std::move(run));
   }
   Statement move_rows(db_,
-                      "SELECT original_path, destination_path, rule_name, state FROM moves WHERE run_id = ? "
+                      "SELECT original_path, destination_path, rule_name, state, coalesce(reason, '') FROM moves WHERE run_id = ? "
                       "ORDER BY id");
   Statement skip_rows(db_, "SELECT id, reason, count FROM skip_counts WHERE run_id = ? ORDER BY id");
   Statement example_rows(db_, "SELECT name FROM skip_examples WHERE skip_count_id = ? ORDER BY position");
@@ -354,7 +354,8 @@ std::vector<RunRecord> Database::runs_newest_first() {
     move_rows.reset();
     move_rows.bind(1, run.id);
     while (move_rows.next_row()) {
-      run.moves.push_back({move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3)});
+      run.moves.push_back(
+          {move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3), move_rows.text(4)});
     }
     skip_rows.reset();
     skip_rows.bind(1, run.id);

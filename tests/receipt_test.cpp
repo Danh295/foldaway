@@ -263,6 +263,46 @@ TEST(Receipt, ARunThatHasNotFinishedSaysSoAndCountsItsUnsettledMoves) {
   EXPECT_TRUE(contains(log.out, "  Not settled yet: 1 file planned but not recorded as moved\n")) << log.out;
 }
 
+// An unfinished Run has not saved its Skip counts yet, but its refused Moves are in the Journal with their reasons.
+TEST(Receipt, AnUnfinishedRunShowsTheMovesItRefusedSoFar) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kTwoRules);
+  touch(sandbox.downloads() / "one.pdf");
+  touch(sandbox.downloads() / "notes.txt");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  harness::execute(sandbox.database_path(),
+                   "UPDATE runs SET state = 'running', finished_at = NULL;"
+                   "DELETE FROM skip_examples; DELETE FROM skip_counts;"
+                   "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
+                   "size_bytes, modified_seconds, modified_nanoseconds, state, reason, planned_at) "
+                   "VALUES (1, '/a/two.pdf', '/b/two.pdf', 'PDFs', '', 1, 1, 1, 0, 0, 'failed', "
+                   "'folder changed since planning (the Source folder)', 0);");
+
+  auto log = sandbox.run({"log"});
+
+  EXPECT_EQ(log.exit_status, 0) << log.err;
+  EXPECT_TRUE(contains(log.out, ": moved 1 file, left 1 item alone (not finished")) << log.out;
+  EXPECT_TRUE(contains(log.out, "  Left alone so far:\n    folder changed since planning: 1 (two.pdf (the Source "
+                                "folder))\n"))
+      << log.out;
+}
+
+TEST(Receipt, ControlCharactersInNamesAreShownEscaped) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kTwoRules);
+  touch(sandbox.downloads() / "two\nlines.pdf");
+  touch(sandbox.downloads() / "bell\a.txt");
+
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  auto log = sandbox.run({"log"});
+  auto full = sandbox.run({"log", "--full"});
+
+  EXPECT_TRUE(contains(log.out, "    two\\nlines.pdf\n")) << log.out;
+  EXPECT_TRUE(contains(log.out, "no matching rule: 1 (bell\\x07.txt)\n")) << log.out;
+  EXPECT_TRUE(contains(full.out, "    ~/Downloads/two\\nlines.pdf -> ~/Sorted/PDFs/two\\nlines.pdf\n")) << full.out;
+  EXPECT_FALSE(contains(log.out + full.out, "\a")) << log.out;
+}
+
 TEST(Notification, ARunThatMovedFilesNotifiesWithOnlyTheCount) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kTwoRules);
