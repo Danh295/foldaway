@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -119,12 +120,35 @@ bool report_source_problems(const Plan& plan, const std::filesystem::path& home,
   return !plan.problems.empty();
 }
 
+// Prints one item the Plan or the Mover left alone, with its reason and any Rule.
+void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out) {
+  out << "  " << d.source.filename().string() << ": left alone, " << describe(reason);
+  if (!detail.empty()) out << " (" << detail << ")";
+  if (!d.rule_name.empty()) out << " (Rule \"" << d.rule_name << "\")";
+  out << "\n";
+}
+
+// Takes foldaway's own data folder (the database and the lock file) out of the Source folders, whatever name or link
+// the rules file reaches it by: moving the lock file would let a second Run start beside the first.
+void leave_out_own_data_folder(RulesFile& rules, const std::filesystem::path& home, const Filesystem& filesystem,
+                               std::ostream& err) {
+  const std::optional<FolderIdentity> own = filesystem.folder_identity(data_folder(home));
+  if (!own) return;
+  std::erase_if(rules.sources, [&](const std::filesystem::path& source) {
+    if (filesystem.folder_identity(source) != own) return false;
+    err << "Source folder " << display_path(source, home)
+        << " is foldaway's own data folder, so it is never tidied.\n";
+    return true;
+  });
+}
+
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
 int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
+  leave_out_own_data_folder(loaded->file, home, filesystem, err);
   const Plan plan = Planner(filesystem, clock, settle_wait()).plan(loaded->file);
 
   out << "Dry run: nothing is moved and nothing is recorded.\n";
@@ -135,15 +159,12 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
       heading = &d.source_folder;
       out << "Source folder " << display_path(d.source_folder, home) << "\n";
     }
-    out << "  " << d.source.filename().string();
     if (d.moves()) {
       ++moving;
-      out << " -> " << display_path(d.destination, home) << " (Rule \"" << d.rule_name << "\")\n";
+      out << "  " << d.source.filename().string() << " -> " << display_path(d.destination, home) << " (Rule \""
+          << d.rule_name << "\")\n";
     } else {
-      out << ": left alone, " << describe(*d.skip);
-      if (!d.detail.empty()) out << " (" << d.detail << ")";
-      if (!d.rule_name.empty()) out << " (Rule \"" << d.rule_name << "\")";
-      out << "\n";
+      print_left_alone(d, *d.skip, d.detail, out);
     }
   }
   out << count(moving, "file", "files") << " would move; "
@@ -175,38 +196,53 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
     return 1;
   }
 
+  RealFilesystem filesystem;
+  SystemClock clock;
+  leave_out_own_data_folder(loaded->file, home, filesystem, err);
+  std::optional<Database> database;
   try {
-    Database database(database_file_path(home));
-    RealFilesystem filesystem;
-    SystemClock clock;
-    const Planner planner(filesystem, clock, settle_wait());
-    const Plan plan = planner.plan(loaded->file);
-    const RunOutcome outcome = Mover(filesystem, clock, planner, database).carry_out(plan, loaded->file);
-
-    for (const MoveOutcome& m : outcome.moves) {
-      out << "  " << m.decision->source.filename().string();
-      if (m.moved()) {
-        out << " -> " << display_path(m.destination, home) << " (Rule \"" << m.decision->rule_name << "\")\n";
-      } else {
-        out << ": left alone, " << describe(*m.skip);
-        if (!m.detail.empty()) out << " (" << m.detail << ")";
-        out << " (Rule \"" << m.decision->rule_name << "\")\n";
-      }
-    }
-    const std::size_t moved = outcome.moved_count();
-    const std::size_t left = plan.decisions.size() - moved;
-    if (moved == 0) {
-      out << "Nothing moved";
-    } else {
-      out << "Moved " << count(moved, "file", "files");
-    }
-    if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
-    out << ".\n";
-    return report_source_problems(plan, home, err) ? 1 : 0;
+    database.emplace(database_file_path(home));
   } catch (const DatabaseError& e) {
     err << "foldaway: " << e.what() << "\n";
     return 1;
   }
+  const Planner planner(filesystem, clock, settle_wait());
+  const Plan plan = planner.plan(loaded->file);
+  RunOutcome outcome;
+  try {
+    outcome = Mover(filesystem, clock, planner, *database).carry_out(plan, loaded->file);
+  } catch (const DatabaseError& e) {
+    // Only the intent record can fail this way, before any file is touched.
+    err << "foldaway: " << e.what() << "; nothing was moved.\n";
+    return 1;
+  }
+
+  // Every item in Plan order: what moved, and what was left alone and why (by the Plan or by the last check).
+  std::map<const Decision*, const MoveOutcome*> by_decision;
+  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
+  std::size_t moved = 0;
+  for (const Decision& d : plan.decisions) {
+    const auto it = by_decision.find(&d);
+    if (it != by_decision.end() && it->second->moved()) {
+      ++moved;
+      out << "  " << d.source.filename().string() << " -> " << display_path(it->second->destination, home)
+          << " (Rule \"" << d.rule_name << "\")\n";
+    } else if (it != by_decision.end() && it->second->skip) {
+      print_left_alone(d, *it->second->skip, it->second->detail, out);
+    } else if (d.skip) {
+      print_left_alone(d, *d.skip, d.detail, out);
+    }
+  }
+  const std::size_t left = plan.decisions.size() - moved;
+  out << (moved == 0 ? std::string("Nothing moved") : "Moved " + count(moved, "file", "files"));
+  if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
+  out << ".\n";
+  if (!outcome.database_error.empty()) {
+    err << "foldaway: stopped because the record could not be saved: " << outcome.database_error
+        << ". The files listed above as moved did move; the rest were not touched.\n";
+    return 1;
+  }
+  return report_source_problems(plan, home, err) ? 1 : 0;
 }
 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,

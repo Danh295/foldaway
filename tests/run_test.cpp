@@ -248,6 +248,21 @@ TEST(Run, ADatabaseFromANewerFoldawayIsRefusedAndNothingMoves) {
   EXPECT_EQ(harness::user_version(sandbox.database_path()), 99);
 }
 
+TEST(Run, ADatabaseWithANegativeSchemaVersionIsCalledDamagedNotNewer) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf");
+  fs::create_directories(sandbox.data_folder());
+  harness::execute(sandbox.database_path(), "PRAGMA user_version = -1");
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "invalid schema version")) << result.err;
+  EXPECT_FALSE(contains(result.err, "Upgrade")) << result.err;
+  EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
+}
+
 TEST(Run, ASecondRunUsesTheSameDatabaseAndAddsARun) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kPdfRules);
@@ -280,9 +295,32 @@ extensions = ["pdf"]
   auto result = sandbox.run({"run"});
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, different disk (Rule \"Elsewhere\")")) << result.out;
   EXPECT_TRUE(contains(result.out, "Nothing moved; 1 item left alone.")) << result.out;
   EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
   EXPECT_FALSE(fs::exists("/dev/foldaway-test-destination"));
+}
+
+TEST(Run, FoldawaysOwnDataFolderIsNeverTidiedEvenAsASourceFolder) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+sources = ["~/Library/Application Support/Foldaway"]
+[[rule]]
+name = "Everything"
+destination = "~/Sorted"
+name_glob = "*"
+idle_hours = 0
+)");
+  fs::create_directories(sandbox.data_folder());
+  touch(sandbox.lock_path(), "");
+  touch(sandbox.data_folder() / "stray.txt");
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_TRUE(contains(result.err, "foldaway's own data folder")) << result.err;
+  EXPECT_TRUE(fs::exists(sandbox.lock_path()));
+  EXPECT_TRUE(fs::exists(sandbox.data_folder() / "stray.txt"));
+  EXPECT_FALSE(fs::exists(sandbox.root() / "Sorted"));
 }
 
 TEST(Run, WithNoRulesFileMovesNothingAndSaysHowToMakeOne) {

@@ -73,11 +73,13 @@ struct Decision {
   // Planner::still_settled compares again just before the move.
   std::optional<FileState> settled_as;
   // For a file that moves, what the Mover compares again just before the move: the Rule that matched (also kept
-  // with the Move as a frozen copy), the Source folder's identity, and the destination folder's identity if it
-  // existed when the Plan was made (empty if it did not exist yet).
+  // with the Move as a frozen copy), the Source folder's identity, and the nearest folder at or above the
+  // destination folder that existed when the Plan was made (the destination folder itself if it existed), with its
+  // identity.
   std::optional<Rule> rule;
   std::optional<FolderIdentity> source_folder_seen;
-  std::optional<FolderIdentity> destination_folder_seen;
+  std::filesystem::path destination_anchor;
+  std::optional<FolderIdentity> destination_anchor_seen;
 
   // A match-only Plan leaves both skip and destination empty, so a move needs a destination too.
   bool moves() const { return !skip.has_value() && !destination.empty(); }
@@ -121,6 +123,14 @@ class Planner {
   std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
                                                 std::optional<std::uint64_t> source_disk,
                                                 const std::filesystem::path& destination) const;
+
+  // The nearest existing folder at or above path (path itself if it is a folder), with its identity. Empty
+  // identity if not even "/" can be looked at.
+  struct ExistingFolder {
+    std::filesystem::path path;
+    std::optional<FolderIdentity> identity;
+  };
+  ExistingFolder nearest_existing_folder(const std::filesystem::path& path) const;
 
  private:
   // A file that would move once it passes the readiness check, with what the first look saw. Its destination name

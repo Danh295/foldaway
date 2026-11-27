@@ -18,15 +18,19 @@ namespace foldaway {
 struct MoveOutcome {
   const Decision* decision = nullptr;  // into the Plan that was carried out
   std::filesystem::path destination;   // where the file went (moved), or where it was going
-  std::optional<SkipReason> skip;      // set when it did not move
+  bool done = false;                   // the file was moved
+  std::optional<SkipReason> skip;      // set when it was left alone
   std::string detail;                  // more about the skip; may be empty
 
-  bool moved() const { return !skip.has_value(); }
+  bool moved() const { return done; }
 };
 
 struct RunOutcome {
   std::optional<std::int64_t> run_id;  // empty when nothing moved: such a pass leaves no Run
-  std::vector<MoveOutcome> moves;      // one per Decision that was to move, in Plan order
+  std::vector<MoveOutcome> moves;      // one per Decision that was moved or left alone, in Plan order
+  // Set when a record could not be written mid-Run: the Mover stopped there, moves lists only what was decided
+  // before, and the Run is left "running" for recovery.
+  std::string database_error;
   std::size_t moved_count() const;
 };
 
@@ -49,7 +53,8 @@ class Mover {
   // Why the file can no longer move as planned, if anything changed since the Plan was made.
   std::optional<SkipReason> changed_since_plan(const Decision& decision, const RulesFile& rules,
                                                std::string& detail) const;
-  MoveOutcome move_one(const Decision& decision, std::int64_t move_id, const RulesFile& rules);
+  // Carries out one Move, filling in outcome (whose decision is set).
+  void move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules);
 
   Filesystem& filesystem_;
   const Clock& clock_;

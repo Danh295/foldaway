@@ -19,7 +19,7 @@ std::string reason_text(SkipReason reason, const std::string& detail) {
 
 std::size_t RunOutcome::moved_count() const {
   return static_cast<std::size_t>(std::count_if(moves.begin(), moves.end(), [](const MoveOutcome& m) {
-    return m.moved();
+    return m.done;
   }));
 }
 
@@ -42,13 +42,23 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   const std::int64_t run_id = database_.start_run(RunKind::sort, clock_.now(), planned, move_ids);
 
   created_.clear();
-  for (std::size_t i = 0; i < moving.size(); ++i) outcome.moves.push_back(move_one(*moving[i], move_ids[i], rules));
-
-  if (outcome.moved_count() == 0) {
-    // Every Move was refused by its last check, so no file changed: the pass leaves no record.
-    database_.forget_run(run_id);
-  } else {
-    database_.finish_run(run_id, clock_.now());
+  try {
+    for (std::size_t i = 0; i < moving.size(); ++i) {
+      outcome.moves.push_back(MoveOutcome{.decision = moving[i]});
+      move_one(outcome.moves.back(), move_ids[i], rules);
+    }
+    if (outcome.moved_count() == 0) {
+      // Every Move was refused by its last check, so no file changed: the pass leaves no record.
+      database_.forget_run(run_id);
+    } else {
+      database_.finish_run(run_id, clock_.now());
+      outcome.run_id = run_id;
+    }
+  } catch (const DatabaseError& e) {
+    // The record can no longer be written, so no more files are moved. What already moved is still reported, and
+    // the Run stays "running" in the record for recovery to settle.
+    outcome.database_error = e.what();
+    std::erase_if(outcome.moves, [](const MoveOutcome& m) { return !m.done && !m.skip; });
     outcome.run_id = run_id;
   }
   return outcome;
@@ -80,9 +90,11 @@ std::optional<SkipReason> Mover::changed_since_plan(const Decision& decision, co
                                                         filesystem_.disk_of(decision.source_folder), folder)) {
     return problem;
   }
-  const std::optional<FolderIdentity> now = filesystem_.folder_identity(folder);
-  const bool same = decision.destination_folder_seen ? now == decision.destination_folder_seen
-                                                     : !now || created_.contains(*now);
+  // The nearest folder that exists at or above the destination must be the one the Plan saw (so a replaced
+  // "~/Sorted" is noticed even while "~/Sorted/PDFs" does not exist yet), unless this Run made it.
+  const Planner::ExistingFolder now = planner_.nearest_existing_folder(folder);
+  const bool same = (now.path == decision.destination_anchor && now.identity == decision.destination_anchor_seen) ||
+                    (now.identity && created_.contains(*now.identity));
   if (!same) {
     detail = "the destination folder";
     return SkipReason::folder_changed;
@@ -90,30 +102,33 @@ std::optional<SkipReason> Mover::changed_since_plan(const Decision& decision, co
   return std::nullopt;
 }
 
-MoveOutcome Mover::move_one(const Decision& decision, std::int64_t move_id, const RulesFile& rules) {
-  MoveOutcome outcome;
-  outcome.decision = &decision;
+void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules) {
+  const Decision& decision = *outcome.decision;
   outcome.destination = decision.destination;
   const auto refuse = [&](SkipReason reason, std::string detail) {
     database_.mark_failed(move_id, reason_text(reason, detail), clock_.now());
     outcome.skip = reason;
     outcome.detail = std::move(detail);
-    return outcome;
   };
 
   std::string detail;
   if (const auto reason = changed_since_plan(decision, rules, detail)) return refuse(*reason, detail);
 
-  // Missing destination folders are made, never removed.
-  const std::filesystem::path folder = decision.destination.parent_path();
+  // Missing destination folders are made, never removed. Every folder made is remembered, so later Moves of this
+  // Run into it, or into a folder above it, are not taken for a change since planning.
+  const std::filesystem::path folder = decision.destination.parent_path().lexically_normal();
+  const std::filesystem::path existed = planner_.nearest_existing_folder(folder).path;
   if (const std::error_code error = filesystem_.create_folders(folder)) {
     return refuse(SkipReason::move_failed, "cannot make the destination folder: " + error.message());
   }
-  if (const auto id = filesystem_.folder_identity(folder)) created_.insert(*id);
+  for (std::filesystem::path at = folder; at != existed && at.has_relative_path(); at = at.parent_path()) {
+    if (const auto id = filesystem_.folder_identity(at)) created_.insert(*id);
+  }
 
   // The rename itself finds a free name by refusing to replace anything: first the name the Plan predicted, then
   // "name (2)", "name (3)" and so on. The record names each path before the rename that tries it, so a stop at any
-  // moment leaves the file either where it was or at the recorded path.
+  // moment leaves the file either where it was or at the recorded path. The file and both folders are checked again
+  // right before every attempt, as time passes between attempts.
   const std::string name = decision.source.filename().string();
   std::filesystem::path candidate = decision.destination;
   int counter = 1;
@@ -122,12 +137,18 @@ MoveOutcome Mover::move_one(const Decision& decision, std::int64_t move_id, cons
       database_.set_destination(move_id, candidate);
       outcome.destination = candidate;
     }
+    if (const auto reason = changed_since_plan(decision, rules, detail)) return refuse(*reason, detail);
     const std::error_code error = filesystem_.rename_exclusive(decision.source, candidate);
     if (!error) {
+      outcome.done = true;  // before the record, so a failing write still reports the file as moved
       database_.mark_done(move_id, clock_.now());
-      return outcome;
+      return;
     }
     if (error == std::errc::cross_device_link) return refuse(SkipReason::different_disk, "");
+    if (error == std::errc::not_supported) {
+      // Some disks (exFAT, FAT, some network shares) cannot rename without the risk of replacing a file.
+      return refuse(SkipReason::move_failed, "this disk cannot move a file without risking replacing another");
+    }
     if (error != std::errc::file_exists) return refuse(SkipReason::move_failed, error.message());
     // Taken: the next counter, skipping the one the Plan predicted (already tried).
     do {

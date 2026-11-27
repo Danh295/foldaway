@@ -186,6 +186,16 @@ const char* describe(SkipReason reason) {
   return "unknown";
 }
 
+Planner::ExistingFolder Planner::nearest_existing_folder(const std::filesystem::path& path) const {
+  std::filesystem::path at = path.lexically_normal();
+  if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
+  while (true) {
+    if (auto id = filesystem_.folder_identity(at)) return {at, id};
+    if (!at.has_relative_path()) return {at, std::nullopt};
+    at = at.parent_path();
+  }
+}
+
 bool Planner::still_settled(const Decision& decision) const {
   return decision.moves() && decision.settled_as && filesystem_.file_state(decision.source) == decision.settled_as;
 }
@@ -298,7 +308,9 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
     decision.settled_as = now;
     decision.rule = *candidate.rule;
     decision.source_folder_seen = candidate.source_id;
-    decision.destination_folder_seen = filesystem_.folder_identity(candidate.folder);
+    const ExistingFolder anchor = nearest_existing_folder(candidate.folder);
+    decision.destination_anchor = anchor.path;
+    decision.destination_anchor_seen = anchor.identity;
     decision.destination = free_name(candidate.folder, decision.source.filename().string(), claimed);
   }
 }

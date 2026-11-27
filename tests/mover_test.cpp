@@ -186,6 +186,64 @@ TEST(Mover, ADestinationFolderSomeoneElseMadeAfterPlanningStopsTheMove) {
   EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
 }
 
+TEST(Mover, AReplacedParentOfAMissingDestinationStopsTheMove) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  world.rules.rules[0].destination = world.sorted() / "PDFs";
+  fs::create_directories(world.sorted());  // Sorted is there, Sorted/PDFs is not
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  fs::rename(world.sorted(), world.sandbox.root() / "Sorted-old");
+  fs::create_directories(world.sorted());
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::folder_changed);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_TRUE(fs::is_empty(world.sorted()));
+}
+
+TEST(Mover, FoldersAboveADestinationThatTheRunMadeAreUsedByItsLaterMoves) {
+  World world;
+  foldaway::Rule texts;
+  texts.name = "Texts";
+  texts.destination = world.sorted();
+  texts.extensions = {"txt"};
+  world.rules.rules[0].destination = world.sorted() / "PDFs";
+  world.rules.rules.push_back(texts);
+  touch(world.sandbox.downloads() / "a.pdf");  // moves first, making Sorted and Sorted/PDFs
+  touch(world.sandbox.downloads() / "b.txt");  // then goes into Sorted
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_EQ(outcome.moved_count(), 2u);
+  EXPECT_TRUE(fs::exists(world.sorted() / "PDFs" / "a.pdf"));
+  EXPECT_TRUE(fs::exists(world.sorted() / "b.txt"));
+}
+
+TEST(Mover, AFileReplacedBeforeARetriedRenameIsLeftAlone) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf", "mine");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  // Before the first rename the name is taken, and the file is swapped for another under the same name, so the
+  // retry must check the file again rather than move the stranger.
+  world.disk.before_rename = [&](const fs::path& from, const fs::path& to) {
+    if (world.disk.renames != 1) return;
+    touch(to, "theirs");
+    fs::rename(from, world.sandbox.root() / "mine-elsewhere.pdf");
+    touch(from, "stranger");
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::still_downloading);
+  EXPECT_EQ(read(world.sandbox.downloads() / "report.pdf"), "stranger");
+  EXPECT_FALSE(fs::exists(world.sorted() / "report (2).pdf"));
+}
+
 TEST(Mover, AFolderTheRunMadeItselfIsUsedByItsLaterMoves) {
   World world;
   touch(world.sandbox.downloads() / "a.pdf");
@@ -277,6 +335,42 @@ TEST(Mover, ARenameThatWouldCrossDisksIsLeftAloneAsADifferentDisk) {
   EXPECT_EQ(outcome.moves[0].skip, SkipReason::different_disk);
   EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
   EXPECT_TRUE(world.runs().empty());
+}
+
+TEST(Mover, ADiskWithoutExclusiveRenameIsSaidPlainly) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.rename_fails_with = std::errc::not_supported;  // as exFAT and some network shares answer
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::move_failed);
+  EXPECT_NE(outcome.moves[0].detail.find("cannot move a file without risking replacing another"), std::string::npos)
+      << outcome.moves[0].detail;
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+}
+
+TEST(Mover, WhenTheRecordCannotBeWrittenMidRunItStopsAndStillReportsWhatMoved) {
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  touch(world.sandbox.downloads() / "b.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  // Just before the first rename, the Moves table goes away, so marking that Move done fails.
+  world.disk.before_rename = [&](const fs::path&, const fs::path&) {
+    if (world.disk.renames == 1) harness::execute(world.db_path(), "DROP TABLE moves");
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_FALSE(outcome.database_error.empty());
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_TRUE(outcome.moves[0].moved());
+  EXPECT_TRUE(fs::exists(world.sorted() / "a.pdf"));
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "b.pdf"));  // not touched after the failure
+  EXPECT_EQ(world.disk.renames, 1);
+  EXPECT_EQ(world.runs().at(0).at("state"), "running");  // left for recovery
 }
 
 TEST(Mover, APlanWithNothingToMoveOpensNoRun) {

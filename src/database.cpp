@@ -165,7 +165,11 @@ void Database::migrate(const std::filesystem::path& path) {
     // The version is read inside the transaction that would change it, so two programs cannot both apply a step.
     Transaction transaction(db_);
     const std::int64_t version = Statement(db_, "PRAGMA user_version").one_number();
-    if (version > schema_version() || version < 0) {
+    if (version < 0) {
+      throw DatabaseError("the database at " + path.string() + " has an invalid schema version (" +
+                          std::to_string(version) + "); it may be damaged.");
+    }
+    if (version > schema_version()) {
       throw DatabaseError("the database at " + path.string() + " has schema version " + std::to_string(version) +
                           ", newer than this foldaway knows (" + std::to_string(schema_version()) +
                           "). Upgrade foldaway to use it.");
