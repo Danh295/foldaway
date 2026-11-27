@@ -82,9 +82,13 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
   return 0;
 }
 
-// The readiness check's wait. FOLDAWAY_TEST_SETTLE_SECONDS (a whole number up to 60) replaces it so the test
-// harness need not wait seconds on every call; it is not a setting for users. Anything else in it is ignored.
+// The readiness check's wait. Only in a build with test hooks (the CMake option FOLDAWAY_TEST_HOOKS),
+// FOLDAWAY_TEST_SETTLE_SECONDS (a whole number up to 60) replaces it so the test harness need not wait seconds on
+// every call; anything else in it is ignored. A Release build such as Homebrew's never reads it.
 std::chrono::seconds settle_wait() {
+#ifndef FOLDAWAY_TEST_HOOKS
+  return Planner::kSettleWait;
+#else
   const char* text = std::getenv("FOLDAWAY_TEST_SETTLE_SECONDS");
   if (!text) return Planner::kSettleWait;
   const std::string_view value(text);
@@ -94,6 +98,7 @@ std::chrono::seconds settle_wait() {
     return Planner::kSettleWait;
   }
   return std::chrono::seconds(seconds);
+#endif
 }
 
 // Prints each Source folder that could not be read. Returns true if there were any.

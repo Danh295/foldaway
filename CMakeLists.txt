@@ -7,6 +7,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+# Test hooks let the test harness steer the program (for now, shorten the readiness wait through
+# FOLDAWAY_TEST_SETTLE_SECONDS). They are on for development and test builds and off by default for a Release
+# build such as Homebrew's, so the shipped program never reads them. The tests need them.
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  set(foldaway_test_hooks_default OFF)
+else()
+  set(foldaway_test_hooks_default ON)
+endif()
+option(FOLDAWAY_TEST_HOOKS "Build the test hooks into the program (needed by the tests)" ${foldaway_test_hooks_default})
 
 include(cmake/Dependencies.cmake)
 
@@ -28,9 +37,16 @@ target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # CoreFoundation folds file names the way a Mac disk compares them (letter case and accent spelling).
 target_link_libraries(foldaway_core PUBLIC "-framework CoreFoundation")
+if(FOLDAWAY_TEST_HOOKS)
+  target_compile_definitions(foldaway_core PRIVATE FOLDAWAY_TEST_HOOKS)
+endif()
 
 add_executable(foldaway src/main.cpp)
 target_link_libraries(foldaway PRIVATE foldaway_core foldaway_warnings)
 
-enable_testing()
-add_subdirectory(tests)
+if(FOLDAWAY_TEST_HOOKS)
+  enable_testing()
+  add_subdirectory(tests)
+else()
+  message(STATUS "FOLDAWAY_TEST_HOOKS is off, so the tests are not built")
+endif()
