@@ -358,6 +358,32 @@ void expect_reserved_destination(const std::string& destination, const std::func
   EXPECT_EQ(read(sandbox.downloads() / "report.pdf"), "precious");
 }
 
+TEST(Run, UnsortedNeverListsFoldawaysOwnFiles) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules("sources = [\"~/Library/Application Support/Foldaway\"]\n");
+  fs::create_directories(sandbox.data_folder());
+  touch(sandbox.lock_path(), "");
+
+  auto result = sandbox.run({"unsorted"});
+
+  EXPECT_FALSE(contains(result.out, "foldaway.lock")) << result.out;
+  EXPECT_TRUE(contains(result.err, "foldaway's own data folder")) << result.err;
+}
+
+TEST(Run, ALockFileThatIsALinkIsNotFollowed) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf");
+  fs::create_directories(sandbox.data_folder());
+  fs::create_symlink(sandbox.root() / "elsewhere.lock", sandbox.lock_path());
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_FALSE(fs::exists(sandbox.root() / "elsewhere.lock"));
+  EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
+}
+
 TEST(Run, ADestinationBelowTheDataFolderIsRefused) {
   expect_reserved_destination("~/Library/Application Support/Foldaway/foldaway.db-journal", [](harness::Sandbox&) {});
 }

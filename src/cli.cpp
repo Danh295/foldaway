@@ -283,6 +283,7 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   RealFilesystem filesystem;
   SystemClock clock;
   // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
+  leave_out_own_data_folder(loaded->file, home, filesystem, err);
   const Plan plan = Planner(filesystem, clock).plan(loaded->file, PlanDepth::match_only);
 
   std::size_t found = 0;
