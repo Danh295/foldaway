@@ -316,6 +316,11 @@ void Database::forget_run(std::int64_t run_id) {
                                 .bind(1, run_id)
                                 .one_number();
   if (done != 0) throw DatabaseError("refusing to forget a Run that has Moves which may have happened");
+  Statement(db_,
+            "DELETE FROM skip_examples WHERE skip_count_id IN (SELECT id FROM skip_counts WHERE run_id = ?)")
+      .bind(1, run_id)
+      .run();
+  Statement(db_, "DELETE FROM skip_counts WHERE run_id = ?").bind(1, run_id).run();
   Statement(db_, "DELETE FROM moves WHERE run_id = ?").bind(1, run_id).run();
   Statement(db_, "DELETE FROM runs WHERE id = ?").bind(1, run_id).run();
   expect_one_change(db_, "forgetting a Run");
