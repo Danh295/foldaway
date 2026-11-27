@@ -65,13 +65,9 @@ void show_banner(const std::string& text) {
 }  // namespace
 
 std::string moved_notification_text(std::size_t moved, bool receipt_saved) {
-  std::string text = "Moved " + std::to_string(moved) + (moved == 1 ? " file." : " files.");
-  if (receipt_saved) {
-    text += std::string(" Run \"foldaway log\" to see ") + (moved == 1 ? "it." : "them.");
-  } else {
-    text += " Its record could not be saved; run \"foldaway run\" in a terminal to see why.";
-  }
-  return text;
+  const std::string moved_text = "Moved " + std::to_string(moved) + (moved == 1 ? " file" : " files");
+  if (!receipt_saved) return moved_text + ", but the record of the Run could not be saved.";
+  return moved_text + ". Run \"foldaway log\" to see " + (moved == 1 ? "it." : "them.");
 }
 
 void notify_moved(std::size_t moved, bool receipt_saved) noexcept {
