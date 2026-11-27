@@ -20,7 +20,9 @@ void set_file_dates(const std::filesystem::path& file, std::chrono::system_clock
                     std::optional<std::chrono::system_clock::time_point> added = std::nullopt);
 
 // A throwaway world for one test: an empty Downloads folder and a database location that does
-// not exist yet, both inside a fresh temporary directory that is removed when the Sandbox is destroyed.
+// not exist yet, both inside a fresh temporary directory that is removed when the Sandbox is destroyed. The program
+// finds the database (and its lock file) under its HOME, which the Sandbox sets to root(), so it is told these
+// paths through HOME alone: no other setting is needed, and the shipped program reads none.
 class Sandbox {
  public:
   Sandbox();
@@ -30,7 +32,10 @@ class Sandbox {
 
   const std::filesystem::path& root() const { return root_; }
   std::filesystem::path downloads() const { return root_ / "Downloads"; }
-  std::filesystem::path database_path() const { return root_ / "data" / "foldaway.db"; }
+  // ~/Library/Application Support/Foldaway/, as the program derives it from HOME.
+  std::filesystem::path data_folder() const { return root_ / "Library" / "Application Support" / "Foldaway"; }
+  std::filesystem::path database_path() const { return data_folder() / "foldaway.db"; }
+  std::filesystem::path lock_path() const { return data_folder() / "foldaway.lock"; }
   // The program runs with HOME set to the sandbox root, so "~/Downloads" is downloads() and the rules file
   // lives at rules_path(). The real home folder is never reachable through the program's own paths.
   const std::filesystem::path& home() const { return root_; }

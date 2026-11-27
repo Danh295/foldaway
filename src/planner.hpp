@@ -35,6 +35,13 @@ enum class SkipReason {
   // The file's latest date is later than now, so its idle time cannot be told; detail names the date. Not moved while
   // it is, unless the Rule's idle time is 0, which moves a settled file whatever its dates say.
   date_in_future,
+  // Given only by the Mover's check just before a move. The Source folder or the destination folder is no longer the
+  // folder the Plan saw (it was replaced, or a folder appeared where the Plan saw none); detail says which.
+  folder_changed,
+  // Every "name (N)" up to the Mover's limit was taken.
+  name_collision_unresolved,
+  // The move was refused for another reason; detail gives the system's words.
+  move_failed,
 };
 
 // How far a Plan goes for each file.
@@ -48,6 +55,11 @@ enum class PlanDepth {
 // Plain words for a Skip reason, as printed: "no matching rule".
 const char* describe(SkipReason reason);
 
+// A name with a collision counter: "report.pdf" with counter 2 is "report (2).pdf"; "README" is "README (2)". The
+// counter goes before the last extension only ("archive.tar (2).gz"); a leading dot starts a hidden name and a
+// trailing dot ends one, so neither is an extension (".env (2)", "notes. (2)").
+std::string with_counter(const std::string& name, int counter);
+
 // One decision of the Plan: a file that would move to a destination by a Rule, or an item left alone and why.
 struct Decision {
   std::filesystem::path source_folder;  // the Source folder the item is in, as named in the rules file
@@ -60,6 +72,12 @@ struct Decision {
   // For a plain file that passed the readiness check: its size, modified time and identity at the second look, which
   // Planner::still_settled compares again just before the move.
   std::optional<FileState> settled_as;
+  // For a file that moves, what the Mover compares again just before the move: the Rule that matched (also kept
+  // with the Move as a frozen copy), the Source folder's identity, and the destination folder's identity if it
+  // existed when the Plan was made (empty if it did not exist yet).
+  std::optional<Rule> rule;
+  std::optional<FolderIdentity> source_folder_seen;
+  std::optional<FolderIdentity> destination_folder_seen;
 
   // A match-only Plan leaves both skip and destination empty, so a move needs a destination too.
   bool moves() const { return !skip.has_value() && !destination.empty(); }
@@ -98,6 +116,12 @@ class Planner {
   // downloading.
   bool still_settled(const Decision& decision) const;
 
+  // Why a file in a Source folder (named by its identity and disk) could not move into this destination folder, if
+  // any: the Plan's own destination checks, which the Mover asks again just before each move.
+  std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
+                                                std::optional<std::uint64_t> source_disk,
+                                                const std::filesystem::path& destination) const;
+
  private:
   // A file that would move once it passes the readiness check, with what the first look saw. Its destination name
   // is chosen only after the check, so a file that is still changing does not take a name from one that moves.
@@ -108,13 +132,10 @@ class Planner {
     std::optional<std::uint64_t> source_disk;
     std::uint64_t listed_size = 0;        // the size the listing gave, which the Rule was matched against
     std::optional<FileState> first_look;
+    const Rule* rule = nullptr;           // into the RulesFile being planned
   };
   // Waits once, looks at each candidate again, and either names its destination or leaves it alone with a reason.
   void settle_and_name(Plan& plan, const std::vector<Candidate>& candidates, std::set<std::string>& claimed) const;
-  // Why a file in a Source folder (named by its identity and disk) could not move into this destination, if any.
-  std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
-                                                std::optional<std::uint64_t> source_disk,
-                                                const std::filesystem::path& destination) const;
 
   // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
   // file of this Plan; claims it.

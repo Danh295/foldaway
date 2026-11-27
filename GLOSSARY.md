@@ -73,7 +73,7 @@ The files already in a Source folder, and idle, when setup first runs. You choos
 _Avoid_: Existing files, legacy files
 
 **Skip reason**:
-The stated reason a file was left alone: still downloading, not idle yet (with the time left), date is in the future (not moved while it is, unless the idle time is 0), file cannot be read, no matching rule, excluded (Finder's own files such as `.DS_Store`, `.localized` and `Icon\r`), name collision unresolved, wrong kind of item, different disk, already in its destination folder, destination is not a folder, or no permission to read the Source folder.
+The stated reason a file was left alone: still downloading, not idle yet (with the time left), date is in the future (not moved while it is, unless the idle time is 0), file cannot be read, no matching rule, excluded (Finder's own files such as `.DS_Store`, `.localized` and `Icon\r`), name collision unresolved, wrong kind of item, different disk, already in its destination folder, destination is not a folder, or no permission to read the Source folder. Only the check just before a move can also give: folder changed since planning (the Source or destination folder was replaced, or a destination folder appeared that this Run did not make), or move failed (the system refused the rename, with its words).
 _Avoid_: Ignore reason
 
 **Search history**:

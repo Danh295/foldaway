@@ -17,7 +17,10 @@
 
 #include "clock.hpp"
 #include "config.hpp"
+#include "database.hpp"
 #include "filesystem.hpp"
+#include "lock.hpp"
+#include "mover.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
 #include "version.hpp"
@@ -30,7 +33,7 @@ std::string count(std::size_t n, const std::string& one, const std::string& many
   return std::to_string(n) + " " + (n == 1 ? one : many);
 }
 
-enum class IfMissing { create_default, use_default_in_memory };
+enum class IfMissing { create_default, use_default_in_memory, refuse };
 
 // Loads the rules file. When there is none, `rules check` creates the default one (first use), while read-only
 // commands such as a dry run use the default Rules in memory and write nothing. Prints every problem and returns
@@ -42,6 +45,13 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
   std::error_code ec;
   // Not following links: a rules file that is a broken link is a broken rules file, not a missing one.
   const bool missing = std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found;
+  if (missing && if_missing == IfMissing::refuse) {
+    // Files are moved only by Rules the user has a file for, never by defaults they have not seen.
+    err << "No rules file yet at " << path.string()
+        << ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what "
+           "it would move.\n";
+    return std::nullopt;
+  }
   if (missing && if_missing == IfMissing::use_default_in_memory) {
     // A notice about the setup, not part of the result, so on stderr: stdout holds only the Plan or the list.
     err << "No rules file yet at " << path.string()
@@ -141,6 +151,64 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
   return report_source_problems(plan, home, err) ? 1 : 0;
 }
 
+// `run`: carry out the Plan. Never asks a question. Holds the Lock from before planning until the last Move is
+// recorded, so two file-changing commands never overlap.
+int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  std::optional<LoadResult> loaded = load_rules(home, IfMissing::refuse, out, err);
+  if (!loaded) return 1;
+
+  std::error_code error;
+  std::filesystem::create_directories(data_folder(home), error);
+  if (error) {
+    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
+    return 1;
+  }
+  std::optional<Lock> lock;
+  try {
+    lock = Lock::try_take(lock_file_path(home));
+  } catch (const std::system_error& e) {
+    err << e.what() << "\n";
+    return 1;
+  }
+  if (!lock) {
+    err << "Another foldaway command is changing files right now. Try again when it has finished.\n";
+    return 1;
+  }
+
+  try {
+    Database database(database_file_path(home));
+    RealFilesystem filesystem;
+    SystemClock clock;
+    const Planner planner(filesystem, clock, settle_wait());
+    const Plan plan = planner.plan(loaded->file);
+    const RunOutcome outcome = Mover(filesystem, clock, planner, database).carry_out(plan, loaded->file);
+
+    for (const MoveOutcome& m : outcome.moves) {
+      out << "  " << m.decision->source.filename().string();
+      if (m.moved()) {
+        out << " -> " << display_path(m.destination, home) << " (Rule \"" << m.decision->rule_name << "\")\n";
+      } else {
+        out << ": left alone, " << describe(*m.skip);
+        if (!m.detail.empty()) out << " (" << m.detail << ")";
+        out << " (Rule \"" << m.decision->rule_name << "\")\n";
+      }
+    }
+    const std::size_t moved = outcome.moved_count();
+    const std::size_t left = plan.decisions.size() - moved;
+    if (moved == 0) {
+      out << "Nothing moved";
+    } else {
+      out << "Moved " << count(moved, "file", "files");
+    }
+    if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
+    out << ".\n";
+    return report_source_problems(plan, home, err) ? 1 : 0;
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << e.what() << "\n";
+    return 1;
+  }
+}
+
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
 // so they are not listed. Reads only.
 int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
@@ -181,12 +249,7 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App* run = app.add_subcommand("run", "Tidy the Source folders now");
   run->add_flag("--dry-run", dry, "Print the Plan and change nothing");
   run->callback([&] {
-    if (!dry) {
-      err << "Moving files is not built yet. Try: foldaway run --dry-run\n";
-      status = 1;
-      return;
-    }
-    status = dry_run(home, out, err);
+    status = dry ? dry_run(home, out, err) : real_run(home, out, err);
   });
 
   app.add_subcommand("unsorted", "List files no Rule matches")->callback([&] {

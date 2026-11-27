@@ -17,6 +17,16 @@ std::filesystem::path rules_file_path(const std::filesystem::path& home) {
   return home / ".config" / "foldaway" / "rules.toml";
 }
 
+std::filesystem::path data_folder(const std::filesystem::path& home) {
+  return home / "Library" / "Application Support" / "Foldaway";
+}
+
+std::filesystem::path database_file_path(const std::filesystem::path& home) {
+  return data_folder(home) / "foldaway.db";
+}
+
+std::filesystem::path lock_file_path(const std::filesystem::path& home) { return data_folder(home) / "foldaway.lock"; }
+
 std::string expand_home(const std::string& text, const std::filesystem::path& home) {
   if (text == "~") return home.string();
   if (text.starts_with("~/")) return (home / text.substr(2)).string();

@@ -57,7 +57,9 @@ std::chrono::system_clock::time_point added_date(std::optional<std::chrono::syst
                                                  std::chrono::system_clock::time_point status_changed);
 
 // The seam between foldaway and the disk. The Planner only reads through it, so tests can hand it a made-up disk.
-// Later tickets add the changing operations (and a fault-injecting test adapter) here.
+// The Mover, the only module that changes files, makes every change through the two changing operations at the
+// end, one call per change, so a test adapter (ticket 10) can wrap any Filesystem and stop the program, or alter a
+// file, between any two of them.
 class Filesystem {
  public:
   virtual ~Filesystem() = default;
@@ -89,6 +91,16 @@ class Filesystem {
   // A file's added, modified and (if macOS knows) last-opened dates, without following a symbolic link. Empty if
   // the file cannot be looked at (it vanished, or no permission).
   virtual std::optional<FileDates> file_dates(const std::filesystem::path& path) const = 0;
+
+  // The changing operations. Neither ever deletes or replaces anything.
+
+  // Makes a folder and any missing folders above it. A folder already there is fine. Never removes anything.
+  virtual std::error_code create_folders(const std::filesystem::path& folder) = 0;
+
+  // Moves a file to a new path on the same disk, refusing to replace anything already there: then the error is
+  // file_exists, also when only the letter case differs on a case-insensitive disk. A different disk gives
+  // cross_device_link (nothing is copied).
+  virtual std::error_code rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) = 0;
 };
 
 // The real disk.
@@ -101,6 +113,8 @@ class RealFilesystem final : public Filesystem {
   bool blocked_by_file(const std::filesystem::path& path) const override;
   std::optional<FileState> file_state(const std::filesystem::path& path) const override;
   std::optional<FileDates> file_dates(const std::filesystem::path& path) const override;
+  std::error_code create_folders(const std::filesystem::path& folder) override;
+  std::error_code rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) override;
 };
 
 }  // namespace foldaway

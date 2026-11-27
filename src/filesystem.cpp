@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <CoreServices/CoreServices.h>
 #include <sys/attr.h>
+#include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -100,6 +101,20 @@ std::optional<FileState> RealFilesystem::file_state(const std::filesystem::path&
   state.disk = static_cast<std::uint64_t>(info.st_dev);
   state.inode = static_cast<std::uint64_t>(info.st_ino);
   return state;
+}
+
+std::error_code RealFilesystem::create_folders(const std::filesystem::path& folder) {
+  std::error_code error;
+  std::filesystem::create_directories(folder, error);
+  // create_directories reports a file in the way as an error, and a folder already there as success.
+  return error;
+}
+
+std::error_code RealFilesystem::rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) {
+  // RENAME_EXCL makes the kernel refuse when anything is at the target, in one step, so no check-then-rename gap
+  // lets a file arriving in between be replaced.
+  if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) != 0) return std::error_code(errno, std::generic_category());
+  return {};
 }
 
 bool RealFilesystem::blocked_by_file(const std::filesystem::path& path) const {

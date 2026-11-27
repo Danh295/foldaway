@@ -1,0 +1,60 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "journal.hpp"
+
+struct sqlite3;
+
+namespace foldaway {
+
+// Anything the database refused, with a message fit to print.
+class DatabaseError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// The only module that talks to SQLite. It owns the schema and its ordered migrations (the schema version is the
+// database's user-version), and writes the Journal's Runs and Moves. Every write is its own transaction with a
+// full sync, so what a call has returned from is on disk. One Database per open file; not copyable.
+class Database {
+ public:
+  // Opens the database at path, creating it if missing (its folder must exist), and brings its schema up to date.
+  // Throws DatabaseError if it cannot be opened or was made by a newer foldaway.
+  explicit Database(const std::filesystem::path& path);
+  ~Database();
+  Database(const Database&) = delete;
+  Database& operator=(const Database&) = delete;
+
+  // The schema version this program writes.
+  static int schema_version();
+
+  using Time = std::chrono::system_clock::time_point;
+
+  // Starts a Run and saves all its Moves as planned, in one transaction: the intent record. Returns the Run's id
+  // and fills move_ids with each Move's id, in the same order as moves.
+  std::int64_t start_run(RunKind kind, Time at, const std::vector<PlannedMove>& moves,
+                         std::vector<std::int64_t>& move_ids);
+  // Records the path a Move is about to try, before the rename that tries it, so the record always names every
+  // place the file may now be.
+  void set_destination(std::int64_t move_id, const std::filesystem::path& destination);
+  void mark_done(std::int64_t move_id, Time at);
+  // A Move that did not happen, with the reason in words.
+  void mark_failed(std::int64_t move_id, const std::string& reason, Time at);
+  void finish_run(std::int64_t run_id, Time at);
+  // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
+  // Refuses (throws) if any of its Moves is done.
+  void forget_run(std::int64_t run_id);
+
+ private:
+  void exec(const char* sql);
+  void migrate(const std::filesystem::path& path);
+
+  sqlite3* db_ = nullptr;
+};
+
+}  // namespace foldaway

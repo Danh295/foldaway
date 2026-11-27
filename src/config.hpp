@@ -35,6 +35,10 @@ LoadResult load_rules_file(const std::filesystem::path& path, const std::filesys
 LoadResult load_rules_text(const std::string& text, const std::string& source_name,
                            const std::filesystem::path& home);
 
+// A frozen copy of a Rule as TOML text, kept with each Move so later edits to the rules file do not change what the
+// record says. idle_hours is the idle time the Rule had in effect (its own, or the rules file's top-level one).
+std::string frozen_rule(const Rule& rule, std::int64_t idle_hours);
+
 // The text of the default rules file.
 const char* default_rules_text();
 

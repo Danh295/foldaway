@@ -13,6 +13,11 @@ std::filesystem::path home_folder();
 // <home>/.config/foldaway/rules.toml
 std::filesystem::path rules_file_path(const std::filesystem::path& home);
 
+// <home>/Library/Application Support/Foldaway, which holds the database and the lock file.
+std::filesystem::path data_folder(const std::filesystem::path& home);
+std::filesystem::path database_file_path(const std::filesystem::path& home);  // <data folder>/foldaway.db
+std::filesystem::path lock_file_path(const std::filesystem::path& home);      // <data folder>/foldaway.lock
+
 // "~/x" becomes "<home>/x" and "~" becomes "<home>"; anything else is returned unchanged.
 std::string expand_home(const std::string& text, const std::filesystem::path& home);
 

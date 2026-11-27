@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -299,6 +300,29 @@ LoadResult load_rules_text(const std::string& text, const std::string& source_na
 
   Loader(home, result).load(root);
   return result;
+}
+
+std::string frozen_rule(const Rule& rule, std::int64_t idle_hours) {
+  // toml++ writes the text, so names and paths with quotes or control characters are escaped correctly.
+  toml::table table;
+  table.insert("name", rule.name);
+  table.insert("destination", rule.destination.string());
+  if (!rule.extensions.empty()) {
+    toml::array extensions;
+    for (const std::string& e : rule.extensions) extensions.push_back(e);
+    table.insert("extensions", std::move(extensions));
+  }
+  if (rule.name_glob) table.insert("name_glob", *rule.name_glob);
+  // Sizes beyond what TOML's signed numbers hold cannot come from a rules file, which is read with the same limit.
+  const auto as_toml_number = [](std::uint64_t n) {
+    return static_cast<std::int64_t>(std::min<std::uint64_t>(n, std::numeric_limits<std::int64_t>::max()));
+  };
+  if (rule.min_size_bytes) table.insert("min_size_bytes", as_toml_number(*rule.min_size_bytes));
+  if (rule.max_size_bytes) table.insert("max_size_bytes", as_toml_number(*rule.max_size_bytes));
+  table.insert("idle_hours", idle_hours);
+  std::ostringstream text;
+  text << table;
+  return text.str();
 }
 
 bool ensure_default_rules_file(const std::filesystem::path& path) {

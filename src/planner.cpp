@@ -112,17 +112,15 @@ std::string fold_name(const std::string& text) {
   return out;
 }
 
-// "report.pdf" with counter 2 is "report (2).pdf"; "README" is "README (2)". The counter goes before the last
-// extension only ("archive.tar (2).gz"); as in the RuleEngine, a leading dot starts a hidden name and a trailing dot
-// ends one, so neither is an extension (".env (2)", "notes. (2)").
+}  // namespace
+
+// As in the RuleEngine, a leading dot starts a hidden name and a trailing dot ends one, so neither is an extension.
 std::string with_counter(const std::string& name, int counter) {
   const std::string mark = " (" + std::to_string(counter) + ")";
   const auto dot = name.rfind('.');
   if (dot == std::string::npos || dot == 0 || dot + 1 == name.size()) return name + mark;
   return name.substr(0, dot) + mark + name.substr(dot);
 }
-
-}  // namespace
 
 std::string Planner::claim_key(const std::filesystem::path& folder, const std::string& name) const {
   // The folder is named by the identity of its nearest existing folder plus the parts below it that do not exist
@@ -181,6 +179,9 @@ const char* describe(SkipReason reason) {
     case SkipReason::not_idle_yet: return "not idle yet";
     case SkipReason::unreadable_file: return "file cannot be read";
     case SkipReason::date_in_future: return "date is in the future";
+    case SkipReason::folder_changed: return "folder changed since planning";
+    case SkipReason::name_collision_unresolved: return "name collision unresolved";
+    case SkipReason::move_failed: return "move failed";
   }
   return "unknown";
 }
@@ -250,7 +251,7 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
           // Rule. A file that is not idle yet costs no readiness wait.
         } else {
           candidates.push_back({plan.decisions.size(), rule->destination, source_id, source_disk, entry.size_bytes,
-                                filesystem_.file_state(decision.source)});
+                                filesystem_.file_state(decision.source), rule});
         }
       }
       plan.decisions.push_back(std::move(decision));
@@ -295,6 +296,9 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
     decision.skip = destination_problem(candidate.source_id, candidate.source_disk, candidate.folder);
     if (decision.skip) continue;
     decision.settled_as = now;
+    decision.rule = *candidate.rule;
+    decision.source_folder_seen = candidate.source_id;
+    decision.destination_folder_seen = filesystem_.folder_identity(candidate.folder);
     decision.destination = free_name(candidate.folder, decision.source.filename().string(), claimed);
   }
 }

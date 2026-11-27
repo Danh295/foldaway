@@ -1,0 +1,292 @@
+// The Mover's check just before each move, and the rename finding a free name, on a real temporary folder. The
+// Plan is made first, then the test changes the disk, as another program could in the gap, then the Mover runs.
+// Results are checked on disk and in the database the Mover wrote.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <string>
+
+#include "database.hpp"
+#include "db_reader.hpp"
+#include "filesystem.hpp"
+#include "harness.hpp"
+#include "mover.hpp"
+#include "planner.hpp"
+
+namespace {
+namespace fs = std::filesystem;
+using foldaway::SkipReason;
+
+// The real disk, with test hooks around the changing operations: the shape the fault-injecting adapter of ticket 10
+// takes. Reading calls pass straight through.
+class SteeredFilesystem final : public foldaway::Filesystem {
+ public:
+  std::function<void(const fs::path& from, const fs::path& to)> before_rename;
+  std::optional<std::errc> rename_fails_with;  // the rename reports this instead of happening
+  int renames = 0;
+
+  foldaway::FolderListing list_folder(const fs::path& folder) const override { return real_.list_folder(folder); }
+  bool exists(const fs::path& path) const override { return real_.exists(path); }
+  std::optional<std::uint64_t> disk_of(const fs::path& path) const override { return real_.disk_of(path); }
+  std::optional<foldaway::FolderIdentity> folder_identity(const fs::path& path) const override {
+    return real_.folder_identity(path);
+  }
+  bool blocked_by_file(const fs::path& path) const override { return real_.blocked_by_file(path); }
+  std::optional<foldaway::FileState> file_state(const fs::path& path) const override { return real_.file_state(path); }
+  std::optional<foldaway::FileDates> file_dates(const fs::path& path) const override { return real_.file_dates(path); }
+  std::error_code create_folders(const fs::path& folder) override { return real_.create_folders(folder); }
+  std::error_code rename_exclusive(const fs::path& from, const fs::path& to) override {
+    ++renames;
+    if (before_rename) before_rename(from, to);
+    if (rename_fails_with) return std::make_error_code(*rename_fails_with);
+    return real_.rename_exclusive(from, to);
+  }
+
+ private:
+  foldaway::RealFilesystem real_;
+};
+
+// The clock, without the readiness wait taking real time.
+class QuickClock final : public foldaway::Clock {
+ public:
+  std::chrono::system_clock::time_point now() const override { return std::chrono::system_clock::now(); }
+  void wait(std::chrono::seconds) const override {}
+};
+
+const auto kLongAgo = std::chrono::system_clock::now() - std::chrono::hours(24 * 30);
+
+void touch(const fs::path& p, const std::string& text = "x") {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary) << text;
+  harness::set_file_dates(p, kLongAgo, kLongAgo);
+}
+
+std::string read(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+// A Source folder, a PDFs Rule, a database, and the Planner and Mover over a SteeredFilesystem.
+struct World {
+  harness::Sandbox sandbox;
+  SteeredFilesystem disk;
+  QuickClock clock;
+  foldaway::RulesFile rules;
+  foldaway::Planner planner{disk, clock, std::chrono::seconds(0)};
+
+  World() {
+    rules.sources = {sandbox.downloads()};
+    foldaway::Rule pdfs;
+    pdfs.name = "PDFs";
+    pdfs.destination = sorted();
+    pdfs.extensions = {"pdf"};
+    rules.rules = {pdfs};
+    fs::create_directories(sandbox.data_folder());
+  }
+  fs::path sorted() const { return sandbox.root() / "Sorted"; }
+  fs::path db_path() const { return sandbox.database_path(); }
+
+  foldaway::RunOutcome carry_out(const foldaway::Plan& plan) {
+    foldaway::Database database(db_path());
+    return foldaway::Mover(disk, clock, planner, database).carry_out(plan, rules);
+  }
+  std::vector<harness::Row> moves() const { return harness::query(db_path(), "SELECT * FROM moves ORDER BY id"); }
+  std::vector<harness::Row> runs() const { return harness::query(db_path(), "SELECT * FROM runs"); }
+};
+
+}  // namespace
+
+TEST(Mover, AFileChangedAfterPlanningIsLeftAloneAndNothingIsRecorded) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  std::ofstream(world.sandbox.downloads() / "report.pdf", std::ios::app) << "more";
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::still_downloading);
+  EXPECT_FALSE(outcome.run_id.has_value());
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_FALSE(fs::exists(world.sorted()));
+  EXPECT_EQ(world.disk.renames, 0);
+  EXPECT_TRUE(world.runs().empty());
+  EXPECT_TRUE(world.moves().empty());
+}
+
+TEST(Mover, AFileThatIsNoLongerIdleIsLeftAlone) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  // Its added date becomes now, with its size and modified time unchanged, so it is still settled but not idle.
+  harness::set_file_dates(world.sandbox.downloads() / "report.pdf", kLongAgo, std::chrono::system_clock::now());
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::not_idle_yet);
+  EXPECT_NE(outcome.moves[0].detail.find("left"), std::string::npos) << outcome.moves[0].detail;
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+}
+
+TEST(Mover, AReplacedSourceFolderStopsTheMove) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  fs::rename(world.sandbox.downloads(), world.sandbox.root() / "Downloads-old");
+  touch(world.sandbox.downloads() / "report.pdf", "another file");
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::folder_changed);
+  EXPECT_EQ(outcome.moves[0].detail, "the Source folder");
+  EXPECT_EQ(read(world.sandbox.downloads() / "report.pdf"), "another file");
+  EXPECT_FALSE(fs::exists(world.sorted()));
+}
+
+TEST(Mover, AReplacedDestinationFolderStopsTheMove) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  fs::create_directories(world.sorted());
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  fs::rename(world.sorted(), world.sandbox.root() / "Sorted-old");
+  fs::create_directories(world.sorted());
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::folder_changed);
+  EXPECT_EQ(outcome.moves[0].detail, "the destination folder");
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_TRUE(fs::is_empty(world.sorted()));
+}
+
+TEST(Mover, ADestinationFolderSomeoneElseMadeAfterPlanningStopsTheMove) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  fs::create_directories(world.sorted());
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::folder_changed);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+}
+
+TEST(Mover, AFolderTheRunMadeItselfIsUsedByItsLaterMoves) {
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  touch(world.sandbox.downloads() / "b.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_EQ(outcome.moved_count(), 2u);
+  EXPECT_TRUE(fs::exists(world.sorted() / "a.pdf"));
+  EXPECT_TRUE(fs::exists(world.sorted() / "b.pdf"));
+}
+
+TEST(Mover, WhenOneMoveIsRefusedTheOthersStillHappenAndTheRefusalIsRecorded) {
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  touch(world.sandbox.downloads() / "b.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+
+  std::ofstream(world.sandbox.downloads() / "a.pdf", std::ios::app) << "more";
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_EQ(outcome.moved_count(), 1u);
+  ASSERT_TRUE(outcome.run_id.has_value());
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "a.pdf"));
+  EXPECT_TRUE(fs::exists(world.sorted() / "b.pdf"));
+  const auto moves = world.moves();
+  ASSERT_EQ(moves.size(), 2u);
+  EXPECT_EQ(moves[0].at("state"), "failed");
+  EXPECT_EQ(moves[0].at("reason"), "still downloading (changed since it was checked)");
+  EXPECT_NE(moves[0].at("failed_at"), "");
+  EXPECT_EQ(moves[1].at("state"), "done");
+  const auto runs = world.runs();
+  ASSERT_EQ(runs.size(), 1u);
+  EXPECT_EQ(runs[0].at("state"), "finished");
+}
+
+TEST(Mover, TheIntentRecordIsSavedBeforeTheFileIsTouched) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  std::vector<harness::Row> seen;
+  world.disk.before_rename = [&](const fs::path&, const fs::path&) {
+    seen = world.moves();
+  };
+
+  world.carry_out(plan);
+
+  ASSERT_EQ(seen.size(), 1u);
+  EXPECT_EQ(seen[0].at("state"), "planned");
+  EXPECT_EQ(seen[0].at("destination_path"), (world.sorted() / "report.pdf").string());
+  EXPECT_EQ(harness::query(world.db_path(), "SELECT state FROM runs").at(0).at("state"), "finished");
+}
+
+TEST(Mover, ANameTakenJustBeforeTheRenameGivesTheNextCounterAndTheRecordFollows) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf", "mine");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_EQ(plan.decisions.at(0).destination, world.sorted() / "report.pdf");
+  // Another program takes the name after the Plan, just before the first rename; each attempt's path is recorded
+  // before that attempt.
+  std::vector<std::string> recorded;
+  world.disk.before_rename = [&](const fs::path&, const fs::path& to) {
+    recorded.push_back(world.moves().at(0).at("destination_path"));
+    EXPECT_EQ(recorded.back(), to.string());
+    if (world.disk.renames == 1) touch(world.sorted() / "report.pdf", "theirs");
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_EQ(outcome.moved_count(), 1u);
+  EXPECT_EQ(read(world.sorted() / "report.pdf"), "theirs");
+  EXPECT_EQ(read(world.sorted() / "report (2).pdf"), "mine");
+  EXPECT_EQ(world.disk.renames, 2);
+  const auto moves = world.moves();
+  EXPECT_EQ(moves.at(0).at("destination_path"), (world.sorted() / "report (2).pdf").string());
+  EXPECT_EQ(moves.at(0).at("state"), "done");
+}
+
+TEST(Mover, ARenameThatWouldCrossDisksIsLeftAloneAsADifferentDisk) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.rename_fails_with = std::errc::cross_device_link;
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::different_disk);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_TRUE(world.runs().empty());
+}
+
+TEST(Mover, APlanWithNothingToMoveOpensNoRun) {
+  World world;
+  touch(world.sandbox.downloads() / "notes.txt");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_TRUE(outcome.moves.empty());
+  EXPECT_FALSE(outcome.run_id.has_value());
+  EXPECT_TRUE(world.runs().empty());
+}
