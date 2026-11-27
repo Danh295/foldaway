@@ -42,6 +42,8 @@ enum class SkipReason {
   name_collision_unresolved,
   // The move was refused for another reason; detail gives the system's words.
   move_failed,
+  // The destination is a folder nothing may be moved into (see Planner::reserve_folder).
+  destination_reserved,
 };
 
 // How far a Plan goes for each file.
@@ -110,6 +112,13 @@ class Planner {
   Planner(const Filesystem& filesystem, const Clock& clock, std::chrono::seconds settle_wait = kSettleWait)
       : filesystem_(filesystem), clock_(clock), settle_wait_(settle_wait) {}
 
+  // A folder nothing may be moved into (foldaway's own data folder, where SQLite deletes files named like its
+  // journal). Compared by path and, if it exists, by identity, so a link to it is caught too.
+  void reserve_folder(const std::filesystem::path& folder) {
+    reserved_path_ = folder.lexically_normal();
+    reserved_id_ = filesystem_.folder_identity(folder);
+  }
+
   Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;
 
   // The check just before a move: whether the file still has the size, modified time and identity (disk and
@@ -160,6 +169,8 @@ class Planner {
   const Filesystem& filesystem_;
   const Clock& clock_;
   std::chrono::seconds settle_wait_;
+  std::filesystem::path reserved_path_;
+  std::optional<FolderIdentity> reserved_id_;
 };
 
 }  // namespace foldaway

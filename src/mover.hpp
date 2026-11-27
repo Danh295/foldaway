@@ -27,8 +27,10 @@ struct MoveOutcome {
 
 struct RunOutcome {
   std::optional<std::int64_t> run_id;  // empty when nothing moved: such a pass leaves no Run
-  std::vector<MoveOutcome> moves;      // one per Decision that was moved or left alone, in Plan order
-  // Set when a record could not be written mid-Run: the Mover stopped there, moves lists only what was decided
+  // One per Decision the Plan meant to move that the Mover got to, in Plan order: moved, or left alone by the check
+  // just before the move. Decisions the Plan itself left alone are not here.
+  std::vector<MoveOutcome> moves;
+  // Set when a record could not be written mid-Run: the Mover stopped there, moves lists only what was settled
   // before, and the Run is left "running" for recovery.
   std::string database_error;
   std::size_t moved_count() const;
@@ -50,8 +52,10 @@ class Mover {
   RunOutcome carry_out(const Plan& plan, const RulesFile& rules);
 
  private:
+  // How much the check before a rename looks at: everything, or (between "name (N)" attempts) all but the dates.
+  enum class Depth { full, quick };
   // Why the file can no longer move as planned, if anything changed since the Plan was made.
-  std::optional<SkipReason> changed_since_plan(const Decision& decision, const RulesFile& rules,
+  std::optional<SkipReason> changed_since_plan(const Decision& decision, const RulesFile& rules, Depth depth,
                                                std::string& detail) const;
   // Carries out one Move, filling in outcome (whose decision is set).
   void move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules);

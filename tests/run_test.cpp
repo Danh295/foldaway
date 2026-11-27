@@ -323,6 +323,25 @@ idle_hours = 0
   EXPECT_FALSE(fs::exists(sandbox.root() / "Sorted"));
 }
 
+TEST(Run, ADestinationThatIsFoldawaysOwnDataFolderIsRefused) {
+  // SQLite deletes a file named like its own journal in that folder, so nothing may be moved there.
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+[[rule]]
+name = "Journal"
+destination = "~/Library/Application Support/Foldaway"
+name_glob = "*-journal"
+)");
+  touch(sandbox.downloads() / "foldaway.db-journal", "precious");
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "foldaway.db-journal: left alone, destination is foldaway's own data folder"))
+      << result.out;
+  EXPECT_EQ(read(sandbox.downloads() / "foldaway.db-journal"), "precious");
+}
+
 TEST(Run, WithNoRulesFileMovesNothingAndSaysHowToMakeOne) {
   harness::Sandbox sandbox;  // no rules file
   touch(sandbox.downloads() / "report.pdf");

@@ -182,6 +182,7 @@ const char* describe(SkipReason reason) {
     case SkipReason::folder_changed: return "folder changed since planning";
     case SkipReason::name_collision_unresolved: return "name collision unresolved";
     case SkipReason::move_failed: return "move failed";
+    case SkipReason::destination_reserved: return "destination is foldaway's own data folder";
   }
   return "unknown";
 }
@@ -275,6 +276,13 @@ std::optional<SkipReason> Planner::destination_problem(const std::optional<Folde
                                                        std::optional<std::uint64_t> source_disk,
                                                        const std::filesystem::path& destination) const {
   const std::optional<std::uint64_t> destination_disk = filesystem_.disk_of(destination);
+  if (!reserved_path_.empty()) {
+    std::filesystem::path tidied = destination.lexically_normal();
+    if (!tidied.has_filename() && tidied.has_relative_path()) tidied = tidied.parent_path();  // drop a trailing "/"
+    if (tidied == reserved_path_ || (reserved_id_ && filesystem_.folder_identity(destination) == reserved_id_)) {
+      return SkipReason::destination_reserved;
+    }
+  }
   if (source_id && source_id == filesystem_.folder_identity(destination)) return SkipReason::already_in_destination;
   if (filesystem_.blocked_by_file(destination)) return SkipReason::destination_not_a_folder;
   // An unknown disk is not assumed to be the same one.

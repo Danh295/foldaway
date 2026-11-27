@@ -37,8 +37,17 @@ class SteeredFilesystem final : public foldaway::Filesystem {
   }
   bool blocked_by_file(const fs::path& path) const override { return real_.blocked_by_file(path); }
   std::optional<foldaway::FileState> file_state(const fs::path& path) const override { return real_.file_state(path); }
-  std::optional<foldaway::FileDates> file_dates(const fs::path& path) const override { return real_.file_dates(path); }
-  std::error_code create_folders(const fs::path& folder) override { return real_.create_folders(folder); }
+  std::function<void(const fs::path&)> after_file_dates;  // runs once the dates are read
+  std::optional<foldaway::FileDates> file_dates(const fs::path& path) const override {
+    auto dates = real_.file_dates(path);
+    if (after_file_dates) after_file_dates(path);
+    return dates;
+  }
+  std::function<void(const fs::path&)> before_create_folders;
+  std::error_code create_folders(const fs::path& folder, std::vector<fs::path>& made) override {
+    if (before_create_folders) before_create_folders(folder);
+    return real_.create_folders(folder, made);
+  }
   std::error_code rename_exclusive(const fs::path& from, const fs::path& to) override {
     ++renames;
     if (before_rename) before_rename(from, to);
@@ -335,6 +344,49 @@ TEST(Mover, ARenameThatWouldCrossDisksIsLeftAloneAsADifferentDisk) {
   EXPECT_EQ(outcome.moves[0].skip, SkipReason::different_disk);
   EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
   EXPECT_TRUE(world.runs().empty());
+}
+
+TEST(Mover, AFileThatVanishedAfterPlanningIsCalledUnreadableNotStillDownloading) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+
+  fs::rename(world.sandbox.downloads() / "report.pdf", world.sandbox.root() / "taken-away.pdf");
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::unreadable_file);
+}
+
+TEST(Mover, AFileThatChangesWhileItsDatesAreReadIsLeftAlone) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  // The download resumes while the Mover reads the file's dates (the slow Spotlight part).
+  world.disk.after_file_dates = [&](const fs::path& path) {
+    std::ofstream(path, std::ios::binary | std::ios::app) << "more";
+    world.disk.after_file_dates = nullptr;
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::still_downloading);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+}
+
+TEST(Mover, AFolderSomeoneElseMakesJustBeforeTheRunWouldIsNotUsed) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.before_create_folders = [&](const fs::path& folder) { fs::create_directories(folder); };
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::folder_changed);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_TRUE(fs::is_empty(world.sorted()));
 }
 
 TEST(Mover, ADiskWithoutExclusiveRenameIsSaidPlainly) {

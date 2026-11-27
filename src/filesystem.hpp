@@ -94,8 +94,10 @@ class Filesystem {
 
   // The changing operations. Neither ever deletes or replaces anything.
 
-  // Makes a folder and any missing folders above it. A folder already there is fine. Never removes anything.
-  virtual std::error_code create_folders(const std::filesystem::path& folder) = 0;
+  // Makes a folder and any missing folders above it, adding to made each folder this call itself made (highest
+  // first). A folder already there is fine and is not added. Never removes anything.
+  virtual std::error_code create_folders(const std::filesystem::path& folder,
+                                         std::vector<std::filesystem::path>& made) = 0;
 
   // Moves a file to a new path on the same disk, refusing to replace anything already there: then the error is
   // file_exists, also when only the letter case differs on a case-insensitive disk. A different disk gives
@@ -113,7 +115,8 @@ class RealFilesystem final : public Filesystem {
   bool blocked_by_file(const std::filesystem::path& path) const override;
   std::optional<FileState> file_state(const std::filesystem::path& path) const override;
   std::optional<FileDates> file_dates(const std::filesystem::path& path) const override;
-  std::error_code create_folders(const std::filesystem::path& folder) override;
+  std::error_code create_folders(const std::filesystem::path& folder,
+                                 std::vector<std::filesystem::path>& made) override;
   std::error_code rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) override;
 };
 

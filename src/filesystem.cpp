@@ -103,11 +103,32 @@ std::optional<FileState> RealFilesystem::file_state(const std::filesystem::path&
   return state;
 }
 
-std::error_code RealFilesystem::create_folders(const std::filesystem::path& folder) {
-  std::error_code error;
-  std::filesystem::create_directories(folder, error);
-  // create_directories reports a file in the way as an error, and a folder already there as success.
-  return error;
+std::error_code RealFilesystem::create_folders(const std::filesystem::path& folder,
+                                               std::vector<std::filesystem::path>& made) {
+  // One mkdir per level, from the top down: mkdir itself says whether it made the folder (success) or found
+  // something already there (EEXIST), so a folder another program made at the same moment is never counted as ours.
+  std::filesystem::path at;
+  for (const std::filesystem::path& part : folder.lexically_normal()) {
+    if (part.empty()) continue;  // the empty name after a trailing "/"
+    at /= part;
+    if (::mkdir(at.c_str(), 0755) == 0) {
+      made.push_back(at);
+      continue;
+    }
+    const int error = errno;
+    struct stat info {};
+    // Something already there is fine only if it is a folder (or a link to one).
+    if (error == EEXIST && ::stat(at.c_str(), &info) == 0 && S_ISDIR(info.st_mode)) continue;
+    if (error == EEXIST) return std::make_error_code(std::errc::not_a_directory);
+    // An existing folder above that we may not write to (such as "/" or "/Users") also refuses mkdir; it is fine
+    // as long as it is a folder.
+    if ((error == EACCES || error == EPERM || error == EROFS || error == EISDIR) && ::stat(at.c_str(), &info) == 0 &&
+        S_ISDIR(info.st_mode)) {
+      continue;
+    }
+    return std::error_code(error, std::generic_category());
+  }
+  return {};
 }
 
 std::error_code RealFilesystem::rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) {

@@ -76,7 +76,9 @@ class FakeFilesystem final : public foldaway::Filesystem {
     return foldaway::FileDates{long_ago, long_ago, std::nullopt};
   }
   // The Planner never changes the disk; these only satisfy the interface.
-  std::error_code create_folders(const fs::path&) override { return std::make_error_code(std::errc::read_only_file_system); }
+  std::error_code create_folders(const fs::path&, std::vector<fs::path>&) override {
+    return std::make_error_code(std::errc::read_only_file_system);
+  }
   std::error_code rename_exclusive(const fs::path&, const fs::path&) override {
     return std::make_error_code(std::errc::read_only_file_system);
   }
