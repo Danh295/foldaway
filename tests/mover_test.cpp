@@ -425,6 +425,26 @@ TEST(Mover, WhenTheRecordCannotBeWrittenMidRunItStopsAndStillReportsWhatMoved) {
   EXPECT_EQ(world.runs().at(0).at("state"), "running");  // left for recovery
 }
 
+TEST(Mover, ARefusalWhoseRecordCannotBeSavedIsStillReportedWithItsReason) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  // While the Mover reads the dates, the file changes (so it is refused) and the Moves table goes away (so saving the
+  // refusal fails).
+  world.disk.after_file_dates = [&](const fs::path& path) {
+    std::ofstream(path, std::ios::binary | std::ios::app) << "more";
+    harness::execute(world.db_path(), "DROP TABLE moves");
+    world.disk.after_file_dates = nullptr;
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_FALSE(outcome.database_error.empty());
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::still_downloading);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+}
+
 TEST(Mover, APlanWithNothingToMoveOpensNoRun) {
   World world;
   touch(world.sandbox.downloads() / "notes.txt");

@@ -124,9 +124,10 @@ void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile
   const Decision& decision = *outcome.decision;
   outcome.destination = decision.destination;
   const auto refuse = [&](SkipReason reason, std::string detail) {
-    database_.mark_failed(move_id, reason_text(reason, detail), clock_.now());
+    // The reason is kept before it is saved, so it is still reported if saving it fails.
     outcome.skip = reason;
     outcome.detail = std::move(detail);
+    database_.mark_failed(move_id, reason_text(reason, outcome.detail), clock_.now());
   };
 
   std::string detail;

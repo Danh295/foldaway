@@ -163,6 +163,9 @@ void Database::exec(const char* sql) {
 void Database::migrate(const std::filesystem::path& path) {
   while (true) {
     // The version is read inside the transaction that would change it, so two programs cannot both apply a step.
+    // An up-to-date database is the usual case: seen with a plain read, without taking the write lock, so a reading
+    // command opening it never waits for a Run that is writing.
+    if (Statement(db_, "PRAGMA user_version").one_number() == schema_version()) return;
     Transaction transaction(db_);
     const std::int64_t version = Statement(db_, "PRAGMA user_version").one_number();
     if (version < 0) {
