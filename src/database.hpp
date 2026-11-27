@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -26,6 +27,9 @@ class Database {
   // Opens the database at path, creating it if missing (its folder must exist), and brings its schema up to date.
   // Throws DatabaseError if it cannot be opened or was made by a newer foldaway.
   explicit Database(const std::filesystem::path& path);
+  // Opens the database at path only if it is already there, for commands that only read: never creates the file
+  // or its folder. Returns nothing if there is no database yet; otherwise as the constructor.
+  static std::unique_ptr<Database> open_existing(const std::filesystem::path& path);
   ~Database();
   Database(const Database&) = delete;
   Database& operator=(const Database&) = delete;
@@ -49,8 +53,15 @@ class Database {
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
+  // Saves what a Run left alone, one SkipCount per reason, in one transaction. Only for a Run that moved files.
+  void save_skip_counts(std::int64_t run_id, const std::vector<SkipCount>& skips);
+
+  // Every Run, newest first, with its Moves and Skip counts: what the Receipts are made from.
+  std::vector<RunRecord> runs_newest_first();
 
  private:
+  enum class IfMissing { create, fail };
+  Database(const std::filesystem::path& path, IfMissing if_missing);
   void exec(const char* sql);
   void migrate(const std::filesystem::path& path);
 

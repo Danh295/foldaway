@@ -1,0 +1,124 @@
+#include "receipt.hpp"
+
+#include <ctime>
+#include <map>
+#include <string>
+#include <utility>
+
+#include "paths.hpp"
+
+namespace foldaway {
+namespace {
+
+// "1 file", "2 files".
+std::string count(std::int64_t n, const char* one, const char* many) {
+  return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+// The local date and time to the minute, such as "2026-11-27 14:03".
+std::string local_time(std::chrono::system_clock::time_point at) {
+  const std::time_t seconds = std::chrono::system_clock::to_time_t(at);
+  std::tm parts{};
+  localtime_r(&seconds, &parts);
+  char text[32];
+  std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", &parts);
+  return text;
+}
+
+// One reason's tally while the Plan is walked.
+void add(std::vector<SkipCount>& counts, std::map<std::string, std::size_t>& index, SkipReason reason,
+         const Decision& decision, const std::string& detail) {
+  const std::string words = describe(reason);
+  auto [it, added] = index.try_emplace(words, counts.size());
+  if (added) counts.push_back({.reason = words, .count = 0, .examples = {}});
+  SkipCount& skip = counts[it->second];
+  ++skip.count;
+  if (skip.examples.size() < SkipCount::kExamples) {
+    std::string example = decision.source.filename().string();
+    if (!detail.empty()) example += " (" + detail + ")";
+    skip.examples.push_back(std::move(example));
+  }
+}
+
+}  // namespace
+
+std::vector<SkipCount> skip_counts(const Plan& plan, const RunOutcome& outcome) {
+  std::map<const Decision*, const MoveOutcome*> by_decision;
+  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
+  std::vector<SkipCount> counts;
+  std::map<std::string, std::size_t> index;
+  for (const Decision& d : plan.decisions) {
+    if (d.skip) {
+      add(counts, index, *d.skip, d, d.detail);
+      continue;
+    }
+    const auto it = by_decision.find(&d);
+    if (it != by_decision.end() && it->second->skip) add(counts, index, *it->second->skip, d, it->second->detail);
+  }
+  return counts;
+}
+
+void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool full, std::ostream& out) {
+  // Done Moves grouped by Rule and destination folder, groups in the order their first Move was planned.
+  struct Group {
+    std::string rule_name;
+    std::filesystem::path folder;
+    std::vector<const MoveRecord*> moves;
+  };
+  std::vector<Group> groups;
+  std::map<std::pair<std::string, std::filesystem::path>, std::size_t> index;
+  std::int64_t moved = 0;
+  std::int64_t unsettled = 0;
+  for (const MoveRecord& m : run.moves) {
+    if (m.state == "planned") ++unsettled;
+    if (m.state != "done") continue;
+    ++moved;
+    const std::filesystem::path folder = m.destination.parent_path();
+    auto [it, added] = index.try_emplace({m.rule_name, folder}, groups.size());
+    if (added) groups.push_back({m.rule_name, folder, {}});
+    groups[it->second].moves.push_back(&m);
+  }
+  std::int64_t left = 0;
+  for (const SkipCount& s : run.skips) left += s.count;
+
+  out << "Run " << run.id << ", " << run.kind << ", " << local_time(run.started_at) << ": moved "
+      << count(moved, "file", "files");
+  if (left > 0) out << ", left " << count(left, "item", "items") << " alone";
+  if (run.state != "finished") out << " (the Run did not finish)";
+  out << "\n";
+
+  for (const Group& g : groups) {
+    out << "  Rule \"" << g.rule_name << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
+        << " to " << display_path(g.folder, home) << ":\n";
+    const std::size_t shown = full ? g.moves.size() : std::min(g.moves.size(), kReceiptNamesShown);
+    for (std::size_t i = 0; i < shown; ++i) {
+      const MoveRecord& m = *g.moves[i];
+      if (full) {
+        out << "    " << display_path(m.original, home) << " -> " << display_path(m.destination, home) << "\n";
+      } else if (m.original.filename() == m.destination.filename()) {
+        out << "    " << m.original.filename().string() << "\n";
+      } else {
+        out << "    " << m.original.filename().string() << " -> " << m.destination.filename().string() << "\n";
+      }
+    }
+    if (shown < g.moves.size()) out << "    +" << (g.moves.size() - shown) << " more\n";
+  }
+  if (unsettled > 0) {
+    out << "  Not known yet: " << count(unsettled, "file", "files")
+        << " the Run was about to move when it stopped\n";
+  }
+  if (!run.skips.empty()) {
+    out << "  Left alone:\n";
+    for (const SkipCount& s : run.skips) {
+      out << "    " << s.reason << ": " << s.count << " (";
+      for (std::size_t i = 0; i < s.examples.size(); ++i) out << (i ? ", " : "") << s.examples[i];
+      if (static_cast<std::int64_t>(s.examples.size()) < s.count) {
+        out << ", +" << (s.count - static_cast<std::int64_t>(s.examples.size())) << " more";
+      }
+      out << ")\n";
+    }
+  }
+  if (moved > 0) out << "  Undo: foldaway undo --run " << run.id << "\n";
+}
+
+}  // namespace foldaway

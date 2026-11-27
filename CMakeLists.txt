@@ -38,7 +38,9 @@ add_library(foldaway_warnings INTERFACE)
 target_compile_options(foldaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
 add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/rule_engine.cpp src/filesystem.cpp src/planner.cpp src/idle.cpp
-                          src/database.cpp src/lock.cpp src/mover.cpp)
+                          src/database.cpp src/lock.cpp src/mover.cpp
+                          src/receipt.cpp
+                          src/notify.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # SQLite is reached only from src/database.cpp (the Database module).

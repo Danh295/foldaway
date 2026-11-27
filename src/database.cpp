@@ -10,7 +10,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 1> kMigrations{
+constexpr std::array<std::string_view, 2> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -39,6 +39,23 @@ CREATE TABLE moves (
   failed_at INTEGER
 );
 CREATE INDEX moves_by_run ON moves (run_id);
+)sql",
+    // 2: what each Run left alone, as a count per Skip reason with a few example names (ticket 07). The examples
+    // are rows of their own, since a file name may hold any character.
+    R"sql(
+CREATE TABLE skip_counts (
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES runs(id),
+  reason TEXT NOT NULL,
+  count INTEGER NOT NULL CHECK (count > 0)
+);
+CREATE INDEX skip_counts_by_run ON skip_counts (run_id);
+CREATE TABLE skip_examples (
+  skip_count_id INTEGER NOT NULL REFERENCES skip_counts(id),
+  position INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  PRIMARY KEY (skip_count_id, position)
+);
 )sql",
 };
 
@@ -88,6 +105,18 @@ class Statement {
     if (sqlite3_step(statement_) != SQLITE_ROW) fail("read");
     return sqlite3_column_int64(statement_, 0);
   }
+  // Steps to the next row of a query: true while there is one.
+  bool next_row() {
+    const int status = sqlite3_step(statement_);
+    if (status == SQLITE_ROW) return true;
+    if (status != SQLITE_DONE) fail("read");
+    return false;
+  }
+  std::int64_t number(int column) { return sqlite3_column_int64(statement_, column); }
+  std::string text(int column) {
+    const auto* bytes = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
+    return bytes ? std::string(bytes, static_cast<std::size_t>(sqlite3_column_bytes(statement_, column))) : "";
+  }
 
  private:
   [[noreturn]] void fail(const char* what) {
@@ -130,9 +159,19 @@ void expect_one_change(sqlite3* db, const char* what) {
 
 int Database::schema_version() { return static_cast<int>(kMigrations.size()); }
 
-Database::Database(const std::filesystem::path& path) {
-  if (sqlite3_open_v2(path.c_str(), &db_, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX,
-                      nullptr) != SQLITE_OK) {
+Database::Database(const std::filesystem::path& path) : Database(path, IfMissing::create) {}
+
+std::unique_ptr<Database> Database::open_existing(const std::filesystem::path& path) {
+  std::error_code error;
+  if (!std::filesystem::exists(path, error) && !error) return nullptr;
+  // Opened without the create flag, so a file removed after the look is an error, never a new empty database.
+  return std::unique_ptr<Database>(new Database(path, IfMissing::fail));
+}
+
+Database::Database(const std::filesystem::path& path, IfMissing if_missing) {
+  const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX |
+                    (if_missing == IfMissing::create ? SQLITE_OPEN_CREATE : 0);
+  if (sqlite3_open_v2(path.c_str(), &db_, flags, nullptr) != SQLITE_OK) {
     const std::string message = db_ ? sqlite3_errmsg(db_) : "out of memory";
     sqlite3_close(db_);
     db_ = nullptr;
@@ -268,6 +307,66 @@ void Database::forget_run(std::int64_t run_id) {
   Statement(db_, "DELETE FROM runs WHERE id = ?").bind(1, run_id).run();
   expect_one_change(db_, "forgetting a Run");
   transaction.commit();
+}
+
+void Database::save_skip_counts(std::int64_t run_id, const std::vector<SkipCount>& skips) {
+  Transaction transaction(db_);
+  Statement count(db_, "INSERT INTO skip_counts (run_id, reason, count) VALUES (?, ?, ?)");
+  Statement example(db_, "INSERT INTO skip_examples (skip_count_id, position, name) VALUES (?, ?, ?)");
+  for (const SkipCount& skip : skips) {
+    count.reset();
+    count.bind(1, run_id).bind(2, skip.reason).bind(3, skip.count).run();
+    const std::int64_t id = sqlite3_last_insert_rowid(db_);
+    for (std::size_t i = 0; i < skip.examples.size(); ++i) {
+      example.reset();
+      example.bind(1, id).bind(2, static_cast<std::int64_t>(i)).bind(3, skip.examples[i]).run();
+    }
+  }
+  transaction.commit();
+}
+
+std::vector<RunRecord> Database::runs_newest_first() {
+  // One read transaction, so a Run being written meanwhile is seen whole or not at all.
+  if (sqlite3_exec(db_, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    throw DatabaseError(std::string("database read failed: ") + sqlite3_errmsg(db_));
+  }
+  struct EndRead {
+    sqlite3* db;
+    ~EndRead() { sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr); }
+  } end{db_};
+
+  std::vector<RunRecord> runs;
+  Statement run_rows(db_, "SELECT id, kind, state, started_at FROM runs ORDER BY id DESC");
+  while (run_rows.next_row()) {
+    RunRecord run;
+    run.id = run_rows.number(0);
+    run.kind = run_rows.text(1);
+    run.state = run_rows.text(2);
+    run.started_at = Time(std::chrono::microseconds(run_rows.number(3)));
+    runs.push_back(std::move(run));
+  }
+  Statement move_rows(db_,
+                      "SELECT original_path, destination_path, rule_name, state FROM moves WHERE run_id = ? "
+                      "ORDER BY id");
+  Statement skip_rows(db_, "SELECT id, reason, count FROM skip_counts WHERE run_id = ? ORDER BY id");
+  Statement example_rows(db_, "SELECT name FROM skip_examples WHERE skip_count_id = ? ORDER BY position");
+  for (RunRecord& run : runs) {
+    move_rows.reset();
+    move_rows.bind(1, run.id);
+    while (move_rows.next_row()) {
+      run.moves.push_back({move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3)});
+    }
+    skip_rows.reset();
+    skip_rows.bind(1, run.id);
+    while (skip_rows.next_row()) {
+      SkipCount skip{.reason = skip_rows.text(1), .count = skip_rows.number(2), .examples = {}};
+      example_rows.reset();
+      example_rows.bind(1, skip_rows.number(0));
+      while (example_rows.next_row()) skip.examples.push_back(example_rows.text(0));
+      run.skips.push_back(std::move(skip));
+    }
+  }
+  return runs;
 }
 
 }  // namespace foldaway

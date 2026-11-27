@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -22,8 +23,10 @@
 #include "filesystem.hpp"
 #include "lock.hpp"
 #include "mover.hpp"
+#include "notify.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
+#include "receipt.hpp"
 #include "version.hpp"
 
 namespace foldaway {
@@ -189,6 +192,23 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
   return report_source_problems(plan, home, err) ? 1 : 0;
 }
 
+// Completes the Receipt of a Run that moved files by saving what it left alone, and says how to see and undo it.
+// Returns false (having said why) if that record could not be saved. A Run that moved nothing has no Receipt, and
+// one whose record already failed is left as it is for recovery.
+bool save_receipt(const Plan& plan, const RunOutcome& outcome, Database& database, std::ostream& out,
+                  std::ostream& err) {
+  if (!outcome.run_id || outcome.moved_count() == 0 || !outcome.database_error.empty()) return true;
+  try {
+    database.save_skip_counts(*outcome.run_id, skip_counts(plan, outcome));
+  } catch (const DatabaseError& e) {
+    err << "foldaway: the list of what was left alone could not be saved with the Receipt: " << e.what() << "\n";
+    return false;
+  }
+  out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *outcome.run_id
+      << "\" puts these files back.\n";
+  return true;
+}
+
 // `run`: carry out the Plan. Never asks a question. Holds the Lock from before planning until the last Move is
 // recorded, so two file-changing commands never overlap.
 int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
@@ -266,13 +286,37 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
   out << (moved == 0 ? std::string("Nothing moved") : "Moved " + count(moved, "file", "files"));
   if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
   out << ".\n";
+  const bool receipt_saved = save_receipt(plan, outcome, *database, out, err);
   const bool source_problems = report_source_problems(plan, home, err);
+  if (moved > 0) notify_moved(moved);  // last, and best effort: it never changes the outcome
   if (!outcome.database_error.empty()) {
     err << "foldaway: stopped because the record could not be saved: " << outcome.database_error
         << ". The files listed above as moved did move; the rest were not touched.\n";
     return 1;
   }
-  return source_problems ? 1 : 0;
+  return source_problems || !receipt_saved ? 1 : 0;
+}
+
+// `log [--full]`: every Receipt, newest first. Reads only, and makes no database when there is none yet.
+int log(const std::filesystem::path& home, bool full, std::ostream& out, std::ostream& err) {
+  std::vector<RunRecord> runs;
+  try {
+    if (std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
+      runs = database->runs_newest_first();
+    }
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << e.what() << "\n";
+    return 1;
+  }
+  if (runs.empty()) {
+    out << "No Receipts yet: no Run has moved a file.\n";
+    return 0;
+  }
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    if (i > 0) out << "\n";
+    print_receipt(runs[i], home, full, out);
+  }
+  return 0;
 }
 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
@@ -322,6 +366,11 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   app.add_subcommand("unsorted", "List files no Rule matches")->callback([&] {
     status = unsorted(home, out, err);
   });
+
+  bool full = false;
+  CLI::App* log_command = app.add_subcommand("log", "List Receipts of the Runs that moved files, newest first");
+  log_command->add_flag("--full", full, "List every file each Run moved");
+  log_command->callback([&] { status = log(home, full, out, err); });
 
   if (args.size() <= 1) {
     out << app.help();
