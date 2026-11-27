@@ -47,7 +47,9 @@ class FakeFilesystem final : public foldaway::Filesystem {
     }
     return false;
   }
+  mutable std::map<fs::path, int> disk_lookups;  // how many times disk_of was asked about each path
   std::optional<std::uint64_t> disk_of(const fs::path& path) const override {
+    ++disk_lookups[path];
     for (fs::path at = path;; at = at.parent_path()) {
       if (auto it = disks.find(at); it != disks.end()) return it->second;
       if (!at.has_relative_path()) return std::nullopt;
@@ -76,6 +78,11 @@ class FakeFilesystem final : public foldaway::Filesystem {
     return foldaway::FileDates{long_ago, long_ago, std::nullopt};
   }
   fs::path resolved_path(const fs::path& path) const override { return path; }  // no links on this disk
+  std::map<fs::path, std::errc> uncheckable;  // destination folders foldaway may not look at or inside
+  std::error_code destination_error(const fs::path& path) const override {
+    if (auto it = uncheckable.find(path); it != uncheckable.end()) return std::make_error_code(it->second);
+    return {};
+  }
   // The Planner never changes the disk; these only satisfy the interface.
   std::error_code create_folders(const fs::path&, std::vector<fs::path>&) override {
     return std::make_error_code(std::errc::read_only_file_system);
@@ -756,4 +763,77 @@ TEST(PlannerIdle, IdleFileStillGetsTheReadinessCheck) {
   ASSERT_EQ(plan.decisions.size(), 1u);
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::still_downloading);
   EXPECT_EQ(clock.waits.size(), 1u);
+}
+
+TEST(PlannerSafety, OneFileThatCannotBeLookedAtIsLeftAloneAndTheRestArePlanned) {
+  FakeFilesystem disk;
+  FolderEntry broken{"broken.pdf", EntryKind::other, 0};
+  broken.error = std::make_error_code(std::errc::io_error);
+  disk.folders["/in"] = {{file("a.pdf"), broken, file("c.pdf")}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  EXPECT_TRUE(plan.problems.empty());
+  ASSERT_EQ(plan.decisions.size(), 3u);
+  EXPECT_TRUE(plan.decisions[0].moves());
+  EXPECT_EQ(plan.decisions[1].source, fs::path("/in/broken.pdf"));
+  EXPECT_EQ(plan.decisions[1].skip, SkipReason::unreadable_file);
+  EXPECT_EQ(plan.decisions[1].detail, std::make_error_code(std::errc::io_error).message());
+  EXPECT_TRUE(plan.decisions[2].moves());
+}
+
+TEST(PlannerSafety, ADestinationThatCannotBeCheckedHasItsOwnReasonAndIsNotPredictedFree) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf")}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  disk.uncheckable["/out"] = std::errc::permission_denied;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::destination_unchecked);
+  EXPECT_EQ(plan.decisions[0].detail, std::make_error_code(std::errc::permission_denied).message());
+  EXPECT_TRUE(plan.decisions[0].destination.empty());
+}
+
+TEST(PlannerSafety, ADestinationThatIsAnotherSourceFolderIsLeftAlone) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf")}, {}};
+  disk.folders["/other"] = {};
+  disk.disks = {{"/in", 1}, {"/other", 1}};
+  RulesFile rules;
+  rules.sources = {"/in", "/other"};
+  rules.rules = {rule("PDFs", "/other", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::destination_is_source);
+}
+
+TEST(PlannerSafety, TheDestinationIsLookedUpOncePerLookNotOncePerFile) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf"), file("b.pdf"), file("c.pdf"), file("d.pdf")}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 4u);
+  for (const Decision& d : plan.decisions) EXPECT_TRUE(d.moves());
+  // Once when the files are matched, and once more after the readiness wait (the folder may change during it).
+  EXPECT_EQ(disk.disk_lookups["/out"], 2);
 }

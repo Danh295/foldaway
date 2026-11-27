@@ -237,7 +237,8 @@ name_glob = "*"
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_TRUE(contains(result.out, ".DS_Store: left alone, excluded")) << result.out;
   EXPECT_TRUE(contains(result.out, ".localized: left alone, excluded")) << result.out;
-  EXPECT_TRUE(contains(result.out, "Icon\r: left alone, excluded")) << result.out;
+  // Printed with its carriage return escaped (ticket 09), so it cannot break the line.
+  EXPECT_TRUE(contains(result.out, "Icon\\r: left alone, excluded")) << result.out;
   EXPECT_TRUE(contains(result.out, "0 files would move; 3 items left alone.")) << result.out;
 }
 

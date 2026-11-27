@@ -50,6 +50,10 @@ class Database {
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
 
+  // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
+  // `status` can show it with its time.
+  void record_last_error(const std::string& message, Time at);
+
  private:
   void exec(const char* sql);
   void migrate(const std::filesystem::path& path);

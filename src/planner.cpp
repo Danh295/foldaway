@@ -145,31 +145,32 @@ std::string with_counter(const std::string& name, int counter) {
   return name.substr(0, dot) + mark + name.substr(dot);
 }
 
-std::string Planner::claim_key(const std::filesystem::path& folder, const std::string& name) const {
+std::string Planner::claim_folder_key(const std::filesystem::path& folder) const {
   // The folder is named by the identity of its nearest existing folder plus the parts below it that do not exist
   // yet, so two spellings of one folder (or a symbolic link to it or to a parent) share names. Letter case and
-  // accent spelling are folded, the cautious choice because most Mac disks treat those names as the same.
+  // accent spelling are folded with the name, the cautious choice because most Mac disks treat those names as the
+  // same (on a case-sensitive disk this can add a counter that was not needed, never lose a file).
   std::filesystem::path tidied = folder.lexically_normal();
   if (!tidied.has_filename() && tidied.has_relative_path()) tidied = tidied.parent_path();  // drop a trailing "/"
   std::filesystem::path at = tidied;
-  std::string below = "/" + name;
+  std::string below;
   while (true) {
     if (const auto id = filesystem_.folder_identity(at)) {
-      return fold_name(std::to_string(id->disk) + ":" + std::to_string(id->inode) + below);
+      return std::to_string(id->disk) + ":" + std::to_string(id->inode) + below;
     }
-    if (!at.has_relative_path()) return fold_name(tidied.string() + "/" + name);
+    if (!at.has_relative_path()) return tidied.string();
     below = "/" + at.filename().string() + below;
     at = at.parent_path();
   }
 }
 
-std::filesystem::path Planner::free_name(const std::filesystem::path& folder, const std::string& name,
-                                         std::set<std::string>& claimed) const {
+std::filesystem::path Planner::free_name(const std::filesystem::path& folder, const std::string& folder_key,
+                                         const std::string& name, std::set<std::string>& claimed) const {
   // A prediction only: the real move (ticket 06) finds the name again by refusing to overwrite.
   for (int counter = 1;; ++counter) {
     const std::string candidate = counter == 1 ? name : with_counter(name, counter);
     if (filesystem_.exists(folder / candidate)) continue;
-    if (claimed.insert(claim_key(folder, candidate)).second) return folder / candidate;
+    if (claimed.insert(fold_name(folder_key + "/" + candidate)).second) return folder / candidate;
   }
 }
 
@@ -206,6 +207,8 @@ const char* describe(SkipReason reason) {
     case SkipReason::name_collision_unresolved: return "name collision unresolved";
     case SkipReason::move_failed: return "move failed";
     case SkipReason::destination_reserved: return "destination is foldaway's own data folder";
+    case SkipReason::destination_unchecked: return "destination cannot be checked";
+    case SkipReason::destination_is_source: return "destination is a Source folder";
   }
   return "unknown";
 }
@@ -234,6 +237,10 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
   std::set<std::string> scanned_paths;
   std::vector<Candidate> candidates;  // files that would move once they pass the readiness check
   for (const std::filesystem::path& folder : rules.sources) {
+    if (const auto id = filesystem_.folder_identity(folder)) plan.source_folders.insert(*id);
+  }
+  DestinationCache destinations;  // this first look's answers about each destination
+  for (const std::filesystem::path& folder : rules.sources) {
     const std::optional<FolderIdentity> source_id = filesystem_.folder_identity(folder);
     if (source_id && !scanned.insert(*source_id).second) continue;
     std::filesystem::path tidied = folder.lexically_normal();
@@ -244,6 +251,7 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
       plan.problems.push_back({folder, listing.error});
       continue;
     }
+    plan.folders_read.push_back(folder);
     const std::optional<std::uint64_t> source_disk = filesystem_.disk_of(folder);
     std::sort(listing.entries.begin(), listing.entries.end(),
               [](const FolderEntry& a, const FolderEntry& b) { return a.name < b.name; });
@@ -251,6 +259,14 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
       Decision decision;
       decision.source_folder = folder;
       decision.source = folder / entry.name;
+      if (entry.error) {
+        // This one entry could not be looked at, so neither its kind nor its size is known: reported and skipped,
+        // while the rest of the folder carries on.
+        decision.skip = SkipReason::unreadable_file;
+        decision.detail = entry.error.message();
+        plan.decisions.push_back(std::move(decision));
+        continue;
+      }
       if (is_excluded_name(entry.name)) {
         decision.skip = SkipReason::excluded;
         plan.decisions.push_back(std::move(decision));
@@ -277,7 +293,10 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
       } else {
         decision.rule_name = rule->name;
         // Checked before a name is chosen, so a file that stays does not take a name from one that moves.
-        decision.skip = destination_problem(source_id, source_disk, rule->destination);
+        const DestinationVerdict& verdict =
+            destination_verdict(destinations, folder, source_id, source_disk, rule->destination, plan.source_folders);
+        decision.skip = verdict.skip;
+        decision.detail = verdict.detail;
         if (decision.skip) {
           // Destination problems are reported first, as they would stop the move even once the file is idle.
         } else if (!check_idle(decision, *rule, rules, plan.planned_at)) {
@@ -295,14 +314,38 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
   return plan;
 }
 
+const Planner::DestinationVerdict& Planner::destination_verdict(DestinationCache& cache,
+                                                                const std::filesystem::path& source_folder,
+                                                                const std::optional<FolderIdentity>& source_id,
+                                                                std::optional<std::uint64_t> source_disk,
+                                                                const std::filesystem::path& destination,
+                                                                const std::set<FolderIdentity>& source_folders) const {
+  const auto key = std::make_pair(source_folder.string(), destination.string());
+  if (const auto it = cache.find(key); it != cache.end()) return it->second;
+  DestinationVerdict verdict;
+  verdict.skip = destination_problem(source_id, source_disk, destination, source_folders, verdict.detail);
+  return cache.emplace(key, std::move(verdict)).first->second;
+}
+
 std::optional<SkipReason> Planner::destination_problem(const std::optional<FolderIdentity>& source_id,
                                                        std::optional<std::uint64_t> source_disk,
-                                                       const std::filesystem::path& destination) const {
-  const std::optional<std::uint64_t> destination_disk = filesystem_.disk_of(destination);
+                                                       const std::filesystem::path& destination,
+                                                       const std::set<FolderIdentity>& source_folders,
+                                                       std::string& detail) const {
   if (!reserved_path_.empty() && at_or_below(filesystem_, destination, reserved_path_)) {
     return SkipReason::destination_reserved;
   }
-  if (source_id && source_id == filesystem_.folder_identity(destination)) return SkipReason::already_in_destination;
+  // Before the disk check: a folder that cannot be looked at has no known disk, which is not a different disk.
+  if (const std::error_code error = filesystem_.destination_error(destination)) {
+    detail = error.message();
+    return SkipReason::destination_unchecked;
+  }
+  const std::optional<std::uint64_t> destination_disk = filesystem_.disk_of(destination);
+  const std::optional<FolderIdentity> destination_id = filesystem_.folder_identity(destination);
+  if (source_id && source_id == destination_id) return SkipReason::already_in_destination;
+  // Another Source folder reached by another spelling or a link: files would pile into a folder that is itself
+  // tidied, which `rules check` refuses when it is spelled the same.
+  if (destination_id && source_folders.contains(*destination_id)) return SkipReason::destination_is_source;
   if (filesystem_.blocked_by_file(destination)) return SkipReason::destination_not_a_folder;
   // An unknown disk is not assumed to be the same one.
   if (!source_disk || !destination_disk || *source_disk != *destination_disk) return SkipReason::different_disk;
@@ -317,6 +360,10 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
   // are then chosen in Plan order for the files that passed.
   if (candidates.empty()) return;
   clock_.wait(settle_wait_);
+  // This second look's answers, fresh after the wait: each destination is looked at once more, not once per file.
+  DestinationCache destinations;
+  std::map<std::string, ExistingFolder> anchors;
+  std::map<std::string, std::string> folder_keys;
   for (const Candidate& candidate : candidates) {
     Decision& decision = plan.decisions[candidate.index];
     const std::optional<FileState> now = filesystem_.file_state(decision.source);
@@ -330,15 +377,23 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
       decision.detail = "changed while being checked";
       continue;
     }
-    decision.skip = destination_problem(candidate.source_id, candidate.source_disk, candidate.folder);
+    const DestinationVerdict& verdict = destination_verdict(destinations, decision.source_folder, candidate.source_id,
+                                                            candidate.source_disk, candidate.folder,
+                                                            plan.source_folders);
+    decision.skip = verdict.skip;
+    decision.detail = verdict.detail;
     if (decision.skip) continue;
     decision.settled_as = now;
     decision.rule = *candidate.rule;
     decision.source_folder_seen = candidate.source_id;
-    const ExistingFolder anchor = nearest_existing_folder(candidate.folder);
-    decision.destination_anchor = anchor.path;
-    decision.destination_anchor_seen = anchor.identity;
-    decision.destination = free_name(candidate.folder, decision.source.filename().string(), claimed);
+    const std::string folder = candidate.folder.string();
+    auto anchor = anchors.find(folder);
+    if (anchor == anchors.end()) anchor = anchors.emplace(folder, nearest_existing_folder(candidate.folder)).first;
+    decision.destination_anchor = anchor->second.path;
+    decision.destination_anchor_seen = anchor->second.identity;
+    auto key = folder_keys.find(folder);
+    if (key == folder_keys.end()) key = folder_keys.emplace(folder, claim_folder_key(candidate.folder)).first;
+    decision.destination = free_name(candidate.folder, key->second, decision.source.filename().string(), claimed);
   }
 }
 

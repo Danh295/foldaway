@@ -1,0 +1,50 @@
+// Small pieces of ticket 09 that the real program cannot be made to show in a test: control characters in names
+// (the escaping itself) and the try-this message for a folder macOS has not given foldaway access to.
+#include <gtest/gtest.h>
+
+#include <system_error>
+
+#include "printable.hpp"
+#include "run_safety.hpp"
+
+using foldaway::printable;
+
+TEST(Printable, PlainNamesAreUnchanged) {
+  EXPECT_EQ(printable("report (2).pdf"), "report (2).pdf");
+  EXPECT_EQ(printable("caf\xC3\xA9.txt"), "caf\xC3\xA9.txt");  // accents are not control characters
+  EXPECT_EQ(printable(""), "");
+}
+
+TEST(Printable, ControlCharactersAreEscaped) {
+  EXPECT_EQ(printable("Icon\r"), "Icon\\r");
+  EXPECT_EQ(printable("two\nlines"), "two\\nlines");
+  EXPECT_EQ(printable("tab\there"), "tab\\there");
+  EXPECT_EQ(printable("bell\x07"), "bell\\x07");
+  EXPECT_EQ(printable("escape\x1B[31m"), "escape\\x1b[31m");
+  EXPECT_EQ(printable("delete\x7F"), "delete\\x7f");
+}
+
+TEST(SourceProblemMessage, ADeniedFolderSaysWhatToTry) {
+  const foldaway::SourceProblem problem{"/home/Downloads", std::error_code(EPERM, std::generic_category())};
+
+  const std::string message = foldaway::source_problem_message(problem, "/home");
+
+  EXPECT_NE(message.find("Source folder ~/Downloads cannot be read: Operation not permitted"), std::string::npos)
+      << message;
+  EXPECT_NE(message.find("foldaway run"), std::string::npos) << message;
+  EXPECT_NE(message.find("System Settings"), std::string::npos) << message;
+}
+
+TEST(SourceProblemMessage, OtherProblemsGiveTheSystemsWordsOnly) {
+  const foldaway::SourceProblem problem{"/home/Gone", std::error_code(ENOENT, std::generic_category())};
+
+  EXPECT_EQ(foldaway::source_problem_message(problem, "/home"),
+            "Source folder ~/Gone cannot be read: No such file or directory");
+}
+
+TEST(SourceProblemMessage, ControlCharactersInTheFolderNameAreEscaped) {
+  const foldaway::SourceProblem problem{"/home/a\nb", std::error_code(ENOENT, std::generic_category())};
+
+  EXPECT_EQ(foldaway::source_problem_message(problem, "/home"),
+            "Source folder ~/a\\nb cannot be read: No such file or directory");
+}

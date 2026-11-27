@@ -44,6 +44,8 @@ class SteeredFilesystem final : public foldaway::Filesystem {
     return dates;
   }
   fs::path resolved_path(const fs::path& path) const override { return real_.resolved_path(path); }
+  std::error_code destination_error(const fs::path& path) const override { return real_.destination_error(path); }
+  std::function<void(const fs::path& from, const fs::path& to)> after_rename;  // runs once a rename has happened
   std::function<void(const fs::path&)> before_create_folders;
   std::error_code create_folders(const fs::path& folder, std::vector<fs::path>& made) override {
     if (before_create_folders) before_create_folders(folder);
@@ -53,7 +55,9 @@ class SteeredFilesystem final : public foldaway::Filesystem {
     ++renames;
     if (before_rename) before_rename(from, to);
     if (rename_fails_with) return std::make_error_code(*rename_fails_with);
-    return real_.rename_exclusive(from, to);
+    const std::error_code error = real_.rename_exclusive(from, to);
+    if (!error && after_rename) after_rename(from, to);
+    return error;
   }
 
  private:
@@ -456,4 +460,61 @@ TEST(Mover, APlanWithNothingToMoveOpensNoRun) {
   EXPECT_TRUE(outcome.moves.empty());
   EXPECT_FALSE(outcome.run_id.has_value());
   EXPECT_TRUE(world.runs().empty());
+}
+
+TEST(MoverSafety, ASourceFolderRemovedMidRunStopsTheRestAndSaysItIsGone) {
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  touch(world.sandbox.downloads() / "b.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.after_rename = [&](const fs::path&, const fs::path&) {
+    if (world.disk.renames == 1) fs::rename(world.sandbox.downloads(), world.sandbox.root() / "Elsewhere");
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 2u);
+  EXPECT_TRUE(outcome.moves[0].moved());
+  EXPECT_EQ(outcome.moves[1].skip, SkipReason::folder_changed);
+  EXPECT_EQ(outcome.moves[1].detail, "the Source folder is gone");
+  EXPECT_TRUE(fs::exists(world.sandbox.root() / "Elsewhere" / "b.pdf"));
+  EXPECT_EQ(world.moves().at(1).at("state"), "failed");
+}
+
+TEST(MoverSafety, ADestinationFolderRemovedMidRunStopsTheRestAndIsReported) {
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  touch(world.sandbox.downloads() / "b.pdf");
+  fs::create_directories(world.sorted());
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.after_rename = [&](const fs::path&, const fs::path&) {
+    if (world.disk.renames == 1) fs::rename(world.sorted(), world.sandbox.root() / "Sorted-elsewhere");
+  };
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 2u);
+  EXPECT_TRUE(outcome.moves[0].moved());
+  EXPECT_EQ(outcome.moves[1].skip, SkipReason::folder_changed);
+  EXPECT_EQ(outcome.moves[1].detail, "the destination folder");
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "b.pdf"));
+  EXPECT_FALSE(fs::exists(world.sorted()));  // not made again behind the user's back
+}
+
+TEST(MoverSafety, ADestinationThatBecameAnotherSourceFolderIsRefusedJustBeforeTheMove) {
+  World world;
+  const fs::path desktop = world.sandbox.root() / "Desktop";
+  fs::create_directories(desktop);
+  world.rules.sources.push_back(desktop);
+  touch(world.sandbox.downloads() / "a.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  // ~/Sorted did not exist when planned; now it is a link to the other Source folder.
+  fs::create_directory_symlink(desktop, world.sorted());
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::destination_is_source);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "a.pdf"));
 }

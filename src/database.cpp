@@ -10,7 +10,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 1> kMigrations{
+constexpr std::array<std::string_view, 2> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -39,6 +39,15 @@ CREATE TABLE moves (
   failed_at INTEGER
 );
 CREATE INDEX moves_by_run ON moves (run_id);
+)sql",
+    // 2: the last error a Run met, such as a Source folder it was not allowed to read, with its time (ticket 09).
+    // One row at most: a later error replaces it.
+    R"sql(
+CREATE TABLE last_error (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  message TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 )sql",
 };
 
@@ -268,6 +277,13 @@ void Database::forget_run(std::int64_t run_id) {
   Statement(db_, "DELETE FROM runs WHERE id = ?").bind(1, run_id).run();
   expect_one_change(db_, "forgetting a Run");
   transaction.commit();
+}
+
+void Database::record_last_error(const std::string& message, Time at) {
+  Statement(db_, "INSERT OR REPLACE INTO last_error (id, message, at) VALUES (1, ?, ?)")
+      .bind(1, message)
+      .bind(2, microseconds(at))
+      .run();
 }
 
 }  // namespace foldaway

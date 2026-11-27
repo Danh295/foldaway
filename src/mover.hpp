@@ -65,6 +65,7 @@ class Mover {
   const Planner& planner_;
   Database& database_;
   std::set<FolderIdentity> created_;  // destination folders this Run made, which the Plan could not have seen
+  std::set<FolderIdentity> source_folders_;  // the Plan's Source folders, which no file may be moved into
 };
 
 }  // namespace foldaway
