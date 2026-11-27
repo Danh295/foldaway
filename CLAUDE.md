@@ -29,9 +29,9 @@ fresh temp folder with an empty Downloads folder and a database path; the progra
 directory and `HOME` (so `~/Downloads` is the sandbox's Downloads and the rules file is `Sandbox::rules_path()`). It is
 not yet told the database path (see ticket 06). The harness also sets `FOLDAWAY_TEST_SETTLE_SECONDS=0` so the
 readiness check's 3-second wait is skipped; `Sandbox::set_settle_seconds` restores a real wait for one test. The
-program reads that variable only when built with the CMake option `FOLDAWAY_TEST_HOOKS`, which is on by default and
-off by default for an optimised build type (`Release`, as Homebrew uses, `RelWithDebInfo`, `MinSizeRel`). The tests
-are built only when it is on, and an optimised configuration never gets the hooks even if the option is on.
+program reads that variable only when built with the CMake option `FOLDAWAY_TEST_HOOKS`. It is on by default, except
+for an optimised build type (`Release`, as Homebrew uses, `RelWithDebInfo`, `MinSizeRel`), where it defaults to off.
+An optimised configuration never gets the hooks, even with the option on, and the tests are built only with them.
 Sanitizers cover our code, not fetched dependencies. After editing a file within the same second as a build, `touch` it
 or rebuild: make's timestamps can miss the change. CI is `.github/workflows/ci.yml` (macOS, sanitizers on).
 

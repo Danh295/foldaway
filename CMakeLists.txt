@@ -11,7 +11,11 @@ option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanit
 # FOLDAWAY_TEST_SETTLE_SECONDS). They are on for development and test builds and off by default for an optimised
 # build such as Homebrew's Release, so the shipped program never reads them. The tests need them.
 string(TOLOWER "${CMAKE_BUILD_TYPE}" foldaway_build_type)
+set(foldaway_optimised_build OFF)
 if(foldaway_build_type MATCHES "^(release|relwithdebinfo|minsizerel)$")
+  set(foldaway_optimised_build ON)
+endif()
+if(foldaway_optimised_build)
   set(foldaway_test_hooks_default OFF)
 else()
   set(foldaway_test_hooks_default ON)
@@ -51,9 +55,13 @@ endif()
 add_executable(foldaway src/main.cpp)
 target_link_libraries(foldaway PRIVATE foldaway_core foldaway_warnings)
 
-if(FOLDAWAY_TEST_HOOKS)
-  enable_testing()
+# Always on, so turning the hooks off rewrites the test list without the tests instead of leaving an old one behind.
+enable_testing()
+# The tests need the hooks compiled in, which an optimised build type never has, so they are left out there too.
+if(FOLDAWAY_TEST_HOOKS AND NOT foldaway_optimised_build)
   add_subdirectory(tests)
+elseif(foldaway_optimised_build)
+  message(STATUS "Optimised build: no test hooks, so the tests are not built")
 else()
   # A warning, not a status line: ctest in such a folder finds no tests and still exits 0.
   message(WARNING "FOLDAWAY_TEST_HOOKS is off, so the tests are not built")

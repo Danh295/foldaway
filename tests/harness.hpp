@@ -1,6 +1,7 @@
 #pragma once
 #include <chrono>
 #include <filesystem>
+#include <stdexcept>
 #include <optional>
 #include <string>
 #include <vector>
@@ -43,7 +44,11 @@ class Sandbox {
 
   // The readiness check's wait for the program, through FOLDAWAY_TEST_SETTLE_SECONDS. 0 by default so tests do not
   // spend seconds on each call; a test of the wait itself sets it.
-  void set_settle_seconds(int seconds) { settle_seconds_ = seconds; }
+  // 0 to 60: the program ignores anything else and waits its usual 3 seconds.
+  void set_settle_seconds(int seconds) {
+    if (seconds < 0 || seconds > 60) throw std::invalid_argument("set_settle_seconds takes 0 to 60");
+    settle_seconds_ = seconds;
+  }
 
  private:
   std::filesystem::path root_;

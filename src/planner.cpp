@@ -282,12 +282,12 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
   for (const Candidate& candidate : candidates) {
     Decision& decision = plan.decisions[candidate.index];
     const std::optional<FileState> now = filesystem_.file_state(decision.source);
-    if (!now) {
+    if (!now || !candidate.first_look) {
       decision.skip = SkipReason::unreadable_file;  // the same reason the idle check gives a file it cannot read
       decision.detail = "gone or unreadable while being checked";
       continue;
     }
-    if (!candidate.first_look || *now != *candidate.first_look || now->size_bytes != candidate.listed_size) {
+    if (*now != *candidate.first_look || now->size_bytes != candidate.listed_size) {
       decision.skip = SkipReason::still_downloading;
       decision.detail = "changed while being checked";
       continue;
