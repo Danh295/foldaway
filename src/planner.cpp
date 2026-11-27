@@ -9,6 +9,7 @@
 #include <set>
 #include <vector>
 
+#include "idle.hpp"
 #include "rule_engine.hpp"
 
 namespace foldaway {
@@ -151,6 +152,23 @@ std::filesystem::path Planner::free_name(const std::filesystem::path& folder, co
   }
 }
 
+bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,
+                         std::chrono::system_clock::time_point now) const {
+  const std::optional<FileDates> dates = filesystem_.file_dates(decision.source);
+  if (!dates) {
+    decision.skip = SkipReason::unreadable_file;
+    return false;
+  }
+  IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(rule, rules), now);
+  switch (verdict.state) {
+    case IdleState::idle: return true;
+    case IdleState::waiting: decision.skip = SkipReason::not_idle_yet; break;
+    case IdleState::date_in_future: decision.skip = SkipReason::date_in_future; break;
+  }
+  decision.detail = std::move(verdict.detail);
+  return false;
+}
+
 const char* describe(SkipReason reason) {
   switch (reason) {
     case SkipReason::no_matching_rule: return "no matching rule";
@@ -160,6 +178,9 @@ const char* describe(SkipReason reason) {
     case SkipReason::destination_not_a_folder: return "destination is not a folder";
     case SkipReason::excluded: return "excluded";
     case SkipReason::still_downloading: return "still downloading";
+    case SkipReason::not_idle_yet: return "not idle yet";
+    case SkipReason::unreadable_file: return "file cannot be read";
+    case SkipReason::date_in_future: return "date is in the future";
   }
   return "unknown";
 }
@@ -168,7 +189,7 @@ bool Planner::still_settled(const Decision& decision) const {
   return decision.moves() && decision.settled_as && filesystem_.file_state(decision.source) == decision.settled_as;
 }
 
-Plan Planner::plan(const RulesFile& rules) const {
+Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
   Plan plan;
   plan.planned_at = clock_.now();
   std::set<std::string> claimed;        // destinations already given to earlier files in this Plan
@@ -216,11 +237,18 @@ Plan Planner::plan(const RulesFile& rules) const {
       const Rule* rule = first_matching_rule({entry.name, entry.size_bytes}, rules.rules);
       if (!rule) {
         decision.skip = SkipReason::no_matching_rule;
+      } else if (depth == PlanDepth::match_only) {
+        decision.rule_name = rule->name;  // nothing more: no dates, no destination
       } else {
         decision.rule_name = rule->name;
         // Checked before a name is chosen, so a file that stays does not take a name from one that moves.
         decision.skip = destination_problem(source_id, source_disk, rule->destination);
-        if (!decision.skip) {
+        if (decision.skip) {
+          // Destination problems are reported first, as they would stop the move even once the file is idle.
+        } else if (!check_idle(decision, *rule, rules, plan.planned_at)) {
+          // Waits for this Rule: the idle check comes after the match, so the file never falls through to a later
+          // Rule. A file that is not idle yet costs no readiness wait.
+        } else {
           candidates.push_back({plan.decisions.size(), rule->destination, source_id, source_disk, entry.size_bytes,
                                 filesystem_.file_state(decision.source)});
         }
@@ -255,7 +283,7 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
     Decision& decision = plan.decisions[candidate.index];
     const std::optional<FileState> now = filesystem_.file_state(decision.source);
     if (!now) {
-      decision.skip = SkipReason::still_downloading;
+      decision.skip = SkipReason::unreadable_file;  // the same reason the idle check gives a file it cannot read
       decision.detail = "gone or unreadable while being checked";
       continue;
     }

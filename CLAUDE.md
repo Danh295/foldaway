@@ -8,8 +8,9 @@ Direction (ADR 0005, `docs/research/07-friction-and-ux.md`): foldaway is a quick
 Mac users (first developers and CS students). Claude writes all the code, including the rule matcher; the user asks
 questions to understand C++ and SQL as it goes. Ticket 01 (walking skeleton) and ticket 02 (TOML reading in
 `src/config.cpp`, `rules check`, a default rules file, the harness HOME override, and the RuleEngine in
-`src/rule_engine.cpp` with its unit tests) are built, as are ticket 03 (the dry run and the Planner) and ticket 05
-(unfinished downloads: temp names and the two-look readiness check). Tickets live in
+`src/rule_engine.cpp` with its unit tests) are built, as are ticket 03 (the dry run and the Planner), ticket 04 (idle
+time from added, modified and last-opened dates) and ticket 05 (unfinished downloads: temp names and the two-look
+readiness check). Tickets live in
 `.scratch/foldaway/issues/`; work them blockers-first. Read `GLOSSARY.md`, `docs/adr/`, and
 `docs/research/SYNTHESIS.md` before designing.
 

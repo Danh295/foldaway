@@ -26,12 +26,14 @@ void touch(const fs::path& p, const std::string& text = "x") {
   std::ofstream(p, std::ios::binary) << text;
 }
 
-// A Rule that matches every name, so only readiness can keep a file in place.
+// A Rule that matches every name with an idle time of 0, so only readiness can keep a file in place (and the
+// readiness check is shown to apply even at idle_hours = 0).
 const char* kEverythingRules = R"(
 [[rule]]
 name = "Everything"
 destination = "~/Sorted"
 name_glob = "*"
+idle_hours = 0
 )";
 
 }  // namespace

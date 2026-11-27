@@ -124,6 +124,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
   - **Lock:** one file-changing command at a time.
   - **Watcher (stretch):** FSEventsWatcher and FakeWatcher.
 - **Idle time (ADR 0005, 0006):** the file's added time comes from `getattrlist` (`ATTR_CMN_ADDEDTIME`; works from a plain C binary and survives `cp -p` and `mv`); last-opened from Spotlight's `kMDItemLastUsedDate` when present. A value of added time is the download start, not the finish, which is harmless for a 24-hour rule. Scanning 1,000 files costs about 15 ms, so a 30-minute timer is cheap. Only one file in one app has been seen with a last-opened date, so output never claims last-opened was used when it was unknown.
+  On a disk that records no added date (exFAT, a network share), the file's status-change time (ctime) stands in for it, because a copy or move into the folder sets it to the arrival time.
 - **Move protocol (ADR 0001):** save all of a Run's Moves as planned in one transaction; for each, re-check the source, exclusive-rename, then mark done in small batched transactions. Recovery handles every interruption point.
 - **File identity:** volume, inode, size and modified time to the nanosecond, recorded when a Move is planned and compared by Recovery and Undo.
 - **Runs:** a Run has a kind (sort, undo or fix) and a state (running, finished, interrupted). "The last Run" means the most recent Run of any state with done Moves. Dry runs and passes that move nothing are not Runs.

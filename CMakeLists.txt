@@ -33,11 +33,13 @@ configure_file(src/version.hpp.in ${CMAKE_BINARY_DIR}/generated/version.hpp @ONL
 add_library(foldaway_warnings INTERFACE)
 target_compile_options(foldaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
 
-add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/rule_engine.cpp src/filesystem.cpp src/planner.cpp)
+add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/rule_engine.cpp src/filesystem.cpp src/planner.cpp src/idle.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # CoreFoundation folds file names the way a Mac disk compares them (letter case and accent spelling).
 target_link_libraries(foldaway_core PUBLIC "-framework CoreFoundation")
+# CoreServices gives Spotlight's last-opened date, one of the dates that decide whether a file is idle.
+target_link_libraries(foldaway_core PUBLIC "-framework CoreServices")
 # Never in an optimised configuration (Release, RelWithDebInfo, MinSizeRel, any letter case), whatever the option
 # says: the option's value is saved in the build folder the first time, so a folder reconfigured as Release (or a
 # multi-config generator such as Xcode, where the configuration is picked at build time) could otherwise keep them.

@@ -148,8 +148,8 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  // No readiness wait: it only decides about files a Rule matches, which this list never shows.
-  const Plan plan = Planner(filesystem, clock, std::chrono::seconds(0)).plan(loaded->file);
+  // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
+  const Plan plan = Planner(filesystem, clock).plan(loaded->file, PlanDepth::match_only);
 
   std::size_t found = 0;
   for (const Decision& d : plan.decisions) {
