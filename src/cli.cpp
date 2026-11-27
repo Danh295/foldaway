@@ -278,13 +278,15 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
   out << ".\n";
   point_to_receipt(outcome, out);
   const bool source_problems = report_source_problems(plan, home, err);
-  if (moved > 0) notify_moved(moved);  // last, and best effort: it never changes the outcome
   if (!outcome.database_error.empty()) {
     err << "foldaway: stopped because the record could not be saved: " << outcome.database_error
         << ". The files listed above as moved did move; the rest were not touched.\n";
-    return 1;
   }
-  return source_problems ? 1 : 0;
+  // Last, and best effort: it never changes the outcome. The Lock is let go first, since every Move is recorded and
+  // waiting on the banner must not turn another Run away.
+  lock.reset();
+  if (moved > 0) notify_moved(moved, outcome.database_error.empty());
+  return source_problems || !outcome.database_error.empty() ? 1 : 0;
 }
 
 // `log [--full]`: every Receipt, newest first. Reads only, and makes no database when there is none yet.

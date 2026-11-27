@@ -1,5 +1,6 @@
 #include "receipt.hpp"
 
+#include <algorithm>
 #include <ctime>
 #include <map>
 #include <string>

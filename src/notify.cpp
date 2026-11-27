@@ -39,8 +39,16 @@ void show_banner(const std::string& text) {
   std::vector<char*> argv;
   for (std::string& s : storage) argv.push_back(s.data());
   argv.push_back(nullptr);
+  // Only the three opened above reach osascript: no other open file of foldaway's (the database, the lock) does.
+  posix_spawnattr_t attributes;
+  if (posix_spawnattr_init(&attributes) != 0) {
+    posix_spawn_file_actions_destroy(&actions);
+    return;
+  }
+  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
   pid_t pid = 0;
-  const int spawned = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+  const int spawned = posix_spawn(&pid, argv[0], &actions, &attributes, argv.data(), environ);
+  posix_spawnattr_destroy(&attributes);
   posix_spawn_file_actions_destroy(&actions);
   if (spawned != 0) return;
 
@@ -56,14 +64,19 @@ void show_banner(const std::string& text) {
 
 }  // namespace
 
-std::string moved_notification_text(std::size_t moved) {
-  return "Moved " + std::to_string(moved) + (moved == 1 ? " file" : " files") + ". Run \"foldaway log\" to see " +
-         (moved == 1 ? "it." : "them.");
+std::string moved_notification_text(std::size_t moved, bool receipt_saved) {
+  std::string text = "Moved " + std::to_string(moved) + (moved == 1 ? " file." : " files.");
+  if (receipt_saved) {
+    text += std::string(" Run \"foldaway log\" to see ") + (moved == 1 ? "it." : "them.");
+  } else {
+    text += " Its record could not be saved; run \"foldaway run\" in a terminal to see why.";
+  }
+  return text;
 }
 
-void notify_moved(std::size_t moved) noexcept {
+void notify_moved(std::size_t moved, bool receipt_saved) noexcept {
   try {
-    const std::string text = moved_notification_text(moved);
+    const std::string text = moved_notification_text(moved, receipt_saved);
 #ifdef FOLDAWAY_TEST_HOOKS
     if (const char* file = std::getenv("FOLDAWAY_TEST_NOTIFY_FILE"); file && *file) {
       std::ofstream(file, std::ios::app) << "foldaway: " << text << "\n";

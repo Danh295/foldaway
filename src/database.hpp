@@ -55,8 +55,8 @@ class Database {
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
-  // Every Run with at least one done Move, newest first, with its Moves and Skip counts: what the Receipts are made
-  // from. A Run with only its intent record (still starting, or stopped before its first move) is left out.
+  // Every Run with a Move that is done or may have happened (still planned), newest first, with its Moves and Skip
+  // counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
   std::vector<RunRecord> runs_newest_first();
 
  private:

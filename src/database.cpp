@@ -335,7 +335,8 @@ std::vector<RunRecord> Database::runs_newest_first() {
   std::vector<RunRecord> runs;
   Statement run_rows(db_,
                      "SELECT id, kind, state, started_at FROM runs WHERE EXISTS "
-                     "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'done') ORDER BY id DESC");
+                     "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state IN ('done', 'planned')) "
+                     "ORDER BY id DESC");
   while (run_rows.next_row()) {
     RunRecord run;
     run.id = run_rows.number(0);
