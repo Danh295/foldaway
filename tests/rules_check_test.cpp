@@ -245,3 +245,44 @@ TEST(RulesCheck, NeverTouchesTheRealHomeFolder) {
   EXPECT_TRUE(contains(result.out, sandbox.rules_path().string())) << result.out;
   EXPECT_TRUE(std::filesystem::is_regular_file(sandbox.rules_path()));
 }
+
+TEST(RulesCheck, RejectsADestinationAtOrBelowFoldawaysOwnDataFolder) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"([[rule]]
+name = "Inside"
+destination = "~/Library/Application Support/foldaway/inbox"
+extensions = ["pdf"]
+
+[[rule]]
+name = "Itself"
+destination = "~/Library/Application Support/Foldaway"
+extensions = ["txt"]
+)");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, ":3: Rule \"Inside\": the destination \"~/Library/Application Support/foldaway/inbox\" "
+                                   "is in foldaway's own data folder"))
+      << result.err;
+  EXPECT_TRUE(contains(result.err, ":8: Rule \"Itself\": ")) << result.err;
+  EXPECT_TRUE(contains(result.err, "2 problems found")) << result.err;
+}
+
+TEST(RulesCheck, RejectsADestinationThatReachesTheDataFolderThroughALink) {
+  harness::Sandbox sandbox;
+  const auto data = sandbox.root() / "Library" / "Application Support" / "Foldaway";
+  std::filesystem::create_directories(data);
+  std::filesystem::create_directory_symlink(data, sandbox.root() / "Shortcut");
+  sandbox.write_rules(R"([[rule]]
+name = "Linked"
+destination = "~/Shortcut"
+extensions = ["pdf"]
+)");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, ":3: Rule \"Linked\": the destination \"~/Shortcut\" is in foldaway's own data folder"))
+      << result.err;
+}

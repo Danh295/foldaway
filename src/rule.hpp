@@ -21,6 +21,7 @@ struct Rule {
   std::optional<std::uint64_t> max_size_bytes;
   std::optional<std::int64_t> idle_hours;    // this Rule's own idle time; empty = use the rules file's idle_hours
   int line = 0;                              // line of the [[rule]] in the rules file
+  int destination_line = 0;                  // line of its destination, for problems found later
 };
 
 // What the RuleEngine is told about one file. No path and no disk access: values only. Dates are not here: whether

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 
@@ -340,6 +341,60 @@ name_glob = "*-journal"
   EXPECT_TRUE(contains(result.out, "foldaway.db-journal: left alone, destination is foldaway's own data folder"))
       << result.out;
   EXPECT_EQ(read(sandbox.downloads() / "foldaway.db-journal"), "precious");
+}
+
+// Each spelling below reaches foldaway's own data folder or a folder below it, so nothing is moved there.
+void expect_reserved_destination(const std::string& destination, const std::function<void(harness::Sandbox&)>& setup) {
+  harness::Sandbox sandbox;
+  setup(sandbox);
+  sandbox.write_rules("[[rule]]\nname = \"Mine\"\ndestination = \"" + destination + "\"\nextensions = [\"pdf\"]\n");
+  touch(sandbox.downloads() / "report.pdf", "precious");
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, destination is foldaway's own data folder (Rule \"Mine\")"))
+      << destination << "\n" << result.out;
+  EXPECT_EQ(read(sandbox.downloads() / "report.pdf"), "precious");
+}
+
+TEST(Run, ADestinationBelowTheDataFolderIsRefused) {
+  expect_reserved_destination("~/Library/Application Support/Foldaway/foldaway.db-journal", [](harness::Sandbox&) {});
+}
+
+TEST(Run, ADestinationSpellingTheDataFolderInOtherLetterCaseIsRefused) {
+  expect_reserved_destination("~/library/application support/FOLDAWAY/inbox", [](harness::Sandbox&) {});
+}
+
+TEST(Run, ADestinationReachingTheDataFolderThroughALinkIsRefused) {
+  expect_reserved_destination("~/Shortcut/inbox", [](harness::Sandbox& sandbox) {
+    fs::create_directories(sandbox.data_folder());
+    fs::create_directory_symlink(sandbox.data_folder(), sandbox.root() / "Shortcut");
+  });
+}
+
+TEST(Run, ADestinationReachingTheDataFoldersParentThroughALinkIsRefused) {
+  expect_reserved_destination("~/AppSupport/Foldaway", [](harness::Sandbox& sandbox) {
+    fs::create_directories(sandbox.data_folder().parent_path());
+    fs::create_directory_symlink(sandbox.data_folder().parent_path(), sandbox.root() / "AppSupport");
+  });
+}
+
+TEST(Run, ADestinationBesideTheDataFolderIsAllowed) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+[[rule]]
+name = "Near"
+destination = "~/Library/Application Support/Foldaway Sorted"
+extensions = ["pdf"]
+)");
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Library" / "Application Support" / "Foldaway Sorted" / "report.pdf"))
+      << result.out;
 }
 
 TEST(Run, WithNoRulesFileMovesNothingAndSaysHowToMakeOne) {

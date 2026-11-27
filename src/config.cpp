@@ -202,6 +202,7 @@ class Loader {
         add(line_of(*n), label, "the destination \"" + s->get() + "\" " + why);
       } else {
         rule.destination = expand(s->get());
+        rule.destination_line = line_of(*n);
         check_destination_is_not_a_source(rule.destination, line_of(*n), label, s->get());
       }
     } else {

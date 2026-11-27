@@ -62,6 +62,13 @@ const char* describe(SkipReason reason);
 // trailing dot ends one, so neither is an extension (".env (2)", "notes. (2)").
 std::string with_counter(const std::string& name, int counter);
 
+// Whether path is folder itself or somewhere below it, ignoring letter case (and accent spelling) as a Mac disk
+// does, and following symbolic links: by spelling, or because some existing folder at or above path is the folder
+// (or the nearest existing folder above it) as the disk sees it, with the right names below. Reads the disk only
+// through filesystem.
+bool at_or_below(const Filesystem& filesystem, const std::filesystem::path& path,
+                 const std::filesystem::path& folder);
+
 // One decision of the Plan: a file that would move to a destination by a Rule, or an item left alone and why.
 struct Decision {
   std::filesystem::path source_folder;  // the Source folder the item is in, as named in the rules file
@@ -112,12 +119,9 @@ class Planner {
   Planner(const Filesystem& filesystem, const Clock& clock, std::chrono::seconds settle_wait = kSettleWait)
       : filesystem_(filesystem), clock_(clock), settle_wait_(settle_wait) {}
 
-  // A folder nothing may be moved into (foldaway's own data folder, where SQLite deletes files named like its
-  // journal). Compared by path and, if it exists, by identity, so a link to it is caught too.
-  void reserve_folder(const std::filesystem::path& folder) {
-    reserved_path_ = folder.lexically_normal();
-    reserved_id_ = filesystem_.folder_identity(folder);
-  }
+  // A folder nothing may be moved into or below (foldaway's own data folder, where SQLite deletes files named like
+  // its journal and needs its journal's name free). See at_or_below for how it is compared.
+  void reserve_folder(const std::filesystem::path& folder) { reserved_path_ = folder; }
 
   Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;
 
@@ -170,7 +174,6 @@ class Planner {
   const Clock& clock_;
   std::chrono::seconds settle_wait_;
   std::filesystem::path reserved_path_;
-  std::optional<FolderIdentity> reserved_id_;
 };
 
 }  // namespace foldaway

@@ -69,6 +69,21 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
     }
     loaded = load_rules_file(path, home);
   }
+  if (if_missing == IfMissing::create_default) {
+    // `rules check` also looks at the disk, which Config never does: a destination at or below foldaway's own data
+    // folder, by any spelling or link, is a mistake (a run would refuse every file for it).
+    RealFilesystem filesystem;
+    const std::filesystem::path data = data_folder(home);
+    for (const Rule& rule : loaded.file.rules) {
+      if (rule.destination.empty() || !at_or_below(filesystem, rule.destination, data)) continue;
+      loaded.problems.push_back({rule.destination_line, rule.name,
+                                 "the destination \"" + display_path(rule.destination, home) +
+                                     "\" is in foldaway's own data folder (" + display_path(data, home) +
+                                     "), where nothing may be moved"});
+    }
+    std::stable_sort(loaded.problems.begin(), loaded.problems.end(),
+                     [](const Problem& a, const Problem& b) { return a.line < b.line; });
+  }
   if (!loaded.ok()) {
     for (const Problem& p : loaded.problems) {
       err << path.string();
