@@ -13,3 +13,5 @@
 - [ ] A `run` that moves nothing leaves no Run and no record; counts say "1 file".
 - [ ] `run` never prompts. The Database is the only module that touches SQLite, with ordered migrations and a schema version in the user-version.
 - [ ] Behaviour tests check the resulting folder layout and the database-visible results.
+- [ ] Just before each move the Mover re-checks, and skips with a reason if anything changed: the file is still settled (`Planner::still_settled`), the file is still idle (dates read again), the Source folder and the destination are still what the Plan saw.
+- [ ] The settle-wait override stays a test-hooks-only CMake define; the shipped binary never reads it.
