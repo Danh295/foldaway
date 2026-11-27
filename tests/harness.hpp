@@ -1,5 +1,7 @@
 #pragma once
+#include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +12,11 @@ struct Result {
   std::string out;
   std::string err;
 };
+
+// Sets a file's modified date and, if given, its date-added (the date the file system records when a file arrives in
+// a folder; foldaway counts idle time from it). Throws if the file system refuses.
+void set_file_dates(const std::filesystem::path& file, std::chrono::system_clock::time_point modified,
+                    std::optional<std::chrono::system_clock::time_point> added = std::nullopt);
 
 // A throwaway world for one test: an empty Downloads folder and a database location that does
 // not exist yet, both inside a fresh temporary directory that is removed when the Sandbox is destroyed.

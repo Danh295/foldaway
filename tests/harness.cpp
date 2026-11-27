@@ -1,6 +1,10 @@
 #include "harness.hpp"
 
+#include <fcntl.h>
 #include <poll.h>
+#include <sys/attr.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -16,6 +20,31 @@ extern char** environ;
 
 namespace harness {
 namespace fs = std::filesystem;
+
+namespace {
+timespec to_timespec(std::chrono::system_clock::time_point t) {
+  // Whole seconds rounded down, so the nanoseconds part is never negative, even before 1970.
+  const auto whole = std::chrono::floor<std::chrono::seconds>(t.time_since_epoch());
+  const auto rest = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch() - whole);
+  return {static_cast<time_t>(whole.count()), static_cast<long>(rest.count())};
+}
+}  // namespace
+
+void set_file_dates(const fs::path& file, std::chrono::system_clock::time_point modified,
+                    std::optional<std::chrono::system_clock::time_point> added) {
+  const timespec times[2] = {to_timespec(modified), to_timespec(modified)};  // accessed, modified
+  if (utimensat(AT_FDCWD, file.c_str(), times, AT_SYMLINK_NOFOLLOW) != 0) {
+    throw std::system_error(errno, std::generic_category(), "utimensat " + file.string());
+  }
+  if (!added) return;
+  attrlist request{};
+  request.bitmapcount = ATTR_BIT_MAP_COUNT;
+  request.commonattr = ATTR_CMN_ADDEDTIME;
+  timespec value = to_timespec(*added);
+  if (setattrlist(file.c_str(), &request, &value, sizeof value, FSOPT_NOFOLLOW) != 0) {
+    throw std::system_error(errno, std::generic_category(), "setattrlist " + file.string());
+  }
+}
 
 Sandbox::Sandbox() {
   std::string pattern = (fs::temp_directory_path() / "foldaway-test-XXXXXX").string();

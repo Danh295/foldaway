@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -28,6 +29,19 @@ struct FolderIdentity {
   auto operator<=>(const FolderIdentity&) const = default;
 };
 
+// The dates that decide whether a file is idle.
+struct FileDates {
+  std::optional<std::chrono::system_clock::time_point> added;        // when it arrived in its folder, if known
+  std::chrono::system_clock::time_point modified;                    // when its contents last changed
+  std::optional<std::chrono::system_clock::time_point> last_opened;  // only when macOS recorded an open
+};
+
+// The added date to use: the one the disk recorded, or, on a disk that records none (exFAT, a network share), the
+// file's status-change time, which a copy or move into the folder sets to the arrival time even when it keeps the
+// old modified date.
+std::chrono::system_clock::time_point added_date(std::optional<std::chrono::system_clock::time_point> recorded,
+                                                 std::chrono::system_clock::time_point status_changed);
+
 // The seam between foldaway and the disk. The Planner only reads through it, so tests can hand it a made-up disk.
 // Later tickets add the changing operations (and a fault-injecting test adapter) here.
 class Filesystem {
@@ -53,6 +67,10 @@ class Filesystem {
   // Whether a folder could never be made at this path because the path itself, or the nearest part of it that
   // exists, is something other than a folder (such as a regular file). Following symbolic links.
   virtual bool blocked_by_file(const std::filesystem::path& path) const = 0;
+
+  // A file's added, modified and (if macOS knows) last-opened dates, without following a symbolic link. Empty if
+  // the file cannot be looked at (it vanished, or no permission).
+  virtual std::optional<FileDates> file_dates(const std::filesystem::path& path) const = 0;
 };
 
 // The real disk.
@@ -63,6 +81,7 @@ class RealFilesystem final : public Filesystem {
   std::optional<std::uint64_t> disk_of(const std::filesystem::path& path) const override;
   std::optional<FolderIdentity> folder_identity(const std::filesystem::path& path) const override;
   bool blocked_by_file(const std::filesystem::path& path) const override;
+  std::optional<FileDates> file_dates(const std::filesystem::path& path) const override;
 };
 
 }  // namespace foldaway

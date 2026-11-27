@@ -125,7 +125,8 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  const Plan plan = Planner(filesystem, clock).plan(loaded->file);
+  // Only which Rule matches matters here, so the Plan skips dates and destinations.
+  const Plan plan = Planner(filesystem, clock).plan(loaded->file, PlanDepth::match_only);
 
   std::size_t found = 0;
   for (const Decision& d : plan.decisions) {
