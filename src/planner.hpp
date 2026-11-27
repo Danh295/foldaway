@@ -29,7 +29,8 @@ enum class SkipReason {
   not_idle_yet,
   // The file's dates could not be read (it vanished after listing, or no permission), so its idle time is unknown.
   unreadable_file,
-  // The file's latest date is later than now, so its idle time cannot be told; detail names the date. Never moved.
+  // The file's latest date is later than now, so its idle time cannot be told; detail names the date. Not moved while
+  // it is, unless the Rule's idle time is 0, which moves a settled file whatever its dates say.
   date_in_future,
 };
 
@@ -53,7 +54,8 @@ struct Decision {
   std::optional<SkipReason> skip;     // set when the item is left alone
   std::string detail;                 // more about the skip, e.g. "folder" for wrong_kind_of_item; may be empty
 
-  bool moves() const { return !skip.has_value(); }
+  // A match-only Plan leaves both skip and destination empty, so a move needs a destination too.
+  bool moves() const { return !skip.has_value() && !destination.empty(); }
 };
 
 // A Source folder that could not be read at all, so none of its files are in the Plan.

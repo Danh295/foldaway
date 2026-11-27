@@ -508,6 +508,7 @@ TEST(PlannerMatchOnly, StopsAfterTheRuleMatchWithoutLookingAtDates) {
   ASSERT_EQ(plan.decisions.size(), 2u);
   EXPECT_EQ(plan.decisions[0].rule_name, "PDFs");
   EXPECT_FALSE(plan.decisions[0].skip.has_value());
+  EXPECT_FALSE(plan.decisions[0].moves());  // knowing the Rule is not a plan to move
   EXPECT_TRUE(plan.decisions[0].destination.empty());
   EXPECT_EQ(plan.decisions[1].skip, SkipReason::no_matching_rule);
 }

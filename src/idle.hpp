@@ -16,7 +16,7 @@ std::int64_t idle_hours_for(const Rule& rule, const RulesFile& rules);
 enum class IdleState {
   idle,            // the file may move
   waiting,         // not idle yet
-  date_in_future,  // its latest date is later than now, so its idle time cannot be told; it never moves
+  date_in_future,  // its latest date is later than now, so its idle time cannot be told; it does not move
 };
 
 struct IdleVerdict {
