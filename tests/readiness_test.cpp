@@ -113,7 +113,9 @@ TEST(Readiness, UnsortedDoesNotWaitForTheCheck) {
   const auto took = std::chrono::steady_clock::now() - start;
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
-  EXPECT_LT(took, std::chrono::seconds(5));
+  // Under the default 3-second wait too, so the test holds even in a build whose program ignores the harness's
+  // setting.
+  EXPECT_LT(took, std::chrono::seconds(2));
 }
 
 TEST(Readiness, HiddenBrowserTempNameIgnoresLetterCase) {

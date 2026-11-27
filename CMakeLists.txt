@@ -8,9 +8,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 # Test hooks let the test harness steer the program (for now, shorten the readiness wait through
-# FOLDAWAY_TEST_SETTLE_SECONDS). They are on for development and test builds and off by default for a Release
-# build such as Homebrew's, so the shipped program never reads them. The tests need them.
-if(CMAKE_BUILD_TYPE STREQUAL "Release")
+# FOLDAWAY_TEST_SETTLE_SECONDS). They are on for development and test builds and off by default for an optimised
+# build such as Homebrew's Release, so the shipped program never reads them. The tests need them.
+string(TOLOWER "${CMAKE_BUILD_TYPE}" foldaway_build_type)
+if(foldaway_build_type MATCHES "^(release|relwithdebinfo|minsizerel)$")
   set(foldaway_test_hooks_default OFF)
 else()
   set(foldaway_test_hooks_default ON)
@@ -37,11 +38,12 @@ target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # CoreFoundation folds file names the way a Mac disk compares them (letter case and accent spelling).
 target_link_libraries(foldaway_core PUBLIC "-framework CoreFoundation")
-# Never in a Release configuration, whatever the option says: the option's value is saved in the build folder the
-# first time, so a folder reconfigured as Release (or a multi-config generator such as Xcode, where the
-# configuration is picked at build time) could otherwise keep the hooks.
+# Never in an optimised configuration (Release, RelWithDebInfo, MinSizeRel, any letter case), whatever the option
+# says: the option's value is saved in the build folder the first time, so a folder reconfigured as Release (or a
+# multi-config generator such as Xcode, where the configuration is picked at build time) could otherwise keep them.
 if(FOLDAWAY_TEST_HOOKS)
-  target_compile_definitions(foldaway_core PRIVATE $<$<NOT:$<CONFIG:Release>>:FOLDAWAY_TEST_HOOKS>)
+  target_compile_definitions(foldaway_core PRIVATE
+                             $<$<NOT:$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:FOLDAWAY_TEST_HOOKS>)
 endif()
 
 add_executable(foldaway src/main.cpp)
@@ -51,5 +53,6 @@ if(FOLDAWAY_TEST_HOOKS)
   enable_testing()
   add_subdirectory(tests)
 else()
-  message(STATUS "FOLDAWAY_TEST_HOOKS is off, so the tests are not built")
+  # A warning, not a status line: ctest in such a folder finds no tests and still exits 0.
+  message(WARNING "FOLDAWAY_TEST_HOOKS is off, so the tests are not built")
 endif()
