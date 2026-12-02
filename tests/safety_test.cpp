@@ -197,7 +197,7 @@ PRAGMA user_version = 1;
     result = sandbox.run({"run"});
   }
 
-  EXPECT_EQ(harness::user_version(sandbox.database_path()), 2);
+  EXPECT_EQ(harness::user_version(sandbox.database_path()), 3);
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM runs").size(), 1u);
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
 }

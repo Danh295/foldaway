@@ -44,3 +44,5 @@
   - Note: a scheduled run exits 0 for what is already in the record (failed Moves, the last error) and 1 only when the record itself could not be written.
 - [x] From the ticket 06 review: a destination link repointed after planning to a folder an earlier Move of the same Run made is accepted by the Mover (part of the accepted race gaps above).
   - Note: dropped with the race gaps above.
+- [ ] From the ticket 07 review (user decided): move `printable()` out of the receipt code into one shared header used by `run`, the dry run, `unsorted`, `log` and the other printed paths; it escapes ASCII controls, C1 codes (U+0080-U+009F) and bidi characters.
+- [ ] From the ticket 06 review (user decided): a destination spelled through the `/System/Volumes/Data/...` firmlink is caught by the "not into foldaway's data folder" check by comparing folder identity (disk and inode), in the Mover and in `rules check`.

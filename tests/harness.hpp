@@ -40,6 +40,9 @@ class Sandbox {
   // lives at rules_path(). The real home folder is never reachable through the program's own paths.
   const std::filesystem::path& home() const { return root_; }
   std::filesystem::path rules_path() const { return root_ / ".config" / "foldaway" / "rules.toml"; }
+  // Where the program writes its notification instead of showing a banner (through FOLDAWAY_TEST_NOTIFY_FILE, set
+  // for every run), so no test shows a real banner. Missing until a Run notifies.
+  std::filesystem::path notification_path() const { return root_ / "notification.txt"; }
   // Writes the rules file (creating its folders) so a test can start from a chosen file.
   void write_rules(const std::string& text) const;
 

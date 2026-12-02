@@ -4,6 +4,7 @@
 #include <system_error>
 
 #include "idle.hpp"
+#include "receipt.hpp"
 
 namespace foldaway {
 namespace {
@@ -52,7 +53,8 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
       // Every Move was refused by its last check, so no file changed: the pass leaves no record.
       database_.forget_run(run_id);
     } else {
-      database_.finish_run(run_id, clock_.now());
+      // What was left alone is saved in the same write that finishes the Run, so a finished Run's Receipt is whole.
+      database_.finish_run(run_id, clock_.now(), skip_counts(plan, outcome));
       outcome.run_id = run_id;
     }
   } catch (const DatabaseError& e) {

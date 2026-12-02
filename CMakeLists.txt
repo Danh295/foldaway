@@ -7,8 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
-# Test hooks let the test harness steer the program (for now, shorten the readiness wait through
-# FOLDAWAY_TEST_SETTLE_SECONDS). They are on for development and test builds and off by default for an optimised
+# Test hooks let the test harness steer the program: shorten the readiness wait through FOLDAWAY_TEST_SETTLE_SECONDS,
+# and write the notification to the file FOLDAWAY_TEST_NOTIFY_FILE instead of showing a banner. They are on for development and test builds and off by default for an optimised
 # build such as Homebrew's Release, so the shipped program never reads them. The tests need them.
 string(TOLOWER "${CMAKE_BUILD_TYPE}" foldaway_build_type)
 set(foldaway_optimised_build OFF)
@@ -39,7 +39,9 @@ target_compile_options(foldaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Wer
 
 add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/rule_engine.cpp src/filesystem.cpp src/planner.cpp src/idle.cpp
                           src/database.cpp src/lock.cpp src/mover.cpp
-                          src/printable.cpp src/run_safety.cpp)
+                          src/printable.cpp src/run_safety.cpp
+                          src/receipt.cpp
+                          src/notify.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # SQLite is reached only from src/database.cpp (the Database module).

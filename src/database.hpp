@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -26,6 +27,10 @@ class Database {
   // Opens the database at path, creating it if missing (its folder must exist), and brings its schema up to date.
   // Throws DatabaseError if it cannot be opened or was made by a newer foldaway.
   explicit Database(const std::filesystem::path& path);
+  // Opens the database at path only if it is already there, for commands that only read: never creates the file
+  // or its folder. Returns nothing if there is no database yet; otherwise as the constructor, which brings an older
+  // schema up to date.
+  static std::unique_ptr<Database> open_existing(const std::filesystem::path& path);
   ~Database();
   Database(const Database&) = delete;
   Database& operator=(const Database&) = delete;
@@ -45,16 +50,23 @@ class Database {
   void mark_done(std::int64_t move_id, Time at);
   // A Move that did not happen, with the reason in words.
   void mark_failed(std::int64_t move_id, const std::string& reason, Time at);
-  void finish_run(std::int64_t run_id, Time at);
+  // Marks a Run finished and saves, in the same transaction, what it left alone (one SkipCount per reason), so a
+  // finished Run's Receipt is never missing that part.
+  void finish_run(std::int64_t run_id, Time at, const std::vector<SkipCount>& skips);
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
+  // Every Run with a Move that is done or may have happened (still planned), newest first, with its Moves and Skip
+  // counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
+  std::vector<RunRecord> runs_newest_first();
 
   // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
   // `status` can show it with its time.
   void record_last_error(const std::string& message, Time at);
 
  private:
+  enum class IfMissing { create, fail };
+  Database(const std::filesystem::path& path, IfMissing if_missing);
   void exec(const char* sql);
   void migrate(const std::filesystem::path& path);
 
