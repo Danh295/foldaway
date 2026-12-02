@@ -91,8 +91,8 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
       err << path.string();
       if (p.line > 0) err << ":" << p.line;
       err << ": ";
-      if (!p.rule_name.empty()) err << "Rule \"" << p.rule_name << "\": ";
-      err << p.message << "\n";
+      if (!p.rule_name.empty()) err << "Rule \"" << printable(p.rule_name) << "\": ";
+      err << printable(p.message) << "\n";
     }
     err << count(loaded.problems.size(), "problem", "problems") << " found in " << path.string() << "\n";
     return std::nullopt;
@@ -106,7 +106,7 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
   if (!loaded) return 1;
   out << "Rules file " << rules_file_path(home).string() << " is valid: "
       << count(loaded->file.rules.size(), "Rule", "Rules") << "\n";
-  for (const auto& source : loaded->file.sources) out << "Source folder: " << source.string() << "\n";
+  for (const auto& source : loaded->file.sources) out << "Source folder: " << printable(source.string()) << "\n";
   return 0;
 }
 
@@ -138,7 +138,7 @@ bool report_source_problems(const Plan& plan, const std::filesystem::path& home,
 // Prints one item the Plan or the Mover left alone, with its reason and any Rule.
 void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out) {
   out << "  " << printable(d.source.filename().string()) << ": left alone, " << describe(reason);
-  if (!detail.empty()) out << " (" << detail << ")";
+  if (!detail.empty()) out << " (" << printable(detail) << ")";
   if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
   out << "\n";
 }
@@ -195,8 +195,14 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
 // `run`: carry out the Plan. Never asks a question. Holds the Lock from before planning until the last Move is
 // recorded, so two file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer.
 int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, IfMissing::refuse, out, err);
-  if (!loaded) return 1;
+  // A timer Run takes the Lock before reading the rules file, so if another command is at work it exits quietly
+  // whatever state the rules file is in meanwhile (the other command may be `start` rewriting it). A manual Run
+  // reads the rules first, so a missing rules file makes nothing on disk.
+  std::optional<LoadResult> loaded;
+  if (!scheduled) {
+    loaded = load_rules(home, IfMissing::refuse, out, err);
+    if (!loaded) return 1;
+  }
 
   std::error_code error;
   std::filesystem::create_directories(data_folder(home), error);
@@ -216,6 +222,10 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
     err << "Another foldaway command is changing files right now. Try again when it has finished.\n";
     return 1;
   }
+  if (scheduled) {
+    loaded = load_rules(home, IfMissing::refuse, out, err);
+    if (!loaded) return 1;
+  }
 
   RealFilesystem filesystem;
   SystemClock clock;
@@ -230,12 +240,6 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
   const Plan plan = planner.plan(loaded->file);
-  try {
-    record_source_problems(*database, plan, home, clock.now());
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << e.what() << "\n";
-    return 1;
-  }
   RunOutcome outcome;
   try {
     outcome = Mover(filesystem, clock, planner, *database).carry_out(plan, loaded->file);
@@ -244,6 +248,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
     err << "foldaway: " << e.what() << "; nothing was moved.\n";
     return 1;
   }
+  const bool last_error_saved = record_last_error(*database, plan, home, clock.now(), err);
 
   // Every item in Plan order, under its Source folder: what moved, and what was left alone and why (by the Plan, by
   // the last check, or because the Run stopped first).
@@ -281,7 +286,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
     err << "foldaway: stopped because the record could not be saved: " << outcome.database_error
         << ". The files listed above as moved did move; the rest were not touched.\n";
   }
-  return run_exit_status(plan, outcome, scheduled);
+  return last_error_saved ? run_exit_status(plan, outcome, scheduled) : 1;
 }
 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,

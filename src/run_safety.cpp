@@ -18,15 +18,21 @@ std::string source_problem_message(const SourceProblem& problem, const std::file
   return message;
 }
 
-void record_source_problems(Database& database, const Plan& plan, const std::filesystem::path& home,
-                            Database::Time at) {
-  if (plan.problems.empty()) return;
+bool record_last_error(Database& database, const Plan& plan, const std::filesystem::path& home, Database::Time at,
+                       std::ostream& err) {
+  if (plan.problems.empty()) return true;
   std::string message;
   for (const SourceProblem& problem : plan.problems) {
     if (!message.empty()) message += "\n";
     message += source_problem_message(problem, home);
   }
-  database.record_last_error(message, at);
+  try {
+    database.record_last_error(message, at);
+  } catch (const DatabaseError& e) {
+    err << "foldaway: could not save the last error: " << e.what() << "\n";
+    return false;
+  }
+  return true;
 }
 
 int run_exit_status(const Plan& plan, const RunOutcome& outcome, bool scheduled) {

@@ -39,14 +39,15 @@ FolderListing RealFilesystem::list_folder(const std::filesystem::path& folder) c
     if (::fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
       const int error = errno;
       if (error == ENOENT) continue;  // vanished while listing
-      if (error == EACCES || error == EPERM) {
-        // Looking at an entry needs only search permission on the folder, so this is about the folder: none of its
-        // files can be looked at, and it is reported as unreadable rather than shown with files silently missing.
+      struct stat folder_info {};
+      if ((error == EACCES || error == EPERM) && ::fstatat(fd, ".", &folder_info, 0) != 0) {
+        // Looking at "." inside the folder also fails, so the folder has no search permission: none of its files
+        // can be looked at, and it is reported as unreadable rather than shown with files silently missing.
         listing.error = std::error_code(error, std::generic_category());
         break;
       }
-      // Anything else (a disk error, say) is about this one file: it is listed with its error, to be reported and
-      // skipped while the rest of the folder carries on.
+      // Anything else (a disk error, or an access rule on this one file) is about this file: it is listed with its
+      // error, to be reported and skipped while the rest of the folder carries on.
       FolderEntry broken;
       broken.name = name;
       broken.error = std::error_code(error, std::generic_category());
@@ -72,7 +73,11 @@ FolderListing RealFilesystem::list_folder(const std::filesystem::path& folder) c
 
 bool RealFilesystem::exists(const std::filesystem::path& path) const {
   struct stat info {};
-  return ::lstat(path.c_str(), &info) == 0;
+  if (::lstat(path.c_str(), &info) == 0) return true;
+  // Something is there that may not be looked at (an access rule on that one file): taken, never assumed free. The
+  // folder itself being shut is caught before names are chosen (destination_error), so this cannot hold for every
+  // name in it. Any other error (not there, a name too long) is not something in the way.
+  return errno == EACCES || errno == EPERM;
 }
 
 std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path& path) const {

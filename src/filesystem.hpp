@@ -71,7 +71,8 @@ class Filesystem {
   virtual FolderListing list_folder(const std::filesystem::path& folder) const = 0;
 
   // Whether anything (a file, a folder, even a broken symbolic link) is at this path. On a case-insensitive disk,
-  // "Report.pdf" exists when "report.pdf" does, which is what collision naming needs.
+  // "Report.pdf" exists when "report.pdf" does, which is what collision naming needs. Something there that may not
+  // be looked at counts as existing.
   virtual bool exists(const std::filesystem::path& path) const = 0;
 
   // A number naming the disk the path is on, following symbolic links. A path that does not exist yet is on the

@@ -837,3 +837,20 @@ TEST(PlannerSafety, TheDestinationIsLookedUpOncePerLookNotOncePerFile) {
   // Once when the files are matched, and once more after the readiness wait (the folder may change during it).
   EXPECT_EQ(disk.disk_lookups["/out"], 2);
 }
+
+TEST(PlannerSafety, AnExcludedNameThatCannotBeLookedAtIsStillExcluded) {
+  FakeFilesystem disk;
+  FolderEntry hidden{".DS_Store", EntryKind::other, 0};
+  hidden.error = std::make_error_code(std::errc::io_error);
+  disk.folders["/in"] = {{hidden}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::excluded);
+}

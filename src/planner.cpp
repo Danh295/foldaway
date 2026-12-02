@@ -237,7 +237,11 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
   std::set<std::string> scanned_paths;
   std::vector<Candidate> candidates;  // files that would move once they pass the readiness check
   for (const std::filesystem::path& folder : rules.sources) {
-    if (const auto id = filesystem_.folder_identity(folder)) plan.source_folders.insert(*id);
+    if (const auto id = filesystem_.folder_identity(folder)) {
+      plan.source_folders.identities.insert(*id);
+    } else {
+      plan.source_folders.paths.push_back(folder);
+    }
   }
   DestinationCache destinations;  // this first look's answers about each destination
   for (const std::filesystem::path& folder : rules.sources) {
@@ -259,16 +263,16 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
       Decision decision;
       decision.source_folder = folder;
       decision.source = folder / entry.name;
+      if (is_excluded_name(entry.name)) {
+        decision.skip = SkipReason::excluded;
+        plan.decisions.push_back(std::move(decision));
+        continue;
+      }
       if (entry.error) {
         // This one entry could not be looked at, so neither its kind nor its size is known: reported and skipped,
         // while the rest of the folder carries on.
         decision.skip = SkipReason::unreadable_file;
         decision.detail = entry.error.message();
-        plan.decisions.push_back(std::move(decision));
-        continue;
-      }
-      if (is_excluded_name(entry.name)) {
-        decision.skip = SkipReason::excluded;
         plan.decisions.push_back(std::move(decision));
         continue;
       }
@@ -319,7 +323,7 @@ const Planner::DestinationVerdict& Planner::destination_verdict(DestinationCache
                                                                 const std::optional<FolderIdentity>& source_id,
                                                                 std::optional<std::uint64_t> source_disk,
                                                                 const std::filesystem::path& destination,
-                                                                const std::set<FolderIdentity>& source_folders) const {
+                                                                const SourceFolders& source_folders) const {
   const auto key = std::make_pair(source_folder.string(), destination.string());
   if (const auto it = cache.find(key); it != cache.end()) return it->second;
   DestinationVerdict verdict;
@@ -330,7 +334,7 @@ const Planner::DestinationVerdict& Planner::destination_verdict(DestinationCache
 std::optional<SkipReason> Planner::destination_problem(const std::optional<FolderIdentity>& source_id,
                                                        std::optional<std::uint64_t> source_disk,
                                                        const std::filesystem::path& destination,
-                                                       const std::set<FolderIdentity>& source_folders,
+                                                       const SourceFolders& source_folders,
                                                        std::string& detail) const {
   if (!reserved_path_.empty() && at_or_below(filesystem_, destination, reserved_path_)) {
     return SkipReason::destination_reserved;
@@ -345,7 +349,13 @@ std::optional<SkipReason> Planner::destination_problem(const std::optional<Folde
   if (source_id && source_id == destination_id) return SkipReason::already_in_destination;
   // Another Source folder reached by another spelling or a link: files would pile into a folder that is itself
   // tidied, which `rules check` refuses when it is spelled the same.
-  if (destination_id && source_folders.contains(*destination_id)) return SkipReason::destination_is_source;
+  if (destination_id && source_folders.identities.contains(*destination_id)) return SkipReason::destination_is_source;
+  // A Source folder that does not exist yet, which this move would create by another spelling or through a link.
+  for (const std::filesystem::path& source : source_folders.paths) {
+    if (at_or_below(filesystem_, destination, source) && at_or_below(filesystem_, source, destination)) {
+      return SkipReason::destination_is_source;
+    }
+  }
   if (filesystem_.blocked_by_file(destination)) return SkipReason::destination_not_a_folder;
   // An unknown disk is not assumed to be the same one.
   if (!source_disk || !destination_disk || *source_disk != *destination_disk) return SkipReason::different_disk;

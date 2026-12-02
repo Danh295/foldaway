@@ -398,3 +398,84 @@ extensions = ["pdf"]
   EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
   EXPECT_FALSE(fs::exists(sandbox.root() / "Desktop" / "report.pdf"));
 }
+
+TEST(Scheduled, AScheduledRunExitsZeroSilentlyWhenTheLockIsHeldEvenWithABrokenRulesFile) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules("this is not = = toml");  // another command (such as `start`) may be mid-change
+  LockHeld lock(sandbox);
+
+  auto result = sandbox.run({"run", "--scheduled"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_EQ(result.out, "");
+  EXPECT_EQ(result.err, "");
+}
+
+TEST(Scheduled, AScheduledRunWithABrokenRulesFileAndNoLockHeldStillFails) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules("this is not = = toml");
+
+  auto result = sandbox.run({"run", "--scheduled"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_FALSE(result.err.empty());
+}
+
+TEST(RunSafety, ASourceFolderThatCanBeListedButNotSearchedIsUnreadableNotFullOfBrokenFiles) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "a.pdf");
+  touch(sandbox.downloads() / "b.pdf");
+  harness::Result result;
+  {
+    // Read but no search permission: the names can be listed, but none of the files can be looked at.
+    PermissionsTaken listable(sandbox.downloads(), fs::perms::owner_read);
+    result = sandbox.run({"run"});
+  }
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "Source folder ~/Downloads cannot be read: Permission denied")) << result.err;
+  EXPECT_FALSE(contains(result.out, "file cannot be read")) << result.out;
+  EXPECT_FALSE(contains(result.out, "Source folder ~/Downloads")) << result.out;
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
+}
+
+TEST(DryRunSafety, ADestinationThatIsASourceFolderNotMadeYetIsLeftAlone) {
+  harness::Sandbox sandbox;
+  // ~/Inbox is a Source folder that does not exist yet; ~/Home is a link to the home folder, so ~/Home/Inbox
+  // would make it.
+  fs::create_directory_symlink(sandbox.root(), sandbox.root() / "Home");
+  sandbox.write_rules(R"(
+sources = ["~/Downloads", "~/Inbox"]
+[[rule]]
+name = "ToInbox"
+destination = "~/Home/Inbox"
+extensions = ["pdf"]
+)");
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto dry = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_TRUE(contains(dry.out, "report.pdf: left alone, destination is a Source folder (Rule \"ToInbox\")"))
+      << dry.out;
+
+  auto real = sandbox.run({"run"});
+
+  EXPECT_TRUE(contains(real.out, "report.pdf: left alone, destination is a Source folder")) << real.out;
+  EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
+  EXPECT_FALSE(fs::exists(sandbox.root() / "Inbox"));
+}
+
+TEST(RulesCheckSafety, ControlCharactersInARuleNameAreEscapedInProblems) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+[[rule]]
+name = "bad\u001b[2Jname"
+)");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "Rule \"bad\\x1b[2Jname\"")) << result.err;
+  EXPECT_FALSE(contains(result.err, "\x1b")) << result.err;
+}

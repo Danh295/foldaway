@@ -108,14 +108,20 @@ struct SourceProblem {
   std::error_code error;
 };
 
+// Every Source folder of the rules file, so no file is moved into another one: by identity for those that exist,
+// and by path (links followed, letter case ignored) for those that do not exist yet, which a move could create.
+struct SourceFolders {
+  std::set<FolderIdentity> identities;
+  std::vector<std::filesystem::path> paths;
+};
+
 struct Plan {
   std::chrono::system_clock::time_point planned_at;
   std::vector<Decision> decisions;  // Source folders in rules-file order, items in each sorted by name
   std::vector<SourceProblem> problems;
   // The Source folders that were read, in rules-file order, including empty ones (a folder in problems is not here).
   std::vector<std::filesystem::path> folders_read;
-  // The identity of every Source folder that exists, so no file is moved into another Source folder.
-  std::set<FolderIdentity> source_folders;
+  SourceFolders source_folders;
 };
 
 // The Planner: reads the Source folders through the Filesystem and asks the RuleEngine about each file. It only
@@ -149,7 +155,7 @@ class Planner {
   std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
                                                 std::optional<std::uint64_t> source_disk,
                                                 const std::filesystem::path& destination,
-                                                const std::set<FolderIdentity>& source_folders,
+                                                const SourceFolders& source_folders,
                                                 std::string& detail) const;
 
   // The nearest existing folder at or above path (path itself if it is a folder), with its identity. Empty
@@ -186,7 +192,7 @@ class Planner {
                                                 const std::optional<FolderIdentity>& source_id,
                                                 std::optional<std::uint64_t> source_disk,
                                                 const std::filesystem::path& destination,
-                                                const std::set<FolderIdentity>& source_folders) const;
+                                                const SourceFolders& source_folders) const;
 
   // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
   // file of this Plan; claims it. folder_key is claim_folder_key(folder).

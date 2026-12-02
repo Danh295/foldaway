@@ -24,6 +24,14 @@ TEST(Printable, ControlCharactersAreEscaped) {
   EXPECT_EQ(printable("delete\x7F"), "delete\\x7f");
 }
 
+TEST(Printable, ControlsWrittenAsSeveralBytesAreEscaped) {
+  EXPECT_EQ(printable("invoice\xE2\x80\xAE" "fdp.exe"), "invoice\\u{202e}fdp.exe");  // right-to-left override
+  EXPECT_EQ(printable("a\xE2\x81\xA6" "b"), "a\\u{2066}b");                         // left-to-right isolate
+  EXPECT_EQ(printable("csi\xC2\x9B" "2J"), "csi\\u{9b}2J");                         // C1 control
+  EXPECT_EQ(printable("dash\xE2\x80\x94"), "dash\xE2\x80\x94");                     // an ordinary character nearby
+  EXPECT_EQ(printable("cut\xE2\x80"), "cut\xE2\x80");                               // a broken sequence is kept
+}
+
 TEST(SourceProblemMessage, ADeniedFolderSaysWhatToTry) {
   const foldaway::SourceProblem problem{"/home/Downloads", std::error_code(EPERM, std::generic_category())};
 
