@@ -4,7 +4,7 @@
 
 **Blocked by:** 10 Crash recovery for runs
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] Crash-point tests for undo: after its intent is saved, after the reverse rename, after done.
   - Note: `tests/recovery_test.cpp` (`CrashPoint.Undo*`). "After done" is two files with the stop before the second rename (only renames are hooked). Also: a stopped undo settled by `run`, and an undo altered then stopped (needs review, kept out of undo).
@@ -24,3 +24,7 @@
   - Note: done in `unfinished_moves` (which now names the Move reversed); `interrupt_settled_runs` was unchanged.
 - [x] From the ticket 10 review (user decided): the Planner skips any file at the path of an unresolved needs-review Move, with a new Skip reason "needs review" (added to GLOSSARY.md), so "nothing is changed until a person looks" holds within the same `run`; `review resolve` lifts the skip.
   - Note: `Planner::hold_for_review`, fed by `hold_files_needing_review` (`src/command_setup.*`) after recovery in `run`, and in the dry run when a database exists (read only, never made). Both the original and destination paths are held (an undo's reverse Move ends in a Source folder), compared with letter case and accents folded. The detail names the resolve command. A held file does not change the exit status.
+
+## Outcome (2026-12-02)
+
+Merged into local main, 303/303 tests pass with sanitizers on a clean build. /code-review medium ran (Codex retired). User decisions: resolving an undo's reverse Move makes the original Move undoable again (undo still checks identity), resolving a sort Run's Move does not; the needs-review hold covers files at held paths only (a different file may still move onto an empty held destination path; nothing can be lost); the dry run opens an existing database to read holds and may upgrade its schema, as `log` does. Database is at migration 5 (`resolved_at`).
