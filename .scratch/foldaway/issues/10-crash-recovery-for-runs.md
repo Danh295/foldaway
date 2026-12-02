@@ -4,7 +4,7 @@
 
 **Blocked by:** 08 Undo, 09 Run safety edges
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] A test-build-only fault-injecting file system stops the program after the Nth change or alters a file at a chosen moment; it is chosen at compile time, never by an environment variable in the shipped program.
   - Note: `src/fault_filesystem.*`. `command_filesystem()` returns the real disk unless the program is built with `FOLDAWAY_TEST_HOOKS` (never in an optimised build); only then does it wrap the real disk and read `FOLDAWAY_TEST_STOP_BEFORE_RENAME`, `FOLDAWAY_TEST_STOP_AFTER_RENAME` and `FOLDAWAY_TEST_ALTER_BEFORE_RENAME`. The change counted is the rename attempt (one per name tried; making a destination folder is not counted, as the Mover asks for it on every Move even when the folder is there). A stop is SIGKILL, so nothing more of the program runs. Harness: `Sandbox::stop_before_rename`, `stop_after_rename`, `alter_before_rename`, `clear_faults`; the harness now strips every inherited `FOLDAWAY_TEST_` variable.
@@ -26,3 +26,7 @@ Pace so far: tickets 01-10 took 3.5 weeks of calendar time (2026-11-07 to 2026-1
 - 15 `why`: small, 0.5-1 day once 14 is in.
 
 Total for 11-15: about 5-7.5 working days, so M3's remaining CLI work fits the 1-2 month budget with room for ticket 16 (Homebrew and the timer) and M4. Risk: ticket 14's size, and decisions waiting on the user (review-resolve semantics, Learned-rule details).
+
+## Outcome (2026-12-02)
+
+Merged into local main, 279/279 tests pass with sanitizers on a clean build. /code-review medium ran (Codex retired). User decisions: the Planner skipping files at the path of an unresolved needs-review Move is ticket 11's job; a timer run that flags needs review exits 0 silently and `status` (ticket 12) lists it from the record; a recovered Run where nothing moved is kept, marked interrupted, out of `log` and `undo`.
