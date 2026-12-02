@@ -175,6 +175,15 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
+  // The files a real Run would leave alone because a Move of theirs needs review. Never makes a database.
+  try {
+    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
+      hold_files_needing_review(*database, planner);
+    }
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
+  }
   const Plan plan = planner.plan(loaded->file);
 
   out << "Dry run: nothing is moved and nothing is recorded.\n";
@@ -247,6 +256,13 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
+  // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks.
+  try {
+    hold_files_needing_review(*database, planner);
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
+    return 1;
+  }
   const Plan plan = planner.plan(loaded->file);
   RunOutcome outcome;
   try {

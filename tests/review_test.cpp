@@ -232,3 +232,59 @@ TEST_F(ReviewTest, ResolvingTwiceSaysItIsAlreadyResolved) {
   EXPECT_TRUE(contains(again.out, "Move 1 is already resolved.")) << again.out;
   EXPECT_EQ(field("resolved_at", 1), first);
 }
+
+TEST_F(ReviewTest, ARunLeavesAloneAFileAtThePathOfAMoveThatNeedsReviewUntilItIsResolved) {
+  // A stopped Run's Move, flagged needs review by hand, of a file that is still in Downloads and idle: only the
+  // needs-review hold keeps it from moving.
+  touch(downloads() / "report.pdf", "hello");
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 128 + 9);
+  sandbox.clear_faults();
+  harness::execute(sandbox.database_path(),
+                   "UPDATE moves SET state = 'needs_review', reason = 'x', needs_review_at = 0;"
+                   "UPDATE runs SET state = 'interrupted';");
+
+  const auto dry = sandbox.run({"run", "--dry-run"});
+  EXPECT_TRUE(contains(dry.out, "report.pdf: left alone, needs review (once you have looked: foldaway review "
+                                "resolve 1)\n"))
+      << dry.out;
+  const auto held = sandbox.run({"run"});
+  EXPECT_EQ(held.exit_status, 0) << held.out << held.err;
+  EXPECT_TRUE(contains(held.out, "report.pdf: left alone, needs review")) << held.out;
+  EXPECT_TRUE(fs::exists(downloads() / "report.pdf"));
+  EXPECT_FALSE(fs::exists(sorted() / "report.pdf"));
+
+  ASSERT_EQ(sandbox.run({"review", "resolve", "1"}).exit_status, 0);
+  const auto after = sandbox.run({"run"});
+
+  EXPECT_EQ(after.exit_status, 0) << after.out << after.err;
+  EXPECT_EQ(read(sorted() / "report.pdf"), "hello");
+}
+
+TEST_F(ReviewTest, AMoveRecoveryFlagsHoldsItsFileInTheSameRun) {
+  // The same file at both paths (a hard link): recovery cannot tell, so it flags the Move. The name in Downloads is
+  // idle and unchanged, so without the hold the same Run would move it as "report (2).pdf".
+  touch(downloads() / "report.pdf", "hello");
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 128 + 9);
+  sandbox.clear_faults();
+  fs::create_directories(sorted());
+  fs::create_hard_link(downloads() / "report.pdf", sorted() / "report.pdf");
+
+  const auto again = sandbox.run({"run"});
+
+  EXPECT_EQ(again.exit_status, 1) << again.out << again.err;  // a manual run exits 1 when recovery flags a Move
+  EXPECT_TRUE(contains(again.out, "report.pdf: left alone, needs review")) << again.out;
+  EXPECT_TRUE(fs::exists(downloads() / "report.pdf"));
+  EXPECT_FALSE(fs::exists(sorted() / "report (2).pdf"));
+}
+
+TEST_F(ReviewTest, TheDryRunWithNoDatabaseMakesNone) {
+  touch(downloads() / "report.pdf");
+
+  const auto dry = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(dry.exit_status, 0) << dry.out << dry.err;
+  EXPECT_TRUE(contains(dry.out, "1 file would move")) << dry.out;
+  EXPECT_FALSE(fs::exists(sandbox.data_folder()));
+}

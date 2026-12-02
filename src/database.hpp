@@ -89,7 +89,7 @@ class Database {
   void resolve_review(std::int64_t move_id, Time at);
   // The original and destination paths of every needs-review Move not yet resolved: a file at any of them may be the
   // one whose outcome is unknown, so a Run leaves it alone until a person looks.
-  std::vector<std::filesystem::path> paths_needing_review();
+  std::vector<ReviewHold> paths_needing_review();
 
   // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
   // `status` can show it with its time.

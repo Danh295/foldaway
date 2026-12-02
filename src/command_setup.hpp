@@ -7,6 +7,7 @@
 #include "database.hpp"
 #include "filesystem.hpp"
 #include "lock.hpp"
+#include "planner.hpp"
 
 namespace foldaway {
 
@@ -31,5 +32,10 @@ bool open_command_database(const std::filesystem::path& home, IfNoDatabase if_mi
 // Sets needs_review when it flagged a Move as needing review.
 bool recover_first(Filesystem& filesystem, Database& database, const std::filesystem::path& home, std::ostream& out,
                    std::ostream& err, bool& needs_review);
+
+// Tells the Planner every path of a needs-review Move not yet resolved, so a file there is left alone as "needs
+// review" until a person resolves it. Called after recovery, so a Move it just flagged is held in the same Run.
+// Throws DatabaseError if the record cannot be read.
+void hold_files_needing_review(Database& database, Planner& planner);
 
 }  // namespace foldaway

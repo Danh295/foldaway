@@ -52,6 +52,9 @@ enum class SkipReason {
   // The destination is, by another spelling or a link, one of the other Source folders, which `rules check` refuses
   // when it is spelled the same.
   destination_is_source,
+  // The file is at a path of a Move whose outcome is unknown (needs review, not yet resolved): it may be that very
+  // file, so nothing is done with it until a person looks (`review resolve`). detail says how to resolve it.
+  needs_review,
 };
 
 // How far a Plan goes for each file.
@@ -144,6 +147,11 @@ class Planner {
   // its journal and needs its journal's name free). See at_or_below for how it is compared.
   void reserve_folder(const std::filesystem::path& folder) { reserved_path_ = folder; }
 
+  // A path of a Move that needs review (its original or its destination): any item there is left alone as "needs
+  // review", with detail as the Skip's detail. Compared as a Mac disk compares names (letter case and accents folded,
+  // "." parts dropped), so another spelling of the Source folder does not slip past it.
+  void hold_for_review(const std::filesystem::path& path, std::string detail);
+
   Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;
 
   // The check just before a move: whether the file still has the size, modified time and identity (disk and
@@ -212,6 +220,7 @@ class Planner {
   const Clock& clock_;
   std::chrono::seconds settle_wait_;
   std::filesystem::path reserved_path_;
+  std::map<std::string, std::string> held_;  // folded path -> detail, from hold_for_review
 };
 
 }  // namespace foldaway

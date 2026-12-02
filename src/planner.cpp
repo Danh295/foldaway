@@ -246,6 +246,7 @@ const char* describe(SkipReason reason) {
     case SkipReason::destination_reserved: return "destination is foldaway's own data folder";
     case SkipReason::destination_unchecked: return "destination cannot be checked";
     case SkipReason::destination_is_source: return "destination is a Source folder";
+    case SkipReason::needs_review: return "needs review";
   }
   return "unknown";
 }
@@ -258,6 +259,19 @@ Planner::ExistingFolder Planner::nearest_existing_folder(const std::filesystem::
     if (!at.has_relative_path()) return {at, std::nullopt};
     at = at.parent_path();
   }
+}
+
+namespace {
+// What a held path is remembered under: its names folded as a Mac disk compares them, joined.
+std::string held_key(const std::filesystem::path& path) {
+  std::string key;
+  for (const std::string& part : folded_parts(path)) key += part + "/";
+  return key;
+}
+}  // namespace
+
+void Planner::hold_for_review(const std::filesystem::path& path, std::string detail) {
+  held_.try_emplace(held_key(path), std::move(detail));
 }
 
 bool Planner::still_settled(const Decision& decision) const {
@@ -304,6 +318,15 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
         decision.skip = SkipReason::excluded;
         plan.decisions.push_back(std::move(decision));
         continue;
+      }
+      if (!held_.empty()) {
+        // Before anything else is looked at: this may be the very file whose Move's outcome is unknown.
+        if (const auto held = held_.find(held_key(decision.source)); held != held_.end()) {
+          decision.skip = SkipReason::needs_review;
+          decision.detail = held->second;
+          plan.decisions.push_back(std::move(decision));
+          continue;
+        }
       }
       if (entry.error) {
         // This one entry could not be looked at, so neither its kind nor its size is known: reported and skipped,

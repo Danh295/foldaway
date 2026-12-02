@@ -41,7 +41,7 @@ The step at startup that compares unfinished Moves with where the files really a
 _Avoid_: Reconcile, repair
 
 **Needs review**:
-The state of a Move whose outcome cannot be determined; nothing is changed until a person looks. A person can mark it resolved, which never touches files.
+The state of a Move whose outcome cannot be determined; nothing is changed until a person looks, so a Run leaves alone any file at either of its paths. A person can mark it resolved (`review resolve`), which never touches files and lifts that hold. Resolving an undo's reverse Move makes the Move it was putting back undoable again; resolving a sort Run's Move does not make it undoable, as it was never recorded as moved.
 _Avoid_: Error, conflict
 
 **Settled file**:
@@ -73,7 +73,7 @@ The files already in a Source folder, and idle, when setup first runs. You choos
 _Avoid_: Existing files, legacy files
 
 **Skip reason**:
-The stated reason a file was left alone: still downloading, not idle yet (with the time left), date is in the future (not moved while it is, unless the idle time is 0), file cannot be read, no matching rule, excluded (Finder's own files such as `.DS_Store`, `.localized` and `Icon\r`), name collision unresolved, wrong kind of item, different disk, already in its destination folder, destination is not a folder, destination is foldaway's own data folder, destination cannot be checked (foldaway may not look at the destination folder or inside it, so it cannot tell its disk or which names are taken), destination is a Source folder (another Source folder reached by another spelling or a link), or no permission to read the Source folder. Only the check just before a move can also give: folder changed since planning (the Source or destination folder was replaced, or a destination folder appeared that this Run did not make), or move failed (the system refused the rename, with its words).
+The stated reason a file was left alone: still downloading, not idle yet (with the time left), date is in the future (not moved while it is, unless the idle time is 0), file cannot be read, no matching rule, excluded (Finder's own files such as `.DS_Store`, `.localized` and `Icon\r`), name collision unresolved, wrong kind of item, different disk, already in its destination folder, destination is not a folder, destination is foldaway's own data folder, destination cannot be checked (foldaway may not look at the destination folder or inside it, so it cannot tell its disk or which names are taken), destination is a Source folder (another Source folder reached by another spelling or a link), needs review (the item is at the original or destination path of a needs-review Move not yet resolved, so it may be that Move's file), or no permission to read the Source folder. Only the check just before a move can also give: folder changed since planning (the Source or destination folder was replaced, or a destination folder appeared that this Run did not make), or move failed (the system refused the rename, with its words).
 _Avoid_: Ignore reason
 
 **Search history**:

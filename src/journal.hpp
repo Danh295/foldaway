@@ -90,6 +90,12 @@ struct ReviewMove {
   std::string reversed_state;                // and that Move's state
 };
 
+// A path of a needs-review Move not yet resolved (its original or its destination), which a Run leaves alone.
+struct ReviewHold {
+  std::filesystem::path path;
+  std::int64_t move_id = 0;
+};
+
 // A Move as read back from the Journal, for the Receipt.
 struct MoveRecord {
   std::int64_t id = 0;

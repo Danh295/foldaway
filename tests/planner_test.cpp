@@ -872,3 +872,43 @@ TEST(PlannerSafety, AFolderWhereEveryNameCountsAsTakenEndsTheNameSearch) {
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::name_collision_unresolved);
   EXPECT_FALSE(plan.decisions[0].moves());
 }
+
+TEST(PlannerReview, AFileAtThePathOfAMoveThatNeedsReviewIsLeftAloneAndTakesNoName) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf"), file("b.pdf")}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  Planner planner(disk, clock);
+  planner.hold_for_review("/in/a.pdf", "once you have looked: foldaway review resolve 3");
+
+  const Plan plan = planner.plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 2u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::needs_review);
+  EXPECT_EQ(plan.decisions[0].detail, "once you have looked: foldaway review resolve 3");
+  EXPECT_TRUE(plan.decisions[0].destination.empty());
+  EXPECT_TRUE(plan.decisions[0].rule_name.empty());
+  EXPECT_TRUE(plan.decisions[1].moves());
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/b.pdf"));
+  EXPECT_STREQ(foldaway::describe(SkipReason::needs_review), "needs review");
+}
+
+TEST(PlannerReview, TheHeldPathIsComparedAsAMacDiskComparesNames) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("Report.PDF")}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+  Planner planner(disk, clock);
+  planner.hold_for_review("/IN/./report.pdf", "held");
+
+  const Plan plan = planner.plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::needs_review);
+}

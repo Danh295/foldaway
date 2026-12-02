@@ -520,16 +520,16 @@ void Database::resolve_review(std::int64_t move_id, Time at) {
   expect_one_change(db_, "marking a Move resolved");
 }
 
-std::vector<std::filesystem::path> Database::paths_needing_review() {
+std::vector<ReviewHold> Database::paths_needing_review() {
   Statement rows(db_,
-                 "SELECT original_path, destination_path FROM moves "
+                 "SELECT id, original_path, destination_path FROM moves "
                  "WHERE state = 'needs_review' AND resolved_at IS NULL ORDER BY id");
-  std::vector<std::filesystem::path> paths;
+  std::vector<ReviewHold> holds;
   while (rows.next_row()) {
-    paths.emplace_back(rows.text(0));
-    paths.emplace_back(rows.text(1));
+    holds.push_back({rows.text(1), rows.number(0)});
+    holds.push_back({rows.text(2), rows.number(0)});
   }
-  return paths;
+  return holds;
 }
 
 void Database::record_last_error(const std::string& message, Time at) {
