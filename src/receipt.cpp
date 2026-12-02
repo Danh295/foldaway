@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "paths.hpp"
+#include "printable.hpp"
 
 namespace foldaway {
 namespace {
@@ -38,36 +39,6 @@ void add(std::vector<SkipCount>& counts, std::map<std::string, std::size_t>& ind
     if (!detail.empty()) example += " (" + detail + ")";
     skip.examples.push_back(std::move(example));
   }
-}
-
-// Text from the Journal made safe to print: control characters (a newline, a carriage return as in Finder's
-// "Icon\r", a terminal escape) are shown as \n, \r or \xHH, and a backslash as \\, so one name stays on one line
-// and cannot steer the terminal. What is stored is unchanged.
-std::string printable(const std::string& text) {
-  std::string shown;
-  for (const char c : text) {
-    const auto byte = static_cast<unsigned char>(c);
-    if (c == '\\') {
-      shown += "\\\\";
-    } else if (c == '\n') {
-      shown += "\\n";
-    } else if (c == '\r') {
-      shown += "\\r";
-    } else if (byte < 0x20 || byte == 0x7f) {
-      static constexpr char kHex[] = "0123456789abcdef";
-      shown += "\\x";
-      shown += kHex[byte >> 4];
-      shown += kHex[byte & 0xf];
-    } else {
-      shown += c;
-    }
-  }
-  return shown;
-}
-
-// display_path escapes already.
-std::string printable(const std::filesystem::path& path, const std::filesystem::path& home) {
-  return display_path(path, home);
 }
 
 }  // namespace
@@ -137,12 +108,12 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
 
   for (const Group& g : groups) {
     out << "  Rule \"" << printable(g.rule_name) << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
-        << " to " << printable(g.folder, home) << ":\n";
+        << " to " << display_path(g.folder, home) << ":\n";
     const std::size_t shown = full ? g.moves.size() : std::min(g.moves.size(), kReceiptNamesShown);
     for (std::size_t i = 0; i < shown; ++i) {
       const MoveRecord& m = *g.moves[i];
       if (full) {
-        out << "    " << printable(m.original, home) << " -> " << printable(m.destination, home) << "\n";
+        out << "    " << display_path(m.original, home) << " -> " << display_path(m.destination, home) << "\n";
       } else if (m.original.filename() == m.destination.filename()) {
         out << "    " << printable(m.original.filename().string()) << "\n";
       } else {

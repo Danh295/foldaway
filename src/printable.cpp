@@ -53,6 +53,10 @@ std::string printable(std::string_view text) {
       }
       continue;
     }
+    if (byte == '\\') {
+      out += "\\\\";
+      continue;
+    }
     if (byte < 0x80) {
       out += text[i];
       continue;

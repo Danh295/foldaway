@@ -26,6 +26,9 @@ void set_file_dates(const std::filesystem::path& file, std::chrono::system_clock
 class Sandbox {
  public:
   Sandbox();
+  // A sandbox whose home folder (the root) has this name, inside a fresh temp folder: for a home folder whose path
+  // holds characters that must be escaped when printed.
+  explicit Sandbox(const std::string& home_name);
   ~Sandbox();
   Sandbox(const Sandbox&) = delete;
   Sandbox& operator=(const Sandbox&) = delete;
@@ -60,6 +63,7 @@ class Sandbox {
 
  private:
   std::filesystem::path root_;
+  std::filesystem::path removed_;  // what the destructor removes: root_, or the temp folder holding it
   int settle_seconds_ = 0;
 };
 

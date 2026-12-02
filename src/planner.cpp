@@ -133,8 +133,42 @@ bool at_or_below(const Filesystem& filesystem, const std::filesystem::path& path
   // By spelling as written, then by spelling once every link in either path is followed, so a link to the folder,
   // to a folder inside it, or to a folder above it is caught wherever it sits.
   if (starts_with_parts(folded_parts(path), 0, folded_parts(folder))) return true;
-  return starts_with_parts(folded_parts(filesystem.resolved_path(path)), 0,
-                           folded_parts(filesystem.resolved_path(folder)));
+  if (starts_with_parts(folded_parts(filesystem.resolved_path(path)), 0,
+                        folded_parts(filesystem.resolved_path(folder)))) {
+    return true;
+  }
+  // Then by identity, for a second spelling that is not a link, such as macOS's firmlink
+  // "/System/Volumes/Data/Users/..." for "/Users/...": folder is named by its nearest existing folder (disk and
+  // inode) and the names below it that do not exist yet, and path is at or below it when some existing folder at or
+  // above path is that same folder, with those names next below it.
+  std::vector<std::string> folder_missing;  // folded, nearest the anchor first
+  std::filesystem::path anchor = folder.lexically_normal();
+  std::optional<FolderIdentity> anchor_id;
+  while (true) {
+    if (anchor.has_filename() || !anchor.has_relative_path()) {
+      anchor_id = filesystem.folder_identity(anchor);
+      if (anchor_id || !anchor.has_relative_path()) break;
+      folder_missing.insert(folder_missing.begin(), fold_name(anchor.filename().string()));
+    }
+    anchor = anchor.parent_path();  // also drops a trailing "/"
+  }
+  if (!anchor_id) return false;
+  const std::vector<std::string> path_parts = folded_parts(path);
+  // Every existing folder at or above path, from path up, compared with the anchor.
+  std::filesystem::path above = path.lexically_normal();
+  std::size_t below_count = 0;  // how many of path's names lie below `above`
+  while (true) {
+    if (above.has_filename() || !above.has_relative_path()) {
+      if (filesystem.folder_identity(above) == anchor_id &&
+          starts_with_parts(path_parts, path_parts.size() - below_count, folder_missing)) {
+        return true;
+      }
+      if (!above.has_relative_path()) break;
+      ++below_count;
+    }
+    above = above.parent_path();
+  }
+  return false;
 }
 
 // As in the RuleEngine, a leading dot starts a hidden name and a trailing dot ends one, so neither is an extension.

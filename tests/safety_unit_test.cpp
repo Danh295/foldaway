@@ -24,6 +24,12 @@ TEST(Printable, ControlCharactersAreEscaped) {
   EXPECT_EQ(printable("delete\x7F"), "delete\\x7f");
 }
 
+TEST(Printable, ABackslashIsDoubledSoItCannotPassForAnEscape) {
+  EXPECT_EQ(printable("a\\nb"), "a\\\\nb");
+  EXPECT_NE(printable("a\\nb"), printable("a\nb"));
+  EXPECT_EQ(printable("\\x07"), "\\\\x07");
+}
+
 TEST(Printable, ControlsWrittenAsSeveralBytesAreEscaped) {
   EXPECT_EQ(printable("invoice\xE2\x80\xAE" "fdp.exe"), "invoice\\u{202e}fdp.exe");  // right-to-left override
   EXPECT_EQ(printable("a\xE2\x81\xA6" "b"), "a\\u{2066}b");                         // left-to-right isolate

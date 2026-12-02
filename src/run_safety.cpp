@@ -4,6 +4,7 @@
 #include <cerrno>
 
 #include "paths.hpp"
+#include "printable.hpp"
 
 namespace foldaway {
 
@@ -29,7 +30,7 @@ bool record_last_error(Database& database, const Plan& plan, const std::filesyst
   try {
     database.record_last_error(message, at);
   } catch (const DatabaseError& e) {
-    err << "foldaway: could not save the last error: " << e.what() << "\n";
+    err << "foldaway: could not save the last error: " << printable(e.what()) << "\n";
     return false;
   }
   return true;

@@ -53,22 +53,24 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
   const bool missing = std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found;
   if (missing && if_missing == IfMissing::refuse) {
     // Files are moved only by Rules the user has a file for, never by defaults they have not seen.
-    err << "No rules file yet at " << path.string()
+    err << "No rules file yet at " << printable(path.string())
         << ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what "
            "it would move.\n";
     return std::nullopt;
   }
   if (missing && if_missing == IfMissing::use_default_in_memory) {
     // A notice about the setup, not part of the result, so on stderr: stdout holds only the Plan or the list.
-    err << "No rules file yet at " << path.string()
+    err << "No rules file yet at " << printable(path.string())
         << "; using the default Rules. Run \"foldaway rules check\" to create it.\n";
     loaded = load_rules_text(default_rules_text(), "default rules", home);
   } else {
     if (if_missing == IfMissing::create_default) {
       try {
-        if (ensure_default_rules_file(path)) out << "Created a default rules file at " << path.string() << "\n";
+        if (ensure_default_rules_file(path)) {
+          out << "Created a default rules file at " << printable(path.string()) << "\n";
+        }
       } catch (const std::system_error& e) {
-        err << e.what() << "\n";
+        err << printable(e.what()) << "\n";
         return std::nullopt;
       }
     }
@@ -82,8 +84,8 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
     for (const Rule& rule : loaded.file.rules) {
       if (rule.destination.empty() || !at_or_below(filesystem, rule.destination, data)) continue;
       loaded.problems.push_back({rule.destination_line, rule.name,
-                                 "the destination \"" + display_path(rule.destination, home) +
-                                     "\" is in foldaway's own data folder (" + display_path(data, home) +
+                                 "the destination \"" + tilde_path(rule.destination, home) +
+                                     "\" is in foldaway's own data folder (" + tilde_path(data, home) +
                                      "), where nothing may be moved"});
     }
     std::stable_sort(loaded.problems.begin(), loaded.problems.end(),
@@ -91,13 +93,13 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
   }
   if (!loaded.ok()) {
     for (const Problem& p : loaded.problems) {
-      err << path.string();
+      err << printable(path.string());
       if (p.line > 0) err << ":" << p.line;
       err << ": ";
       if (!p.rule_name.empty()) err << "Rule \"" << printable(p.rule_name) << "\": ";
       err << printable(p.message) << "\n";
     }
-    err << count(loaded.problems.size(), "problem", "problems") << " found in " << path.string() << "\n";
+    err << count(loaded.problems.size(), "problem", "problems") << " found in " << printable(path.string()) << "\n";
     return std::nullopt;
   }
   return loaded;
@@ -107,7 +109,7 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
 int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
   if (!loaded) return 1;
-  out << "Rules file " << rules_file_path(home).string() << " is valid: "
+  out << "Rules file " << printable(rules_file_path(home).string()) << " is valid: "
       << count(loaded->file.rules.size(), "Rule", "Rules") << "\n";
   for (const auto& source : loaded->file.sources) out << "Source folder: " << printable(source.string()) << "\n";
   return 0;
@@ -224,7 +226,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   try {
     lock = Lock::try_take(lock_file_path(home));
   } catch (const std::system_error& e) {
-    err << e.what() << "\n";
+    err << printable(e.what()) << "\n";
     return 1;
   }
   if (!lock) {
@@ -244,7 +246,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   try {
     database.emplace(database_file_path(home));
   } catch (const DatabaseError& e) {
-    err << "foldaway: " << e.what() << "\n";
+    err << "foldaway: " << printable(e.what()) << "\n";
     return 1;
   }
   Planner planner(filesystem, clock, settle_wait());
@@ -255,7 +257,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
     outcome = Mover(filesystem, clock, planner, *database).carry_out(plan, loaded->file);
   } catch (const DatabaseError& e) {
     // Only the intent record can fail this way, before any file is touched.
-    err << "foldaway: " << e.what() << "; nothing was moved.\n";
+    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     return 1;
   }
   const bool last_error_saved = record_last_error(*database, plan, home, clock.now(), err);
@@ -294,7 +296,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   point_to_receipt(outcome, out);
   report_source_problems(plan, home, err);
   if (!outcome.database_error.empty()) {
-    err << "foldaway: stopped because the record could not be saved: " << outcome.database_error
+    err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
         << ". The files listed above as moved did move; the rest were not touched.\n";
   }
   // Last, and best effort: it never changes the outcome. The Lock is let go first, since every Move is recorded and
@@ -313,7 +315,7 @@ int log(const std::filesystem::path& home, bool full, std::ostream& out, std::os
       runs = database->runs_newest_first();
     }
   } catch (const DatabaseError& e) {
-    err << "foldaway: " << e.what() << "\n";
+    err << "foldaway: " << printable(e.what()) << "\n";
     return 1;
   }
   if (runs.empty()) {
@@ -328,7 +330,8 @@ int log(const std::filesystem::path& home, bool full, std::ostream& out, std::os
 }
 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
-// so they are not listed. Reads only.
+// so they are not listed. Reads only. The list is for people, not scripts: paths are shortened with "~" and escaped
+// (see printable), so a line is not a path a script can use as it is.
 int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
   if (!loaded) return 1;

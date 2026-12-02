@@ -479,3 +479,136 @@ name = "bad\u001b[2Jname"
   EXPECT_TRUE(contains(result.err, "Rule \"bad\\x1b[2Jname\"")) << result.err;
   EXPECT_FALSE(contains(result.err, "\x1b")) << result.err;
 }
+
+// One way of escaping for every printed name and path: run, the dry run, unsorted, log and rules check.
+TEST(Escaping, ABackslashInANameIsDoubledSoItDiffersFromALineBreak) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "a\\nb.pdf");  // a backslash and an n
+  touch(sandbox.downloads() / "a\nb.pdf");   // a real line break
+  touch(sandbox.downloads() / "c\\d.zzz");
+
+  auto dry = sandbox.run({"run", "--dry-run"});
+  auto unsorted = sandbox.run({"unsorted"});
+  auto real = sandbox.run({"run"});
+  auto log = sandbox.run({"log", "--full"});
+
+  for (const std::string& out : {dry.out, real.out}) {
+    EXPECT_TRUE(contains(out, "  a\\\\nb.pdf -> ~/Sorted/PDFs/a\\\\nb.pdf")) << out;
+    EXPECT_TRUE(contains(out, "  a\\nb.pdf -> ~/Sorted/PDFs/a\\nb.pdf")) << out;
+    EXPECT_TRUE(contains(out, "  c\\\\d.zzz: left alone, no matching rule")) << out;
+  }
+  EXPECT_TRUE(contains(unsorted.out, "~/Downloads/c\\\\d.zzz\n")) << unsorted.out;
+  EXPECT_TRUE(contains(log.out, "~/Downloads/a\\\\nb.pdf -> ~/Sorted/PDFs/a\\\\nb.pdf\n")) << log.out;
+  EXPECT_TRUE(contains(log.out, "~/Downloads/a\\nb.pdf -> ~/Sorted/PDFs/a\\nb.pdf\n")) << log.out;
+  EXPECT_TRUE(contains(log.out, "no matching rule: 1 (c\\\\d.zzz)")) << log.out;
+}
+
+TEST(Escaping, LogAndUnsortedEscapeDirectionAndC1Characters) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "invoice\xE2\x80\xAE" "fdp.pdf");  // right-to-left override
+  touch(sandbox.downloads() / "csi\xC2\x9B" "2J.zzz");           // a C1 control
+
+  auto unsorted = sandbox.run({"unsorted"});
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  auto log = sandbox.run({"log"});
+  auto full = sandbox.run({"log", "--full"});
+
+  EXPECT_TRUE(contains(unsorted.out, "~/Downloads/csi\\u{9b}2J.zzz\n")) << unsorted.out;
+  EXPECT_TRUE(contains(log.out, "    invoice\\u{202e}fdp.pdf\n")) << log.out;
+  EXPECT_TRUE(contains(log.out, "(csi\\u{9b}2J.zzz)")) << log.out;
+  EXPECT_TRUE(contains(full.out, "~/Sorted/PDFs/invoice\\u{202e}fdp.pdf\n")) << full.out;
+  EXPECT_FALSE(contains(unsorted.out + log.out + full.out, "\xE2\x80\xAE")) << full.out;
+  EXPECT_FALSE(contains(unsorted.out + log.out + full.out, "\xC2\x9B")) << full.out;
+}
+
+TEST(Escaping, TheRulesFilePathAndDatabaseErrorsAreEscaped) {
+  harness::Sandbox sandbox("home\x1b[2Jname");
+
+  auto created = sandbox.run({"rules", "check"});
+  auto valid = sandbox.run({"rules", "check"});
+  sandbox.write_rules("[[rule]]\nname = \"Broken\"\n");
+  auto broken = sandbox.run({"rules", "check"});
+  auto dry = sandbox.run({"run", "--dry-run"});
+  fs::remove(sandbox.rules_path());
+  auto missing = sandbox.run({"run", "--dry-run"});
+  sandbox.write_rules(kPdfRules);
+  fs::create_directories(sandbox.database_path());  // a folder where the database should be
+  auto run = sandbox.run({"run"});
+
+  EXPECT_TRUE(contains(created.out, "Created a default rules file at ")) << created.out;
+  EXPECT_TRUE(contains(valid.out, "Rules file ")) << valid.out;
+  EXPECT_TRUE(contains(broken.err, "problem")) << broken.err;
+  EXPECT_TRUE(contains(missing.err, "No rules file yet at ")) << missing.err;
+  EXPECT_TRUE(contains(run.err, "cannot open the database at ")) << run.err;
+  for (const harness::Result* r : {&created, &valid, &broken, &dry, &missing, &run}) {
+    EXPECT_FALSE(contains(r->out + r->err, "\x1b")) << r->out << r->err;
+  }
+  EXPECT_TRUE(contains(created.out, "home\\x1b[2Jname")) << created.out;
+  EXPECT_TRUE(contains(valid.out, "home\\x1b[2Jname")) << valid.out;
+  EXPECT_TRUE(contains(broken.err, "home\\x1b[2Jname")) << broken.err;
+  EXPECT_TRUE(contains(missing.err, "home\\x1b[2Jname")) << missing.err;
+  EXPECT_TRUE(contains(run.err, "home\\x1b[2Jname")) << run.err;
+}
+
+TEST(RulesCheckSafety, ADataFolderProblemEscapesThePathOnce) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"([[rule]]
+name = "Inside"
+destination = "~/Library/Application Support/Foldaway/a\\b"
+extensions = ["pdf"]
+)");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "the destination \"~/Library/Application Support/Foldaway/a\\\\b\" is in")) << result.err;
+}
+
+// The data volume's firmlink: "/System/Volumes/Data/private/var/..." is the same folder as "/private/var/...", but
+// not by a symbolic link, so only the folder's identity shows it.
+fs::path through_data_firmlink(const fs::path& path) { return fs::path("/System/Volumes/Data") / path.relative_path(); }
+
+TEST(RulesCheckSafety, ADestinationSpelledThroughTheDataFirmlinkIsRejected) {
+  harness::Sandbox sandbox;
+  if (!fs::exists(through_data_firmlink(sandbox.root()))) GTEST_SKIP() << "no data volume firmlink here";
+  fs::create_directories(sandbox.data_folder());
+  sandbox.write_rules("[[rule]]\nname = \"Firm\"\ndestination = \"" +
+                      (through_data_firmlink(sandbox.data_folder()) / "inbox").string() +
+                      "\"\nextensions = [\"pdf\"]\n");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "Rule \"Firm\": the destination")) << result.err;
+  EXPECT_TRUE(contains(result.err, "is in foldaway's own data folder")) << result.err;
+}
+
+TEST(RulesCheckSafety, ADestinationSpelledThroughTheDataFirmlinkIsRejectedBeforeTheDataFolderExists) {
+  harness::Sandbox sandbox;
+  if (!fs::exists(through_data_firmlink(sandbox.root()))) GTEST_SKIP() << "no data volume firmlink here";
+  sandbox.write_rules("[[rule]]\nname = \"Firm\"\ndestination = \"" +
+                      through_data_firmlink(sandbox.data_folder()).string() + "\"\nextensions = [\"pdf\"]\n");
+
+  auto result = sandbox.run({"rules", "check"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "is in foldaway's own data folder")) << result.err;
+}
+
+TEST(RunSafety, ADestinationSpelledThroughTheDataFirmlinkMovesNothing) {
+  harness::Sandbox sandbox;
+  if (!fs::exists(through_data_firmlink(sandbox.root()))) GTEST_SKIP() << "no data volume firmlink here";
+  sandbox.write_rules("[[rule]]\nname = \"Firm\"\ndestination = \"" +
+                      (through_data_firmlink(sandbox.data_folder()) / "inbox").string() +
+                      "\"\nextensions = [\"pdf\"]\n");
+  touch(sandbox.downloads() / "report.pdf", "precious");
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_TRUE(contains(result.out, "report.pdf: left alone, destination is foldaway's own data folder (Rule \"Firm\")"))
+      << result.out;
+  EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
+  EXPECT_FALSE(fs::exists(sandbox.data_folder() / "inbox"));
+}

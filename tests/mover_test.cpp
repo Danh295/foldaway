@@ -518,3 +518,22 @@ TEST(MoverSafety, ADestinationThatBecameAnotherSourceFolderIsRefusedJustBeforeTh
   EXPECT_EQ(outcome.moves[0].skip, SkipReason::destination_is_source);
   EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "a.pdf"));
 }
+
+TEST(Mover, ADestinationSpelledThroughTheDataFirmlinkIsRefusedJustBeforeTheMove) {
+  World world;
+  const fs::path firm = fs::path("/System/Volumes/Data") / world.sandbox.data_folder().relative_path();
+  if (!fs::exists(firm)) GTEST_SKIP() << "no data volume firmlink here";
+  world.rules.rules[0].destination = firm / "inbox";
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  ASSERT_TRUE(plan.decisions.at(0).moves());
+
+  // Reserved only after planning, so the refusal is the Mover's own check.
+  world.planner.reserve_folder(world.sandbox.data_folder());
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, SkipReason::destination_reserved);
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_FALSE(fs::exists(world.sandbox.data_folder() / "inbox"));
+}
