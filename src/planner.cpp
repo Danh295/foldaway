@@ -89,9 +89,8 @@ std::string lowercase(std::string text) {
   return text;
 }
 
-// A name folded the way a case-insensitive Mac disk compares names: accents written as one letter or as a letter
-// plus a combining mark are made the same (Unicode decomposed form), then letter case is folded for every
-// alphabet, not just A-Z. Text that is not valid UTF-8 falls back to A-Z lowercasing.
+}  // namespace
+
 std::string fold_name(const std::string& text) {
   CFStringRef original =
       CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(text.data()),
@@ -111,6 +110,8 @@ std::string fold_name(const std::string& text) {
   CFRelease(folded);
   return out;
 }
+
+namespace {
 
 // A path's names from the top, folded as a Mac disk compares them, without "." parts or a trailing "/".
 std::vector<std::string> folded_parts(const std::filesystem::path& path) {

@@ -37,6 +37,7 @@
 #include "status_command.hpp"
 #include "fix_command.hpp"
 #include "learned_rules.hpp"
+#include "why_command.hpp"
 #include "version.hpp"
 
 namespace foldaway {
@@ -175,29 +176,35 @@ void leave_out_own_data_folder(RulesFile& rules, const std::filesystem::path& ho
   });
 }
 
+// The Plan a Run would make now, for the commands that only look (the dry run and `why`): the same Rules (the
+// enabled Learned rules after the hand-written ones), the same holds for Moves that need review, and the same reserved
+// data folder. Never makes a database, takes no Lock and runs no recovery. A database that cannot be read does not
+// stop it: the Plan is made without the holds and the Learned rules, with a warning naming who (as in "the dry run").
+Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Filesystem& filesystem, const Clock& clock,
+                  const std::string& who, std::ostream& err) {
+  leave_out_own_data_folder(rules, home, filesystem, err);
+  Planner planner(filesystem, clock, settle_wait());
+  planner.reserve_folder(data_folder(home));
+  try {
+    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
+      hold_files_needing_review(*database, planner);
+      append_learned_rules(*database, rules);
+    }
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << printable(e.what()) << "; " << who
+        << " cannot tell which files a Move needing review holds back, so it may show them moving, "
+           "and it leaves out any Learned rules.\n";
+  }
+  return planner.plan(rules);
+}
+
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
 int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  leave_out_own_data_folder(loaded->file, home, filesystem, err);
-  Planner planner(filesystem, clock, settle_wait());
-  planner.reserve_folder(data_folder(home));
-  // The files a real Run would leave alone because a Move of theirs needs review. Never makes a database. A database
-  // that cannot be read does not stop the preview: it is printed without those holds, with a warning.
-  // The Learned rules come from there too, after the hand-written Rules.
-  try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      hold_files_needing_review(*database, planner);
-      append_learned_rules(*database, loaded->file);
-    }
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what())
-        << "; the dry run cannot tell which files a Move needing review holds back, so it may show them moving, "
-           "and it leaves out any Learned rules.\n";
-  }
-  const Plan plan = planner.plan(loaded->file);
+  const Plan plan = preview_plan(home, loaded->file, filesystem, clock, "the dry run", err);
 
   out << "Dry run: nothing is moved and nothing is recorded.\n";
   std::size_t moving = 0;
@@ -484,6 +491,22 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     RealFilesystem filesystem;
     leave_out_own_data_folder(loaded->file, home, filesystem, err);
     status = fix_command(home, loaded->file, fix_file, std::cin, out, err);
+  });
+
+  std::string why_target;
+  CLI::App* why = app.add_subcommand("why", "Say which Rule moved a file, or why it was left alone");
+  why->add_option("file", why_target, "A path, or just a file name, current or from before foldaway moved it")
+      ->required();
+  why->callback([&] {
+    std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
+    if (!loaded) {
+      status = 1;
+      return;
+    }
+    RealFilesystem filesystem;
+    SystemClock clock;
+    const Plan plan = preview_plan(home, loaded->file, filesystem, clock, "\"foldaway why\"", err);
+    status = why_command(home, plan, loaded->file, why_target, out, err);
   });
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "
