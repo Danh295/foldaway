@@ -11,3 +11,5 @@
 - [ ] Read-only commands (`log`, `status`, `unsorted`) work while a Run is going.
 - [ ] Tests cover a fresh install, after a good Run, after a denied permission and with a needs-review Move.
 - [ ] From the ticket 09 review (user decided): scheduled-run failures that save no last error today (an unreadable rules file, a database error mid-run) are saved as the last error, by opening the database before reading the rules file, so `status` can say why the timer did nothing.
+- [ ] From the ticket 09 review (user decided): the last error is cleared after a run that reads every Source folder, so it does not go stale; it is stored already escaped, one line per Source folder, and printed as it is.
+- [ ] From the ticket 09 review (user decided): `status` shows failed and needs-review Moves from the moves record (a scheduled run exits 0 on a failed move and saves no last error for it).

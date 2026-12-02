@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 Journaled move
 
-**Status:** ready-for-agent
+**Status:** done (denied-permission hand check moved to ticket 16)
 
 - [x] A denied permission (EPERM) on a Source folder is recorded as the last error with its time, moves nothing, and is never reported as an empty folder.
   - Note: the record is a new `last_error` table (migration 2, one row, a later error replaces it), written only by a real `run`, never by a dry run. EACCES (Unix permissions) and EPERM (a reset or denied macOS grant) are both recorded; EPERM's message adds the try-this text from ADR 0006. A denied folder gets no "Source folder" heading, while an empty one is shown as "(empty)". Other readable Source folders are still tidied (per folder, not global). Clearing the last error after a good run is left to ticket 12 (`status`).
@@ -52,3 +52,7 @@
 ## Outcome (2026-12-01)
 
 Ticket 07 merged in (the last error became database migration 3, after 07's skip counts). Follow-ups done test-first: one shared `printable` (backslash doubled, C1, direction and separator characters) for every printed name, path and error; the data-folder check compares folder identity, catching the `/System/Volumes/Data` firmlink in the Planner, the Mover and `rules check`. 233/233 tests pass with sanitizers. /code-review medium: a denied Source folder is now still reported (and saved as the last error if the database takes it) when the intent record cannot be written. Left for the user: clearing the last error after a good run (ticket 12), and whether a scheduled run's failed Moves should also be saved as the last error (today they are only in the Moves record). The hand check with a reset grant (above) is still open.
+
+## Orchestrator note (2026-12-01)
+
+Merged into local main with ticket 07's changes, 233/233 tests pass with sanitizers on a clean build. /code-review medium replaced Codex (subscription expired). User decisions from the last review: the stale last error is cleared by ticket 12, and `status` reads failed moves from the moves record (scheduled runs still exit 0 on a failed move).
