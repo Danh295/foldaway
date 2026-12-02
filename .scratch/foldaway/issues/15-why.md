@@ -4,7 +4,7 @@
 
 **Blocked by:** 07 Receipt and `log`, 14 `fix` and Learned rules
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] For a moved file: the rule, the Run and when, using the current or the original name.
   - Note: `src/why_command.*`. History comes from `Database::runs_newest_first` (no new SQL, no migration). A target holding a "/" is a path ("~/" expanded, relative from the working directory); otherwise a bare name. Names compare as a Mac disk does (`fold_name`, now public in `planner.hpp`); paths compare with the folder above's links followed.
@@ -16,3 +16,7 @@
   - Note: `tests/why_test.cpp` (16 tests) also covers the original name, a bare name, a fix chain (also after a fix whose outcome was unknown), an undone Move, a database it cannot read, needs review, in the Backlog, an unknown file, no database made, the Lock held, and an escaped name.
 - [x] From the ticket 14 review (user decided): a Learned rule whose destination folder has become unusable is skipped silently by `run`; `why` explains that skip for a file the Learned rule would have moved.
   - Note: `run` already did this: no warning, no last error, exit 0. Its output and Receipt still list the file as left alone with the Skip reason and the Learned rule's name, like any other Skip. The test pins that. For a Learned rule whose Skip reason says the destination cannot be used (not a folder, different disk, cannot be checked, foldaway's data folder, a Source folder, already in its destination), `why` names the Learned rule and its folder, and prints `foldaway rules learned off N`.
+
+## Outcome (2026-12-02)
+
+Merged into local main with tickets 13 and 14, 402/402 tests pass with sanitizers on a clean build. /code-review medium ran twice (Codex retired). `why` and the dry run share one preview Plan (Learned rules, needs-review holds, Backlog cutoff, reserved data folder). User decisions: a Learned rule with an unusable folder stays listed as "destination is not a folder" in `run` and the Receipt (no warning, exit 0), and `why` names it with `foldaway rules learned off N`; `why` keeps the readiness wait so it says exactly what `run` would decide.
