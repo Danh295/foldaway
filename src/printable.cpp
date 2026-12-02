@@ -30,11 +30,16 @@ void escape_code_point(std::string& out, std::uint32_t code_point) {
 // Characters written as more than one byte that still steer a terminal or change how a name reads: the C1 controls
 // (U+0080 to U+009F, which some terminals obey like ESC), the bidirectional controls and marks (U+202A to U+202E,
 // U+2066 to U+2069, U+200E, U+200F and U+061C, which can make "invoice\u{202e}fdp.exe" show as "invoiceexe.pdf"),
-// and the line and paragraph separators (U+2028, U+2029, which some terminals show as a line break).
+// the line and paragraph separators (U+2028, U+2029, which some terminals show as a line break), and the invisible
+// characters that hide text or make two names look alike: the zero-width space, joiners and word joiner (U+200B to
+// U+200D, U+2060), the zero-width no-break space (U+FEFF), the deprecated format characters (U+206A to U+206F) and the
+// tag characters (U+E0000 to U+E007F).
 bool is_wide_control(std::uint32_t code_point) {
   return (code_point >= 0x80 && code_point <= 0x9F) || (code_point >= 0x202A && code_point <= 0x202E) ||
          (code_point >= 0x2066 && code_point <= 0x2069) || code_point == 0x200E || code_point == 0x200F ||
-         code_point == 0x061C || code_point == 0x2028 || code_point == 0x2029;
+         code_point == 0x061C || code_point == 0x2028 || code_point == 0x2029 ||
+         (code_point >= 0x200B && code_point <= 0x200D) || code_point == 0x2060 || code_point == 0xFEFF ||
+         (code_point >= 0x206A && code_point <= 0x206F) || (code_point >= 0xE0000 && code_point <= 0xE007F);
 }
 
 }  // namespace
@@ -61,11 +66,11 @@ std::string printable(std::string_view text) {
       out += text[i];
       continue;
     }
-    // A UTF-8 sequence of two or three bytes (the only lengths the controls above use) is decoded to see whether it
-    // is one of them; anything else, valid or not, is kept byte for byte.
-    const std::size_t length = (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : 1;
+    // A UTF-8 sequence of two, three or four bytes is decoded to see whether it is one of the characters above;
+    // anything else, valid or not, is kept byte for byte.
+    const std::size_t length = (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : (byte & 0xF8) == 0xF0 ? 4 : 1;
     if (length > 1 && i + length <= text.size()) {
-      std::uint32_t code_point = byte & (length == 2 ? 0x1F : 0x0F);
+      std::uint32_t code_point = byte & (length == 2 ? 0x1F : length == 3 ? 0x0F : 0x07);
       bool valid = true;
       for (std::size_t k = 1; k < length; ++k) {
         const auto next = static_cast<unsigned char>(text[i + k]);

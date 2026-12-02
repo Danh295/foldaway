@@ -46,6 +46,26 @@ TEST(Printable, DirectionMarksAndLineSeparatorsAreEscaped) {
   EXPECT_EQ(printable("a\xE2\x80\xA9" "b"), "a\\u{2029}b");  // paragraph separator
 }
 
+// Ticket 12: invisible characters that hide text or make two names look the same.
+TEST(Printable, EscapesInvisibleCharacters) {
+  EXPECT_EQ(printable("a\xE2\x80\x8B" "b"), "a\\u{200b}b");  // zero width space
+  EXPECT_EQ(printable("a\xE2\x80\x8C" "b"), "a\\u{200c}b");  // zero width non-joiner
+  EXPECT_EQ(printable("a\xE2\x80\x8D" "b"), "a\\u{200d}b");  // zero width joiner
+  EXPECT_EQ(printable("a\xE2\x81\xA0" "b"), "a\\u{2060}b");  // word joiner
+  EXPECT_EQ(printable("a\xEF\xBB\xBF" "b"), "a\\u{feff}b");  // zero width no-break space (byte order mark)
+  EXPECT_EQ(printable("a\xE2\x81\xAA" "b"), "a\\u{206a}b");  // first of the deprecated format characters
+  EXPECT_EQ(printable("a\xE2\x81\xAF" "b"), "a\\u{206f}b");  // last of them
+  EXPECT_EQ(printable("a\xE2\x80\x8A" "b"), "a\xE2\x80\x8A" "b");  // hair space, a visible space, is kept
+}
+
+TEST(Printable, EscapesTagCharacters) {
+  EXPECT_EQ(printable("a\xF3\xA0\x80\x80" "b"), "a\\u{e0000}b");  // U+E0000
+  EXPECT_EQ(printable("a\xF3\xA0\x81\x81" "b"), "a\\u{e0041}b");  // tag latin capital A
+  EXPECT_EQ(printable("a\xF3\xA0\x81\xBF" "b"), "a\\u{e007f}b");  // cancel tag
+  EXPECT_EQ(printable("\xF0\x9F\x98\x80"), "\xF0\x9F\x98\x80");   // an emoji (four bytes too) is kept
+  EXPECT_EQ(printable("cut\xF3\xA0\x81"), "cut\xF3\xA0\x81");     // a broken sequence is kept
+}
+
 TEST(SourceProblemMessage, ADeniedFolderSaysWhatToTry) {
   const foldaway::SourceProblem problem{"/home/Downloads", std::error_code(EPERM, std::generic_category())};
 
