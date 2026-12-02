@@ -8,8 +8,8 @@
 
 namespace foldaway {
 
-std::string source_problem_message(const SourceProblem& problem, const std::filesystem::path& home) {
-  std::string message = "Source folder " + display_path(problem.folder, home) + " cannot be read: " +
+std::string source_problem_text(const SourceProblem& problem, const std::filesystem::path& home) {
+  std::string message = "Source folder " + tilde_path(problem.folder, home) + " cannot be read: " +
                         problem.error.message();
   if (problem.error == std::error_code(EPERM, std::generic_category())) {
     message +=
@@ -19,16 +19,24 @@ std::string source_problem_message(const SourceProblem& problem, const std::file
   return message;
 }
 
-bool record_last_error(Database& database, const Plan& plan, const std::filesystem::path& home, Database::Time at,
+std::string source_problem_message(const SourceProblem& problem, const std::filesystem::path& home) {
+  return printable(source_problem_text(problem, home));
+}
+
+std::vector<std::string> source_problem_lines(const Plan& plan, const std::filesystem::path& home) {
+  std::vector<std::string> lines;
+  for (const SourceProblem& problem : plan.problems) lines.push_back(source_problem_text(problem, home));
+  return lines;
+}
+
+bool update_last_error(Database& database, const std::vector<std::string>& lines, Database::Time at,
                        std::ostream& err) {
-  if (plan.problems.empty()) return true;
-  std::string message;
-  for (const SourceProblem& problem : plan.problems) {
-    if (!message.empty()) message += "\n";
-    message += source_problem_message(problem, home);
-  }
   try {
-    database.record_last_error(message, at);
+    if (lines.empty()) {
+      database.clear_last_error();
+    } else {
+      database.record_last_error(lines, at);
+    }
   } catch (const DatabaseError& e) {
     err << "foldaway: could not save the last error: " << printable(e.what()) << "\n";
     return false;

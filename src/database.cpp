@@ -532,11 +532,84 @@ std::vector<ReviewHold> Database::paths_needing_review() {
   return holds;
 }
 
-void Database::record_last_error(const std::string& message, Time at) {
+// The lines of the last error are kept in its one message, apart by a NUL character: one cannot be part of a path or
+// of the system's error words, so a line holding a line break stays one line.
+constexpr char kLineSeparator = '\0';
+
+void Database::record_last_error(const std::vector<std::string>& lines, Time at) {
+  std::string message;
+  for (std::size_t i = 0; i < lines.size(); ++i) {
+    if (i > 0) message += kLineSeparator;
+    message += lines[i];
+  }
   Statement(db_, "INSERT OR REPLACE INTO last_error (id, message, at) VALUES (1, ?, ?)")
-      .bind(1, message)
+      .bind(1, std::string_view(message))
       .bind(2, microseconds(at))
       .run();
+}
+
+void Database::clear_last_error() {
+  // Looked for first, so a Run with nothing to record writes nothing.
+  if (Statement(db_, "SELECT count(*) FROM last_error").one_number() == 0) return;
+  Statement(db_, "DELETE FROM last_error").run();
+}
+
+Database::StatusRecord Database::status() {
+  if (sqlite3_exec(db_, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
+    throw DatabaseError(std::string("database read failed: ") + sqlite3_errmsg(db_));
+  }
+  struct EndRead {
+    sqlite3* db;
+    ~EndRead() { sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr); }
+  } end{db_};
+
+  StatusRecord status;
+  Statement run(db_,
+                "SELECT id, kind, state, started_at, "
+                "(SELECT count(*) FROM moves WHERE run_id = runs.id AND state IN ('done', 'undone')), "
+                "(SELECT count(*) FROM moves WHERE run_id = runs.id AND state = 'undone') FROM runs WHERE EXISTS "
+                "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state IN ('done', 'undone')) "
+                "ORDER BY id DESC LIMIT 1");
+  if (run.next_row()) {
+    StatusRecord::LastRun last;
+    last.id = run.number(0);
+    last.kind = run.text(1);
+    last.state = run.text(2);
+    last.started_at = Time(std::chrono::microseconds(run.number(3)));
+    last.moved = run.number(4);
+    last.undone = run.number(5);
+    Statement failed(db_,
+                     "SELECT id, original_path, destination_path, rule_name, coalesce(reason, '') FROM moves "
+                     "WHERE run_id = ? AND state = 'failed' ORDER BY id");
+    failed.bind(1, last.id);
+    while (failed.next_row()) {
+      last.failed.push_back({failed.number(0), failed.text(1), failed.text(2), failed.text(3), "failed",
+                             failed.text(4), std::nullopt, false});
+    }
+    status.last_run = std::move(last);
+  }
+  Statement review(db_,
+                   "SELECT id, original_path, destination_path, rule_name, coalesce(reason, '') FROM moves "
+                   "WHERE state = 'needs_review' AND resolved_at IS NULL ORDER BY id");
+  while (review.next_row()) {
+    status.needs_review.push_back({review.number(0), review.text(1), review.text(2), review.text(3),
+                                   "needs_review", review.text(4), std::nullopt, false});
+  }
+  Statement error(db_, "SELECT message, at FROM last_error WHERE id = 1");
+  if (error.next_row()) {
+    LastError last;
+    const std::string message = error.text(0);
+    std::size_t start = 0;
+    while (true) {
+      const std::size_t end = message.find(kLineSeparator, start);
+      last.lines.push_back(message.substr(start, end == std::string::npos ? std::string::npos : end - start));
+      if (end == std::string::npos) break;
+      start = end + 1;
+    }
+    last.at = Time(std::chrono::microseconds(error.number(1)));
+    status.last_error = std::move(last);
+  }
+  return status;
 }
 
 std::vector<RunRecord> Database::runs_newest_first() {

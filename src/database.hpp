@@ -91,9 +91,33 @@ class Database {
   // one whose outcome is unknown, so a Run leaves it alone until a person looks.
   std::vector<ReviewHold> paths_needing_review();
 
-  // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
-  // `status` can show it with its time.
-  void record_last_error(const std::string& message, Time at);
+  // Status (ticket 12). The last error a Run met (such as a Source folder it may not read, or a rules file it could
+  // not use), as lines of plain text exactly as they were (never escaped: `status` escapes them as it prints), with
+  // its time. A later error replaces it.
+  struct LastError {
+    std::vector<std::string> lines;
+    Time at;
+  };
+  void record_last_error(const std::vector<std::string>& lines, Time at);
+  // Forgets the last error, once a Run has read every Source folder. Writes nothing when there is none.
+  void clear_last_error();
+
+  // What `status` shows, read in one go so a Run being written meanwhile is seen whole or not at all.
+  struct StatusRecord {
+    struct LastRun {
+      std::int64_t id = 0;
+      std::string kind;   // "sort", "undo" or "fix"
+      std::string state;  // "running", "finished" or "interrupted"
+      Time started_at;
+      std::int64_t moved = 0;           // done Moves, counting those an undo since put back
+      std::int64_t undone = 0;          // of those, put back by an undo
+      std::vector<MoveRecord> failed;   // its failed Moves, each with its reason
+    };
+    std::optional<LastRun> last_run;  // the most recent Run, in any state, with a Move that happened
+    std::vector<MoveRecord> needs_review;  // every needs-review Move not yet resolved, oldest first
+    std::optional<LastError> last_error;
+  };
+  StatusRecord status();
 
  private:
   enum class IfMissing { create, fail };
