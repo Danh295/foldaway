@@ -22,7 +22,7 @@ RecoveryOutcome Mover::recover() {
     };
     const bool at_original = is_the_file(m.original);
     const bool at_destination = is_the_file(m.destination);
-    RecoveredMove found{.run_id = m.run_id, .original = m.original, .destination = m.destination};
+    RecoveredMove found{.move_id = m.id, .run_id = m.run_id, .original = m.original, .destination = m.destination};
     if (at_original && !at_destination) {
       found.found = RecoveredMove::Found::not_moved;
       database_.mark_failed(m.id, "interrupted", clock_.now());

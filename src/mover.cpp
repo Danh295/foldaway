@@ -154,6 +154,7 @@ std::optional<SkipReason> Mover::changed_since_plan(const Decision& decision, co
 void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules) {
   const Decision& decision = *outcome.decision;
   outcome.destination = decision.destination;
+  outcome.move_id = move_id;
   const auto refuse = [&](SkipReason reason, std::string detail) {
     // The reason is kept before it is saved, so it is still reported if saving it fails.
     outcome.skip = reason;

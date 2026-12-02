@@ -1,5 +1,5 @@
 add_executable(foldaway_tests cli_test.cpp harness.cpp rules_check_test.cpp rule_engine_test.cpp dry_run_test.cpp planner_test.cpp filesystem_test.cpp readiness_test.cpp db_reader.cpp run_test.cpp mover_test.cpp
-               safety_test.cpp safety_unit_test.cpp receipt_test.cpp undo_test.cpp
+               safety_test.cpp safety_unit_test.cpp receipt_test.cpp undo_test.cpp review_test.cpp
                recovery_test.cpp)
 target_include_directories(foldaway_tests PRIVATE .)
 target_link_libraries(foldaway_tests PRIVATE GTest::gtest_main foldaway_core foldaway_warnings sqlite3)

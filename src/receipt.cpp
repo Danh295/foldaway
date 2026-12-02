@@ -8,6 +8,7 @@
 
 #include "paths.hpp"
 #include "printable.hpp"
+#include "review_command.hpp"
 
 namespace foldaway {
 namespace {
@@ -74,10 +75,17 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   std::int64_t unsettled = 0;
   std::int64_t undone = 0;  // moved, then put back by an undo: still listed, so the history stays whole
   std::vector<const MoveRecord*> review;
+  std::int64_t resolved = 0;  // needed review, and a person marked it resolved (`review resolve`)
   for (const MoveRecord& m : run.moves) {
     if (m.state == "planned") ++unsettled;
     if (m.state == "undone") ++undone;
-    if (m.state == "needs_review") review.push_back(&m);
+    if (m.state == "needs_review") {
+      if (m.resolved) {
+        ++resolved;
+      } else {
+        review.push_back(&m);
+      }
+    }
     if (m.state != "done" && m.state != "undone") continue;
     ++moved;
     const std::filesystem::path folder = m.destination.parent_path();
@@ -158,9 +166,10 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
         << " whose move may or may not have happened\n";
     for (const MoveRecord* m : review) {
       out << "    " << display_path(m->original, home) << " -> " << display_path(m->destination, home) << ": "
-          << printable(m->reason) << "\n";
+          << printable(m->reason) << "; " << review_resolve_hint(m->id) << "\n";
     }
   }
+  if (resolved > 0) out << "  Resolved after review: " << count(resolved, "file", "files") << "\n";
   if (undone > 0) out << "  Put back by undo: " << count(undone, "file", "files") << "\n";
   // An undo Run cannot itself be undone, so it never offers the command.
   // Offered only while some file is still where this Run put it.

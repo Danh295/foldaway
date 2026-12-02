@@ -87,6 +87,7 @@ UndoOutcome Mover::undo(std::int64_t run_id) {
 }
 
 void Mover::move_back(UndoMoveOutcome& outcome, const DoneMove& original, std::int64_t move_id) {
+  outcome.move_id = move_id;
   const auto refuse = [&](UndoSkip reason, std::string detail) {
     outcome.skip = reason;
     outcome.detail = std::move(detail);

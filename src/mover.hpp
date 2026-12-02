@@ -25,6 +25,7 @@ struct MoveOutcome {
   // The rename gave an error outside the known-safe list, so the file may or may not have moved: the Move is marked
   // needs-review and nothing more is done with it. Neither done nor skip is set.
   bool needs_review = false;
+  std::int64_t move_id = 0;  // the Move's id in the record (0 if it was never saved)
 
   bool moved() const { return done; }
 };
@@ -53,6 +54,7 @@ struct UndoMoveOutcome {
   std::filesystem::path to;    // where it goes back to (the original Move's original path)
   bool done = false;           // the file was moved back
   bool needs_review = false;   // as MoveOutcome::needs_review
+  std::int64_t move_id = 0;    // the reverse Move's id in the record
   std::optional<UndoSkip> skip;
   std::string detail;
 };
@@ -87,6 +89,7 @@ struct RecoveredMove {
     moved,         // at its recorded destination, unchanged: marked done (for an undo, the reversed Move undone)
     needs_review,  // anything else: marked needs review, and nothing is touched
   };
+  std::int64_t move_id = 0;
   std::int64_t run_id = 0;
   std::filesystem::path original;
   std::filesystem::path destination;

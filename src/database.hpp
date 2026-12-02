@@ -82,6 +82,15 @@ class Database {
   // recovery leaves the Run running for the next recovery to finish.
   std::vector<std::int64_t> interrupt_settled_runs(Time at);
 
+  // Review (ticket 11). A Move by its id, or nothing if there is none.
+  std::optional<ReviewMove> move_for_review(std::int64_t move_id);
+  // Marks a needs-review Move resolved, with the time: a person has looked. Never touches a file. Throws if the Move
+  // does not need review or is already resolved.
+  void resolve_review(std::int64_t move_id, Time at);
+  // The original and destination paths of every needs-review Move not yet resolved: a file at any of them may be the
+  // one whose outcome is unknown, so a Run leaves it alone until a person looks.
+  std::vector<std::filesystem::path> paths_needing_review();
+
   // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
   // `status` can show it with its time.
   void record_last_error(const std::string& message, Time at);

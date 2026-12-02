@@ -32,6 +32,7 @@
 #include "command_setup.hpp"
 #include "fault_filesystem.hpp"
 #include "undo_command.hpp"
+#include "review_command.hpp"
 #include "version.hpp"
 
 namespace foldaway {
@@ -282,7 +283,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
       ++review;
       out << "  " << printable(d.source.filename().string()) << ": needs review, " << printable(m->detail)
           << "; it may now be at " << display_path(m->destination, home) << " (Rule \"" << printable(d.rule_name)
-          << "\")\n";
+          << "\"); " << review_resolve_hint(m->move_id) << "\n";
     } else if (m && m->skip) {
       print_left_alone(d, *m->skip, m->detail, out);
     } else if (d.skip) {
@@ -400,6 +401,14 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   // Any whole number is taken: one that names no Run (0, a negative) gets the same plain "There is no Run N".
   undo->add_option("--run", undo_run, "The number of the Run to undo, as \"foldaway log\" shows it");
   undo->callback([&] { status = undo_command(home, undo_run, out, err); });
+
+  CLI::App* review = app.add_subcommand("review", "Close a Move that needs review");
+  review->require_subcommand(1);
+  std::int64_t review_move = 0;
+  CLI::App* resolve = review->add_subcommand(
+      "resolve", "Mark a Move that needs review resolved, once you have looked; never touches a file");
+  resolve->add_option("id", review_move, "The Move's number, as \"foldaway log\" shows it")->required();
+  resolve->callback([&] { status = review_resolve_command(home, review_move, out, err); });
 
   if (args.size() <= 1) {
     out << app.help();

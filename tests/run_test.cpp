@@ -87,7 +87,7 @@ TEST(Run, MovesAnIdleFileIntoItsDestinationAndRecordsTheMove) {
   EXPECT_EQ(m.at("state"), "done");
   EXPECT_NE(m.at("planned_at"), "");
   EXPECT_NE(m.at("done_at"), "");
-  EXPECT_EQ(harness::user_version(sandbox.database_path()), 4);
+  EXPECT_EQ(harness::user_version(sandbox.database_path()), 5);
 }
 
 TEST(Run, ANameClashGetsACounterAndNothingIsOverwritten) {
@@ -275,7 +275,7 @@ TEST(Run, ASecondRunUsesTheSameDatabaseAndAddsARun) {
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM runs").size(), 2u);
-  EXPECT_EQ(harness::user_version(sandbox.database_path()), 4);
+  EXPECT_EQ(harness::user_version(sandbox.database_path()), 5);
 }
 
 TEST(Run, ADestinationOnADifferentDiskIsLeftAloneAndNothingIsMadeThere) {

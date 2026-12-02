@@ -11,7 +11,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 4> kMigrations{
+constexpr std::array<std::string_view, 5> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -75,7 +75,18 @@ ALTER TABLE moves ADD COLUMN undone_at INTEGER;
 ALTER TABLE moves ADD COLUMN needs_review_at INTEGER;
 CREATE INDEX moves_by_reversed ON moves (reverses_move_id);
 )sql",
+    // 5: review (ticket 11). A needs-review Move a person has marked resolved gets the time; its state stays
+    // needs_review, so the history still shows that its outcome was unknown.
+    R"sql(
+ALTER TABLE moves ADD COLUMN resolved_at INTEGER;
+)sql",
 };
+
+// An undo Run's Move that leaves the Move it reverses unsettled: still planned, or needing review and not resolved.
+// Used inside "EXISTS (SELECT 1 FROM moves AS r WHERE r.reverses_move_id = moves.id AND <this>)".
+#define FOLDAWAY_UNSETTLED_REVERSE \
+  "(r.state = 'planned' OR (r.state = 'needs_review' AND r.resolved_at IS NULL))"
+
 
 std::int64_t microseconds(Database::Time t) {
   return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
@@ -356,21 +367,22 @@ std::optional<std::int64_t> Database::latest_undoable_run() {
   Statement row(db_,
                 "SELECT id FROM runs WHERE kind IN ('sort', 'fix') AND EXISTS "
                 "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'done' AND NOT EXISTS "
-                "(SELECT 1 FROM moves AS r WHERE r.reverses_move_id = moves.id "
-                "AND r.state IN ('planned', 'needs_review'))) "
-                "ORDER BY id DESC LIMIT 1");
+                "(SELECT 1 FROM moves AS r WHERE r.reverses_move_id = moves.id AND " FOLDAWAY_UNSETTLED_REVERSE
+                ")) ORDER BY id DESC LIMIT 1");
   if (!row.next_row()) return std::nullopt;
   return row.number(0);
 }
 
 UndoableMoves Database::undoable_moves(std::int64_t run_id) {
   // A done Move that an earlier undo was moving back when it stopped (its reverse Move still planned or needing
-  // review) may already be back where it came from, so it counts as unsettled, not as done.
+  // review) may already be back where it came from, so it counts as unsettled, not as done. A needs-review Move a
+  // person resolved is settled: its own is not listed, and a resolved reverse Move leaves its Move undoable again.
   Statement rows(db_,
                  "SELECT id, original_path, destination_path, rule_name, rule_frozen, disk, inode, size_bytes, "
                  "modified_seconds, modified_nanoseconds, state, EXISTS (SELECT 1 FROM moves AS r WHERE "
-                 "r.reverses_move_id = moves.id AND r.state IN ('planned', 'needs_review')) "
-                 "FROM moves WHERE run_id = ? AND state IN ('done', 'planned', 'needs_review') ORDER BY id");
+                 "r.reverses_move_id = moves.id AND " FOLDAWAY_UNSETTLED_REVERSE ") "
+                 "FROM moves WHERE run_id = ? AND (state IN ('done', 'planned') OR "
+                 "(state = 'needs_review' AND resolved_at IS NULL)) ORDER BY id");
   rows.bind(1, run_id);
   UndoableMoves found;
   while (rows.next_row()) {
@@ -380,7 +392,7 @@ UndoableMoves Database::undoable_moves(std::int64_t run_id) {
       const Why why = state == "planned" ? Why::never_finished
                       : state == "needs_review" ? Why::needs_review
                                                 : Why::undo_unsettled;
-      found.unsettled.push_back({rows.text(1), rows.text(2), why});
+      found.unsettled.push_back({rows.number(0), rows.text(1), rows.text(2), why});
       continue;
     }
     DoneMove m;
@@ -480,6 +492,46 @@ std::vector<std::int64_t> Database::interrupt_settled_runs(Time at) {
   return ids;
 }
 
+std::optional<ReviewMove> Database::move_for_review(std::int64_t move_id) {
+  Statement row(db_,
+                "SELECT m.id, m.run_id, m.state, m.resolved_at IS NOT NULL, m.original_path, m.destination_path, "
+                "o.run_id, coalesce(o.state, '') FROM moves AS m LEFT JOIN moves AS o ON o.id = m.reverses_move_id "
+                "WHERE m.id = ?");
+  row.bind(1, move_id);
+  if (!row.next_row()) return std::nullopt;
+  ReviewMove m;
+  m.id = row.number(0);
+  m.run_id = row.number(1);
+  m.state = row.text(2);
+  m.resolved = row.number(3) != 0;
+  m.original = row.text(4);
+  m.destination = row.text(5);
+  if (!row.text(6).empty()) m.reversed_run = row.number(6);
+  m.reversed_state = row.text(7);
+  return m;
+}
+
+void Database::resolve_review(std::int64_t move_id, Time at) {
+  Statement(db_,
+            "UPDATE moves SET resolved_at = ? WHERE id = ? AND state = 'needs_review' AND resolved_at IS NULL")
+      .bind(1, microseconds(at))
+      .bind(2, move_id)
+      .run();
+  expect_one_change(db_, "marking a Move resolved");
+}
+
+std::vector<std::filesystem::path> Database::paths_needing_review() {
+  Statement rows(db_,
+                 "SELECT original_path, destination_path FROM moves "
+                 "WHERE state = 'needs_review' AND resolved_at IS NULL ORDER BY id");
+  std::vector<std::filesystem::path> paths;
+  while (rows.next_row()) {
+    paths.emplace_back(rows.text(0));
+    paths.emplace_back(rows.text(1));
+  }
+  return paths;
+}
+
 void Database::record_last_error(const std::string& message, Time at) {
   Statement(db_, "INSERT OR REPLACE INTO last_error (id, message, at) VALUES (1, ?, ?)")
       .bind(1, message)
@@ -516,15 +568,15 @@ std::vector<RunRecord> Database::runs_newest_first() {
   Statement move_rows(db_,
                       "SELECT original_path, destination_path, rule_name, state, coalesce(reason, ''), "
                       "(SELECT r.run_id FROM moves AS r WHERE r.reverses_move_id = moves.id AND r.state = 'done' "
-                      "LIMIT 1) FROM moves WHERE run_id = ? ORDER BY id");
+                      "LIMIT 1), id, resolved_at IS NOT NULL FROM moves WHERE run_id = ? ORDER BY id");
   Statement skip_rows(db_, "SELECT id, reason, count FROM skip_counts WHERE run_id = ? ORDER BY id");
   Statement example_rows(db_, "SELECT name FROM skip_examples WHERE skip_count_id = ? ORDER BY position");
   for (RunRecord& run : runs) {
     move_rows.reset();
     move_rows.bind(1, run.id);
     while (move_rows.next_row()) {
-      MoveRecord m{move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3), move_rows.text(4),
-                   std::nullopt};
+      MoveRecord m{move_rows.number(6), move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3),
+                   move_rows.text(4), std::nullopt, move_rows.number(7) != 0};
       if (!move_rows.text(5).empty()) m.put_back_by = move_rows.number(5);
       run.moves.push_back(std::move(m));
     }

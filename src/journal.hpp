@@ -15,8 +15,9 @@ namespace foldaway {
 
 enum class RunKind { sort, undo };  // fix Runs come with their ticket
 
-// A Move's state. needs_review: the outcome cannot be told (an unexpected rename error), so nothing more is done until
-// a person looks. undone: a later undo Run moved the file back.
+// A Move's state. needs_review: the outcome cannot be told (an unexpected rename error, or recovery could not tell),
+// so nothing more is done until a person looks; a person can then mark it resolved (a mark beside the state, which
+// stays needs_review so the history shows it). undone: a later undo Run moved the file back.
 enum class MoveState { planned, done, failed, needs_review, undone };
 
 // A Move as saved before its file is touched: the intent record.
@@ -47,6 +48,7 @@ struct UnsettledMove {
     needs_review,    // the rename gave an unexpected error, so the file may or may not have moved
     undo_unsettled,  // done, but an earlier undo of it stopped or needs review, so it may already be back
   };
+  std::int64_t id = 0;  // the Move of the Run being undone
   std::filesystem::path original;
   std::filesystem::path destination;
   Why why = Why::never_finished;
@@ -76,14 +78,28 @@ struct SkipCount {
   std::vector<std::string> examples;  // at most kExamples, in Plan order
 };
 
+// A Move as `review resolve` reads it, with the Move it reverses (for an undo Run's Move).
+struct ReviewMove {
+  std::int64_t id = 0;
+  std::int64_t run_id = 0;
+  std::string state;      // as stored: "planned", "done", "failed", "needs_review" or "undone"
+  bool resolved = false;  // a needs-review Move a person has marked resolved
+  std::filesystem::path original;
+  std::filesystem::path destination;
+  std::optional<std::int64_t> reversed_run;  // for an undo Run's Move: the Run of the Move it moves back
+  std::string reversed_state;                // and that Move's state
+};
+
 // A Move as read back from the Journal, for the Receipt.
 struct MoveRecord {
+  std::int64_t id = 0;
   std::filesystem::path original;
   std::filesystem::path destination;
   std::string rule_name;
   std::string state;   // "planned", "done", "failed", "needs_review" or "undone", as stored
   std::string reason;  // for a failed Move, why: the Skip reason's words, then any detail in brackets
   std::optional<std::int64_t> put_back_by;  // for an undone Move: the undo Run that moved it back
+  bool resolved = false;  // for a needs-review Move: a person marked it resolved (`review resolve`)
 };
 
 // A Run as read back from the Journal, with its Moves (in the order they were planned) and its Skip counts.

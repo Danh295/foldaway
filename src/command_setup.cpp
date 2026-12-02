@@ -9,6 +9,7 @@
 #include "paths.hpp"
 #include "planner.hpp"
 #include "printable.hpp"
+#include "review_command.hpp"
 
 namespace foldaway {
 
@@ -78,7 +79,8 @@ bool recover_first(Filesystem& filesystem, Database& database, const std::filesy
           break;
         case RecoveredMove::Found::needs_review:
           out << "  " << name << ": needs review, " << printable(m.detail) << "; it may be at "
-              << display_path(m.original, home) << " or " << display_path(m.destination, home) << "\n";
+              << display_path(m.original, home) << " or " << display_path(m.destination, home) << "; "
+              << review_resolve_hint(m.move_id) << "\n";
           break;
       }
     }

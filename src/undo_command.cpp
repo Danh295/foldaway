@@ -14,6 +14,7 @@
 #include "paths.hpp"
 #include "planner.hpp"
 #include "printable.hpp"
+#include "review_command.hpp"
 
 namespace foldaway {
 namespace {
@@ -35,7 +36,8 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
     ++left;
     if (m.needs_review) {
       out << "  " << name << ": needs review, " << printable(m.detail) << "; it may now be at "
-          << display_path(m.to, home) << " or still at " << display_path(m.from, home) << "\n";
+          << display_path(m.to, home) << " or still at " << display_path(m.from, home) << "; "
+          << review_resolve_hint(m.move_id) << "\n";
       continue;
     }
     out << "  " << name << ": left where it is, " << describe(*m.skip);
@@ -54,7 +56,7 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
     switch (m.why) {
       case UnsettledMove::Why::never_finished: out << "its move was never recorded as finished"; break;
       case UnsettledMove::Why::needs_review:
-        out << "its move needs review (the system gave an unexpected error)";
+        out << "its move needs review (" << review_resolve_hint(m.id) << ")";
         break;
       case UnsettledMove::Why::undo_unsettled: out << "an earlier undo of it stopped or needs review"; break;
     }
