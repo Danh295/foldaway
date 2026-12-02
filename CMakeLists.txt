@@ -7,8 +7,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
-# Test hooks let the test harness steer the program (for now, shorten the readiness wait through
-# FOLDAWAY_TEST_SETTLE_SECONDS). They are on for development and test builds and off by default for an optimised
+# Test hooks let the test harness steer the program: shorten the readiness wait through FOLDAWAY_TEST_SETTLE_SECONDS,
+# and write the notification to the file FOLDAWAY_TEST_NOTIFY_FILE instead of showing a banner. They are on for development and test builds and off by default for an optimised
 # build such as Homebrew's Release, so the shipped program never reads them. The tests need them.
 string(TOLOWER "${CMAKE_BUILD_TYPE}" foldaway_build_type)
 set(foldaway_optimised_build OFF)
