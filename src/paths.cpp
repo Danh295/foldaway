@@ -5,6 +5,8 @@
 
 #include <cstdlib>
 
+#include "printable.hpp"
+
 namespace foldaway {
 
 std::filesystem::path home_folder() {
@@ -33,7 +35,7 @@ std::string expand_home(const std::string& text, const std::filesystem::path& ho
   return text;
 }
 
-std::string display_path(const std::filesystem::path& path, const std::filesystem::path& home) {
+std::string tilde_path(const std::filesystem::path& path, const std::filesystem::path& home) {
   const std::string text = path.string();
   std::string base = home.string();
   while (base.size() > 1 && base.ends_with('/')) base.pop_back();
@@ -41,6 +43,10 @@ std::string display_path(const std::filesystem::path& path, const std::filesyste
   if (text == base) return "~";
   if (text.starts_with(base + "/")) return "~" + text.substr(base.size());
   return text;
+}
+
+std::string display_path(const std::filesystem::path& path, const std::filesystem::path& home) {
+  return printable(tilde_path(path, home));
 }
 
 }  // namespace foldaway

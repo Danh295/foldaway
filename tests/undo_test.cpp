@@ -147,6 +147,18 @@ TEST_F(UndoTest, AnOccupiedOriginalPathIsSkippedAndReportedWhileTheRestGoBack) {
   EXPECT_TRUE(contains(refused[0].at("reason"), "original path is taken")) << refused[0].at("reason");
 }
 
+TEST_F(UndoTest, NamesWithControlCharactersArePrintedEscaped) {
+  touch(downloads() / "line\nbreak.pdf", "old");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  touch(downloads() / "line\nbreak.pdf", "newer");
+
+  auto undo = sandbox.run({"undo"});
+
+  EXPECT_TRUE(contains(undo.out, "  line\\nbreak.pdf: left where it is, original path is taken "
+                                 "(~/Downloads/line\\nbreak.pdf)\n"))
+      << undo.out;
+}
+
 TEST_F(UndoTest, AFileChangedSinceItWasMovedIsSkippedAndReported) {
   touch(downloads() / "a.pdf", "as moved");
   touch(downloads() / "b.pdf", "as moved");
@@ -341,9 +353,32 @@ TEST_F(UndoTest, LogShowsTheUndoRunWithoutAnUndoCommandAndTheOriginalAsPutBack) 
   EXPECT_TRUE(contains(undo_receipt, ": moved 2 files\n")) << log.out;
   EXPECT_TRUE(contains(undo_receipt, "  Undid Run 1\n")) << log.out;
   EXPECT_FALSE(contains(undo_receipt, "foldaway undo")) << log.out;
-  EXPECT_TRUE(contains(sort_receipt, ": moved 0 files")) << log.out;
+  // The history stays whole: the sort Run still lists what it moved, each marked as put back.
+  EXPECT_TRUE(contains(sort_receipt, ": moved 2 files\n")) << log.out;
+  EXPECT_TRUE(contains(sort_receipt, "    a.pdf (put back by Run 2)\n")) << log.out;
+  EXPECT_TRUE(contains(sort_receipt, "    b.pdf (put back by Run 2)\n")) << log.out;
   EXPECT_TRUE(contains(sort_receipt, "  Put back by undo: 2 files\n")) << log.out;
   EXPECT_FALSE(contains(sort_receipt, "foldaway undo")) << "nothing left to undo" << log.out;
+
+  auto full = sandbox.run({"log", "--full"});
+  ASSERT_EQ(full.exit_status, 0) << full.err;
+  EXPECT_TRUE(contains(full.out, "    ~/Downloads/a.pdf -> ~/Sorted/PDFs/a.pdf (put back by Run 2)\n")) << full.out;
+}
+
+TEST_F(UndoTest, APartlyUndoneRunStillOffersUndoForWhatIsLeft) {
+  touch(downloads() / "a.pdf");
+  touch(downloads() / "b.pdf");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  touch(downloads() / "a.pdf", "newer");  // a.pdf cannot go back
+  ASSERT_NE(sandbox.run({"undo"}).exit_status, 0);
+
+  auto log = sandbox.run({"log"});
+
+  const std::string sort_receipt = log.out.substr(log.out.find("\nRun 1, "));
+  EXPECT_TRUE(contains(sort_receipt, ": moved 2 files\n")) << log.out;
+  EXPECT_TRUE(contains(sort_receipt, "    a.pdf\n")) << log.out;
+  EXPECT_TRUE(contains(sort_receipt, "    b.pdf (put back by Run 2)\n")) << log.out;
+  EXPECT_TRUE(contains(sort_receipt, "  Undo: foldaway undo --run 1\n")) << log.out;
 }
 
 TEST_F(UndoTest, UndoRefusesWhileAnotherCommandHoldsTheLock) {
@@ -398,6 +433,6 @@ INSERT INTO runs VALUES (1, 'sort', 'finished', 0, 0);
 
   EXPECT_EQ(undo.exit_status, 0) << undo.out << undo.err;
   EXPECT_EQ(read(downloads() / "a.pdf"), "kept");
-  EXPECT_EQ(harness::user_version(sandbox.database_path()), 3);
+  EXPECT_EQ(harness::user_version(sandbox.database_path()), 4);
   EXPECT_EQ(moves("run_id = 1").at(0).at("state"), "undone");
 }

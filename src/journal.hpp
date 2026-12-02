@@ -73,6 +73,7 @@ struct MoveRecord {
   std::string rule_name;
   std::string state;   // "planned", "done", "failed", "needs_review" or "undone", as stored
   std::string reason;  // for a failed Move, why: the Skip reason's words, then any detail in brackets
+  std::optional<std::int64_t> put_back_by;  // for an undone Move: the undo Run that moved it back
 };
 
 // A Run as read back from the Journal, with its Moves (in the order they were planned) and its Skip counts.

@@ -31,7 +31,8 @@ struct MoveOutcome {
 
 // Whether a failed rename certainly left the file where it was: the system refused it for a reason that means
 // nothing happened (a taken name, another disk, no support for an exclusive rename, no permission, a missing path,
-// a name too long). Any other error, such as an I/O error or a timeout on a network drive, may hide a rename that
+// a name too long, a read-only disk, a path part that is not a folder or a folder in the way, a bad argument, a loop
+// of links, too many links). Any other error, such as an I/O error or a timeout on a network drive, may hide a rename that
 // did happen, so the Move needs review instead of being marked failed. Shared by sort Runs, undo and recovery.
 bool rename_error_is_known_safe(std::error_code error);
 
@@ -84,7 +85,7 @@ struct RunOutcome {
 class Mover {
  public:
   // The highest "name (N)" counter tried before giving up on a name.
-  static constexpr int kMaxCounter = 9999;
+  static constexpr int kMaxCounter = Planner::kMaxCounter;
 
   Mover(Filesystem& filesystem, const Clock& clock, const Planner& planner, Database& database)
       : filesystem_(filesystem), clock_(clock), planner_(planner), database_(database) {}
@@ -115,6 +116,7 @@ class Mover {
   const Planner& planner_;
   Database& database_;
   std::set<FolderIdentity> created_;  // destination folders this Run made, which the Plan could not have seen
+  SourceFolders source_folders_;  // the Plan's Source folders, which no file may be moved into
 };
 
 }  // namespace foldaway

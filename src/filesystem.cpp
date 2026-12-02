@@ -10,7 +10,9 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cmath>
+#include <cstdlib>
 #include <cstddef>
 #include <cstring>
 #include <strings.h>
@@ -35,11 +37,22 @@ FolderListing RealFilesystem::list_folder(const std::filesystem::path& folder) c
     if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) continue;
     struct stat info {};
     if (::fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
-      if (errno == ENOENT) continue;  // vanished while listing
-      // Any other failure (no search permission on the folder, a disk error) means the folder's files cannot be
-      // looked at, so the folder is reported as unreadable rather than shown with files silently missing.
-      listing.error = std::error_code(errno, std::generic_category());
-      break;
+      const int error = errno;
+      if (error == ENOENT) continue;  // vanished while listing
+      struct stat folder_info {};
+      if ((error == EACCES || error == EPERM) && ::fstatat(fd, ".", &folder_info, 0) != 0) {
+        // Looking at "." inside the folder also fails, so the folder has no search permission: none of its files
+        // can be looked at, and it is reported as unreadable rather than shown with files silently missing.
+        listing.error = std::error_code(error, std::generic_category());
+        break;
+      }
+      // Anything else (a disk error, or an access rule on this one file) is about this file: it is listed with its
+      // error, to be reported and skipped while the rest of the folder carries on.
+      FolderEntry broken;
+      broken.name = name;
+      broken.error = std::error_code(error, std::generic_category());
+      listing.entries.push_back(std::move(broken));
+      continue;
     }
     FolderEntry entry;
     entry.name = name;
@@ -60,7 +73,11 @@ FolderListing RealFilesystem::list_folder(const std::filesystem::path& folder) c
 
 bool RealFilesystem::exists(const std::filesystem::path& path) const {
   struct stat info {};
-  return ::lstat(path.c_str(), &info) == 0;
+  if (::lstat(path.c_str(), &info) == 0) return true;
+  // Something is there that may not be looked at (an access rule on that one file): taken, never assumed free. The
+  // folder itself being shut is caught before names are chosen (destination_error), so this cannot hold for every
+  // name in it. Any other error (not there, a name too long) is not something in the way.
+  return errno == EACCES || errno == EPERM;
 }
 
 std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path& path) const {
@@ -71,8 +88,14 @@ std::optional<std::uint64_t> RealFilesystem::disk_of(const std::filesystem::path
     struct stat info {};
     if (::stat(at.c_str(), &info) == 0) {
       // A missing path directly under /Volumes is a drive that is not plugged in, not a folder on the boot disk.
-      // (Compared without letter case, as the boot disk ignores it: "/volumes/Backup" is the same place.)
-      if (walked_up && ::strcasecmp(at.c_str(), "/Volumes") == 0) return std::nullopt;
+      // (Compared without letter case, as the boot disk ignores it: "/volumes/Backup" is the same place; and with
+      // links followed, so "~/Drives" linking to /Volumes is caught too.)
+      if (walked_up) {
+        char real[PATH_MAX];
+        const bool volumes = ::strcasecmp(at.c_str(), "/Volumes") == 0 ||
+                             (::realpath(at.c_str(), real) && ::strcasecmp(real, "/Volumes") == 0);
+        if (volumes) return std::nullopt;
+      }
       return static_cast<std::uint64_t>(info.st_dev);
     }
     // Walk up only past a path that is simply not there yet. Any other error, or a symbolic link whose target is
@@ -142,6 +165,27 @@ std::error_code RealFilesystem::rename_exclusive(const std::filesystem::path& fr
   // lets a file arriving in between be replaced.
   if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) != 0) return std::error_code(errno, std::generic_category());
   return {};
+}
+
+std::error_code RealFilesystem::destination_error(const std::filesystem::path& path) const {
+  std::filesystem::path at = path.lexically_normal();
+  if (!at.has_filename() && at.has_relative_path()) at = at.parent_path();  // drop a trailing "/"
+  while (true) {
+    struct stat info {};
+    if (::stat(at.c_str(), &info) == 0) {
+      if (!S_ISDIR(info.st_mode)) return {};  // a file in the way: blocked_by_file says so
+      // Looking inside: "folder/." can be looked at only with search permission on the folder, the same
+      // permission that seeing whether a name in it is taken needs.
+      if (::stat((at / ".").c_str(), &info) != 0) return std::error_code(errno, std::generic_category());
+      return {};
+    }
+    const int error = errno;
+    // Not there yet (or a file above it): look further up, as blocked_by_file does.
+    if (error != ENOENT && error != ENOTDIR) return std::error_code(error, std::generic_category());
+    if (error == ENOENT && ::lstat(at.c_str(), &info) == 0) return {};  // a link to nothing: the disk check's case
+    if (!at.has_relative_path()) return {};
+    at = at.parent_path();
+  }
 }
 
 bool RealFilesystem::blocked_by_file(const std::filesystem::path& path) const {

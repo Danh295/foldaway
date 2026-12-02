@@ -11,7 +11,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 3> kMigrations{
+constexpr std::array<std::string_view, 4> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -58,7 +58,16 @@ CREATE TABLE skip_examples (
   PRIMARY KEY (skip_count_id, position)
 );
 )sql",
-    // 3: undo (ticket 08). An undo Run's Move names the done Move it moves back; that Move becomes undone, with its
+    // 3: the last error a Run met, such as a Source folder it was not allowed to read, with its time (ticket 09).
+    // One row at most: a later error replaces it.
+    R"sql(
+CREATE TABLE last_error (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  message TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+)sql",
+    // 4: undo (ticket 08). An undo Run's Move names the done Move it moves back; that Move becomes undone, with its
     // time, once the reverse Move is done. A Move whose outcome cannot be told gets the time it was flagged.
     R"sql(
 ALTER TABLE moves ADD COLUMN reverses_move_id INTEGER REFERENCES moves(id);
@@ -428,6 +437,13 @@ void Database::forget_run(std::int64_t run_id) {
   transaction.commit();
 }
 
+void Database::record_last_error(const std::string& message, Time at) {
+  Statement(db_, "INSERT OR REPLACE INTO last_error (id, message, at) VALUES (1, ?, ?)")
+      .bind(1, message)
+      .bind(2, microseconds(at))
+      .run();
+}
+
 std::vector<RunRecord> Database::runs_newest_first() {
   // One read transaction, so a Run being written meanwhile is seen whole or not at all.
   if (sqlite3_exec(db_, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
@@ -455,16 +471,19 @@ std::vector<RunRecord> Database::runs_newest_first() {
     runs.push_back(std::move(run));
   }
   Statement move_rows(db_,
-                      "SELECT original_path, destination_path, rule_name, state, coalesce(reason, '') FROM moves WHERE run_id = ? "
-                      "ORDER BY id");
+                      "SELECT original_path, destination_path, rule_name, state, coalesce(reason, ''), "
+                      "(SELECT r.run_id FROM moves AS r WHERE r.reverses_move_id = moves.id AND r.state = 'done' "
+                      "LIMIT 1) FROM moves WHERE run_id = ? ORDER BY id");
   Statement skip_rows(db_, "SELECT id, reason, count FROM skip_counts WHERE run_id = ? ORDER BY id");
   Statement example_rows(db_, "SELECT name FROM skip_examples WHERE skip_count_id = ? ORDER BY position");
   for (RunRecord& run : runs) {
     move_rows.reset();
     move_rows.bind(1, run.id);
     while (move_rows.next_row()) {
-      run.moves.push_back(
-          {move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3), move_rows.text(4)});
+      MoveRecord m{move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3), move_rows.text(4),
+                   std::nullopt};
+      if (!move_rows.text(5).empty()) m.put_back_by = move_rows.number(5);
+      run.moves.push_back(std::move(m));
     }
     skip_rows.reset();
     skip_rows.bind(1, run.id);

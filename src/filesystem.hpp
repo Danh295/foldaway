@@ -16,6 +16,9 @@ struct FolderEntry {
   std::string name;  // the entry's name inside its folder
   EntryKind kind = EntryKind::other;
   std::uint64_t size_bytes = 0;
+  // Set when this one entry could not be looked at (a disk error, say) although the folder itself could; kind and
+  // size are then unknown. One such file is reported and skipped, not a reason to call the whole folder unreadable.
+  std::error_code error{};
 };
 
 struct FolderListing {
@@ -68,7 +71,8 @@ class Filesystem {
   virtual FolderListing list_folder(const std::filesystem::path& folder) const = 0;
 
   // Whether anything (a file, a folder, even a broken symbolic link) is at this path. On a case-insensitive disk,
-  // "Report.pdf" exists when "report.pdf" does, which is what collision naming needs.
+  // "Report.pdf" exists when "report.pdf" does, which is what collision naming needs. Something there that may not
+  // be looked at counts as existing.
   virtual bool exists(const std::filesystem::path& path) const = 0;
 
   // A number naming the disk the path is on, following symbolic links. A path that does not exist yet is on the
@@ -96,6 +100,12 @@ class Filesystem {
   // exist yet is kept as written. The path unchanged if even that cannot be worked out.
   virtual std::filesystem::path resolved_path(const std::filesystem::path& path) const = 0;
 
+  // Why foldaway cannot check a destination folder, if it cannot: the error from looking at the path or a folder
+  // above it (other than "not there yet"), or, for the nearest folder that exists, from looking inside it. Without
+  // this, a folder foldaway may not look inside would make every name in it look free. Empty when the check can be
+  // made, also when the path or a part of it is a link to nothing (the disk check deals with that).
+  virtual std::error_code destination_error(const std::filesystem::path& path) const = 0;
+
   // The changing operations. Neither ever deletes or replaces anything.
 
   // Makes a folder and any missing folders above it, adding to made each folder this call itself made (highest
@@ -120,6 +130,7 @@ class RealFilesystem final : public Filesystem {
   std::optional<FileState> file_state(const std::filesystem::path& path) const override;
   std::optional<FileDates> file_dates(const std::filesystem::path& path) const override;
   std::filesystem::path resolved_path(const std::filesystem::path& path) const override;
+  std::error_code destination_error(const std::filesystem::path& path) const override;
   std::error_code create_folders(const std::filesystem::path& folder,
                                  std::vector<std::filesystem::path>& made) override;
   std::error_code rename_exclusive(const std::filesystem::path& from, const std::filesystem::path& to) override;

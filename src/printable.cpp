@@ -1,0 +1,86 @@
+#include "printable.hpp"
+
+#include <cstdint>
+
+namespace foldaway {
+namespace {
+
+constexpr char kHex[] = "0123456789abcdef";
+
+void escape_byte(std::string& out, unsigned char byte) {
+  out += "\\x";
+  out += kHex[byte >> 4];
+  out += kHex[byte & 0xF];
+}
+
+// "\u{202e}"
+void escape_code_point(std::string& out, std::uint32_t code_point) {
+  out += "\\u{";
+  bool started = false;
+  for (int shift = 20; shift >= 0; shift -= 4) {
+    const auto digit = (code_point >> shift) & 0xF;
+    if (digit != 0 || started || shift == 0) {
+      out += kHex[digit];
+      started = true;
+    }
+  }
+  out += "}";
+}
+
+// Characters written as more than one byte that still steer a terminal or change how a name reads: the C1 controls
+// (U+0080 to U+009F, which some terminals obey like ESC), the bidirectional controls and marks (U+202A to U+202E,
+// U+2066 to U+2069, U+200E, U+200F and U+061C, which can make "invoice\u{202e}fdp.exe" show as "invoiceexe.pdf"),
+// and the line and paragraph separators (U+2028, U+2029, which some terminals show as a line break).
+bool is_wide_control(std::uint32_t code_point) {
+  return (code_point >= 0x80 && code_point <= 0x9F) || (code_point >= 0x202A && code_point <= 0x202E) ||
+         (code_point >= 0x2066 && code_point <= 0x2069) || code_point == 0x200E || code_point == 0x200F ||
+         code_point == 0x061C || code_point == 0x2028 || code_point == 0x2029;
+}
+
+}  // namespace
+
+std::string printable(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    const auto byte = static_cast<unsigned char>(text[i]);
+    if (byte < 0x20 || byte == 0x7F) {
+      switch (byte) {
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default: escape_byte(out, byte);
+      }
+      continue;
+    }
+    if (byte == '\\') {
+      out += "\\\\";
+      continue;
+    }
+    if (byte < 0x80) {
+      out += text[i];
+      continue;
+    }
+    // A UTF-8 sequence of two or three bytes (the only lengths the controls above use) is decoded to see whether it
+    // is one of them; anything else, valid or not, is kept byte for byte.
+    const std::size_t length = (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : 1;
+    if (length > 1 && i + length <= text.size()) {
+      std::uint32_t code_point = byte & (length == 2 ? 0x1F : 0x0F);
+      bool valid = true;
+      for (std::size_t k = 1; k < length; ++k) {
+        const auto next = static_cast<unsigned char>(text[i + k]);
+        if ((next & 0xC0) != 0x80) valid = false;
+        code_point = (code_point << 6) | (next & 0x3F);
+      }
+      if (valid && is_wide_control(code_point)) {
+        escape_code_point(out, code_point);
+        i += length - 1;
+        continue;
+      }
+    }
+    out += text[i];
+  }
+  return out;
+}
+
+}  // namespace foldaway

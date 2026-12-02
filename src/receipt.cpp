@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "paths.hpp"
+#include "printable.hpp"
 
 namespace foldaway {
 namespace {
@@ -40,35 +41,6 @@ void add(std::vector<SkipCount>& counts, std::map<std::string, std::size_t>& ind
   }
 }
 
-// Text from the Journal made safe to print: control characters (a newline, a carriage return as in Finder's
-// "Icon\r", a terminal escape) are shown as \n, \r or \xHH, and a backslash as \\, so one name stays on one line
-// and cannot steer the terminal. What is stored is unchanged.
-std::string printable(const std::string& text) {
-  std::string shown;
-  for (const char c : text) {
-    const auto byte = static_cast<unsigned char>(c);
-    if (c == '\\') {
-      shown += "\\\\";
-    } else if (c == '\n') {
-      shown += "\\n";
-    } else if (c == '\r') {
-      shown += "\\r";
-    } else if (byte < 0x20 || byte == 0x7f) {
-      static constexpr char kHex[] = "0123456789abcdef";
-      shown += "\\x";
-      shown += kHex[byte >> 4];
-      shown += kHex[byte & 0xf];
-    } else {
-      shown += c;
-    }
-  }
-  return shown;
-}
-
-std::string printable(const std::filesystem::path& path, const std::filesystem::path& home) {
-  return printable(display_path(path, home));
-}
-
 }  // namespace
 
 std::vector<SkipCount> skip_counts(const Plan& plan, const RunOutcome& outcome) {
@@ -100,13 +72,13 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   std::map<std::pair<std::string, std::filesystem::path>, std::size_t> index;
   std::int64_t moved = 0;
   std::int64_t unsettled = 0;
-  std::int64_t undone = 0;
+  std::int64_t undone = 0;  // moved, then put back by an undo: still listed, so the history stays whole
   std::vector<const MoveRecord*> review;
   for (const MoveRecord& m : run.moves) {
     if (m.state == "planned") ++unsettled;
     if (m.state == "undone") ++undone;
     if (m.state == "needs_review") review.push_back(&m);
-    if (m.state != "done") continue;
+    if (m.state != "done" && m.state != "undone") continue;
     ++moved;
     const std::filesystem::path folder = m.destination.parent_path();
     auto [it, added] = index.try_emplace({m.rule_name, folder}, groups.size());
@@ -141,18 +113,22 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
 
   for (const Group& g : groups) {
     out << "  Rule \"" << printable(g.rule_name) << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
-        << " to " << printable(g.folder, home) << ":\n";
+        << " to " << display_path(g.folder, home) << ":\n";
     const std::size_t shown = full ? g.moves.size() : std::min(g.moves.size(), kReceiptNamesShown);
     for (std::size_t i = 0; i < shown; ++i) {
       const MoveRecord& m = *g.moves[i];
       if (full) {
-        out << "    " << printable(m.original, home) << " -> " << printable(m.destination, home) << "\n";
+        out << "    " << display_path(m.original, home) << " -> " << display_path(m.destination, home);
       } else if (m.original.filename() == m.destination.filename()) {
-        out << "    " << printable(m.original.filename().string()) << "\n";
+        out << "    " << printable(m.original.filename().string());
       } else {
         out << "    " << printable(m.original.filename().string()) << " -> "
-            << printable(m.destination.filename().string()) << "\n";
+            << printable(m.destination.filename().string());
       }
+      if (m.state == "undone") {
+        out << (m.put_back_by ? " (put back by Run " + std::to_string(*m.put_back_by) + ")" : " (put back by undo)");
+      }
+      out << "\n";
     }
     if (shown < g.moves.size()) out << "    +" << (g.moves.size() - shown) << " more\n";
   }
@@ -175,13 +151,14 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
     out << "  Needs review: " << count(static_cast<std::int64_t>(review.size()), "file", "files")
         << " whose move may or may not have happened\n";
     for (const MoveRecord* m : review) {
-      out << "    " << printable(m->original, home) << " -> " << printable(m->destination, home) << ": "
+      out << "    " << display_path(m->original, home) << " -> " << display_path(m->destination, home) << ": "
           << printable(m->reason) << "\n";
     }
   }
   if (undone > 0) out << "  Put back by undo: " << count(undone, "file", "files") << "\n";
   // An undo Run cannot itself be undone, so it never offers the command.
-  if (moved > 0 && run.kind != "undo") out << "  Undo: foldaway undo --run " << run.id << "\n";
+  // Offered only while some file is still where this Run put it.
+  if (moved > undone && run.kind != "undo") out << "  Undo: foldaway undo --run " << run.id << "\n";
 }
 
 }  // namespace foldaway

@@ -1,10 +1,12 @@
 #pragma once
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "clock.hpp"
@@ -44,6 +46,12 @@ enum class SkipReason {
   move_failed,
   // The destination is a folder nothing may be moved into (see Planner::reserve_folder).
   destination_reserved,
+  // foldaway may not look at the destination folder, or inside it (no permission, say), so it cannot tell its disk
+  // or which names are taken; detail gives the system's words. Never taken to mean "free" or "taken".
+  destination_unchecked,
+  // The destination is, by another spelling or a link, one of the other Source folders, which `rules check` refuses
+  // when it is spelled the same.
+  destination_is_source,
 };
 
 // How far a Plan goes for each file.
@@ -100,16 +108,29 @@ struct SourceProblem {
   std::error_code error;
 };
 
+// Every Source folder of the rules file, so no file is moved into another one: by identity for those that exist,
+// and by path (links followed, letter case ignored) for those that do not exist yet, which a move could create.
+struct SourceFolders {
+  std::set<FolderIdentity> identities;
+  std::vector<std::filesystem::path> paths;
+};
+
 struct Plan {
   std::chrono::system_clock::time_point planned_at;
   std::vector<Decision> decisions;  // Source folders in rules-file order, items in each sorted by name
   std::vector<SourceProblem> problems;
+  // The Source folders that were read, in rules-file order, including empty ones (a folder in problems is not here).
+  std::vector<std::filesystem::path> folders_read;
+  SourceFolders source_folders;
 };
 
 // The Planner: reads the Source folders through the Filesystem and asks the RuleEngine about each file. It only
 // reads; nothing on disk changes. It takes the file system and the clock as inputs so tests can supply both.
 class Planner {
  public:
+  // The highest "name (N)" counter tried before giving up on a name, in the Plan and in the Mover.
+  static constexpr int kMaxCounter = 9999;
+
   // The readiness check, a heuristic: a plain file under an ordinary name is settled only if its size and modified
   // time are the same on two looks this far apart (one wait for the whole Plan, even when idle_hours is 0). It
   // catches a download written under its final name that is still growing or was paused mid-write within the gap;
@@ -132,10 +153,13 @@ class Planner {
   bool still_settled(const Decision& decision) const;
 
   // Why a file in a Source folder (named by its identity and disk) could not move into this destination folder, if
-  // any: the Plan's own destination checks, which the Mover asks again just before each move.
+  // any: the Plan's own destination checks, which the Mover asks again just before each move. source_folders are
+  // the identities of all Source folders (Plan::source_folders). Sets detail for a reason that has one.
   std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
                                                 std::optional<std::uint64_t> source_disk,
-                                                const std::filesystem::path& destination) const;
+                                                const std::filesystem::path& destination,
+                                                const SourceFolders& source_folders,
+                                                std::string& detail) const;
 
   // The nearest existing folder at or above path (path itself if it is a folder), with its identity. Empty
   // identity if not even "/" can be looked at.
@@ -160,15 +184,29 @@ class Planner {
   // Waits once, looks at each candidate again, and either names its destination or leaves it alone with a reason.
   void settle_and_name(Plan& plan, const std::vector<Candidate>& candidates, std::set<std::string>& claimed) const;
 
-  // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
-  // file of this Plan; claims it.
-  std::filesystem::path free_name(const std::filesystem::path& folder, const std::string& name,
-                                  std::set<std::string>& claimed) const;
+  // destination_problem's answers within one look at the disk, so a destination is looked up once per look, not
+  // once per file. Keyed by Source folder and destination.
+  struct DestinationVerdict {
+    std::optional<SkipReason> skip;
+    std::string detail;
+  };
+  using DestinationCache = std::map<std::pair<std::string, std::string>, DestinationVerdict>;
+  const DestinationVerdict& destination_verdict(DestinationCache& cache, const std::filesystem::path& source_folder,
+                                                const std::optional<FolderIdentity>& source_id,
+                                                std::optional<std::uint64_t> source_disk,
+                                                const std::filesystem::path& destination,
+                                                const SourceFolders& source_folders) const;
+
+  // The first of "name", "name (2)", "name (3)"... up to kMaxCounter in the folder that is neither on disk nor
+  // claimed by an earlier file of this Plan; claims it. Empty when none is free. folder_key is claim_folder_key(folder).
+  std::optional<std::filesystem::path> free_name(const std::filesystem::path& folder, const std::string& folder_key,
+                                  const std::string& name, std::set<std::string>& claimed) const;
   // True if the file in decision is idle for rule at now (the Plan's one time); otherwise sets decision's Skip reason and detail.
   bool check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,
                   std::chrono::system_clock::time_point now) const;
-  // What a claimed destination name is remembered by, so two spellings of one folder share their names.
-  std::string claim_key(const std::filesystem::path& folder, const std::string& name) const;
+  // What a destination folder's claimed names are remembered under, so two spellings of one folder share their
+  // names: looked up once per folder per Plan. A name's key is fold_name(folder key + "/" + name).
+  std::string claim_folder_key(const std::filesystem::path& folder) const;
 
   const Filesystem& filesystem_;
   const Clock& clock_;

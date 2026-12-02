@@ -6,12 +6,13 @@
 #include <system_error>
 
 #include "clock.hpp"
+#include "command_setup.hpp"
 #include "database.hpp"
 #include "filesystem.hpp"
-#include "lock.hpp"
 #include "mover.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
+#include "printable.hpp"
 
 namespace foldaway {
 namespace {
@@ -20,19 +21,20 @@ std::string files(std::size_t n) { return std::to_string(n) + (n == 1 ? " file" 
 
 constexpr const char* kNothingToUndo = "Nothing to undo: no Run has files left to put back.\n";
 
-// Prints what became of each file and the summary. Returns how many were left where they are.
+// Prints what became of each file and the summary. Returns how many were left where they are. Names and the
+// system's words go through printable; paths through display_path, which escapes them itself.
 std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home, std::ostream& out) {
   std::size_t left = 0;
   for (const UndoMoveOutcome& m : outcome.moves) {
-    const std::string name = m.from.filename().string();
+    const std::string name = printable(m.from.filename().string());
     if (m.done) {
       out << "  " << display_path(m.from, home) << " -> " << display_path(m.to, home) << "\n";
       continue;
     }
     ++left;
     if (m.needs_review) {
-      out << "  " << name << ": needs review, " << m.detail << "; it may now be at " << display_path(m.to, home)
-          << " or still at " << display_path(m.from, home) << "\n";
+      out << "  " << name << ": needs review, " << printable(m.detail) << "; it may now be at "
+          << display_path(m.to, home) << " or still at " << display_path(m.from, home) << "\n";
       continue;
     }
     out << "  " << name << ": left where it is, " << describe(*m.skip);
@@ -41,16 +43,18 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
     } else if (m.skip == UndoSkip::original_folder_gone) {
       out << " (" << display_path(m.to.parent_path(), home) << ")";
     } else if (!m.detail.empty()) {
-      out << " (" << m.detail << ")";
+      out << " (" << printable(m.detail) << ")";
     }
     out << "\n";
   }
   for (const UnsettledMove& m : outcome.unsettled) {
     ++left;
-    out << "  " << m.original.filename().string() << ": left alone, ";
+    out << "  " << printable(m.original.filename().string()) << ": left alone, ";
     switch (m.why) {
       case UnsettledMove::Why::never_finished: out << "its move was never recorded as finished"; break;
-      case UnsettledMove::Why::needs_review: out << "its move needs review (the system gave an unexpected error)"; break;
+      case UnsettledMove::Why::needs_review:
+        out << "its move needs review (the system gave an unexpected error)";
+        break;
       case UnsettledMove::Why::undo_unsettled: out << "an earlier undo of it stopped or needs review"; break;
     }
     out << "; it may be at " << display_path(m.original, home) << " or " << display_path(m.destination, home)
@@ -75,36 +79,26 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
     err << "There is no Run " << *run << ". \"foldaway log\" lists the Runs that moved files.\n";
     return 1;
   };
-  // With no database there is no Run: nothing is made, not even the data folder.
-  std::error_code error;
-  if (!std::filesystem::exists(database_file_path(home), error)) {
+  const auto nothing_to_undo = [&] {
     if (run) return no_such_run();
     out << kNothingToUndo;
     return 0;
-  }
+  };
+  // With no database there is no Run: nothing is made, not even the data folder (where the lock file lives).
+  std::error_code error;
+  if (!std::filesystem::exists(database_file_path(home), error)) return nothing_to_undo();
 
-  std::optional<Lock> lock;
-  try {
-    lock = Lock::try_take(lock_file_path(home));
-  } catch (const std::system_error& e) {
-    err << e.what() << "\n";
-    return 1;
-  }
-  if (!lock) {
-    err << "Another foldaway command is changing files right now. Try again when it has finished.\n";
-    return 1;
-  }
+  int status = 0;
+  const std::optional<Lock> lock = take_command_lock(home, false, err, status);
+  if (!lock) return status;
+  std::unique_ptr<Database> database;
+  if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
+  if (!database) return nothing_to_undo();
 
   RealFilesystem filesystem;
   SystemClock clock;
   UndoOutcome outcome;
   try {
-    std::unique_ptr<Database> database = Database::open_existing(database_file_path(home));
-    if (!database) {
-      if (run) return no_such_run();
-      out << kNothingToUndo;
-      return 0;
-    }
     std::int64_t target = 0;
     if (run) {
       const std::optional<std::string> kind = database->run_kind(*run);
@@ -116,17 +110,14 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
       target = *run;
     } else {
       const std::optional<std::int64_t> latest = database->latest_undoable_run();
-      if (!latest) {
-        out << kNothingToUndo;
-        return 0;
-      }
+      if (!latest) return nothing_to_undo();
       target = *latest;
     }
     const Planner planner(filesystem, clock);
     outcome = Mover(filesystem, clock, planner, *database).undo(target);
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before any file is touched.
-    err << "foldaway: " << e.what() << "; nothing was moved.\n";
+    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     return 1;
   }
 
@@ -139,7 +130,7 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
     out << "Recorded as Run " << *outcome.run_id << ": \"foldaway log\" shows it.\n";
   }
   if (!outcome.database_error.empty()) {
-    err << "foldaway: stopped because the record could not be saved: " << outcome.database_error
+    err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
         << ". The files listed above as put back did move; the rest were not touched.\n";
   }
   return left > 0 || !outcome.database_error.empty() ? 1 : 0;

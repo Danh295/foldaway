@@ -13,3 +13,4 @@
 - [ ] `rules learned` lists them with numeric ids; `rules learned off <id>` and `on <id>` switch one.
 - [ ] A Learned rule stays after `undo` of its `fix` Run, and undo prints one line naming it and the exact `rules learned off <id>` command.
 - [ ] Without a terminal `fix` prints a clean error. Tests cover own move, still in a Source folder, moved by someone else, no extension, a covered extension, and undo of a fix.
+- [ ] From ticket 08: undo puts a file back at its Move's `original_path`. A `fix` Move needs a separate put-back path (story 43): record where the file actually was before the fix (for recovery) and where undo should put it (where foldaway first found it), and make undo of a `fix` Run use the latter.

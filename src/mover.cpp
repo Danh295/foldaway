@@ -30,6 +30,14 @@ bool rename_error_is_known_safe(std::error_code error) {
     case EACCES:
     case ENOENT:
     case ENAMETOOLONG:
+    // Also refused by the kernel before anything is touched (user decision on ticket 08): a read-only disk, a path
+    // part that is not a folder, a folder in the way, a bad argument, a loop of links, too many links.
+    case EROFS:
+    case ENOTDIR:
+    case EISDIR:
+    case EINVAL:
+    case ELOOP:
+    case EMLINK:
       return true;
     default:
       return false;
@@ -61,6 +69,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   const std::int64_t run_id = database_.start_run(RunKind::sort, clock_.now(), planned, move_ids);
 
   created_.clear();
+  source_folders_ = plan.source_folders;
   try {
     for (std::size_t i = 0; i < moving.size(); ++i) {
       outcome.moves.push_back(MoveOutcome{.decision = moving[i]});
@@ -89,8 +98,8 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
 std::optional<SkipReason> Mover::changed_since_plan(const Decision& decision, const RulesFile& rules, Depth depth,
                                                     std::string& detail) const {
   // The Source folder: a folder swapped in under the same name holds other files, whatever their names.
-  if (filesystem_.folder_identity(decision.source_folder) != decision.source_folder_seen) {
-    detail = "the Source folder";
+  if (const auto now = filesystem_.folder_identity(decision.source_folder); now != decision.source_folder_seen) {
+    detail = now ? "the Source folder" : "the Source folder is gone";
     return SkipReason::folder_changed;
   }
   // The file itself: still there, with the size, modified time and identity the readiness check saw. Asked first for
@@ -120,8 +129,8 @@ std::optional<SkipReason> Mover::changed_since_plan(const Decision& decision, co
   }
   // The destination: the Plan's own checks again, then the folder itself.
   const std::filesystem::path folder = decision.destination.parent_path();
-  if (const auto problem = planner_.destination_problem(decision.source_folder_seen,
-                                                        filesystem_.disk_of(decision.source_folder), folder)) {
+  if (const auto problem = planner_.destination_problem(
+          decision.source_folder_seen, filesystem_.disk_of(decision.source_folder), folder, source_folders_, detail)) {
     return problem;
   }
   // The nearest folder that exists at or above the destination must be the one the Plan saw (so a replaced

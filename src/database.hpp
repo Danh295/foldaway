@@ -74,6 +74,10 @@ class Database {
   // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
   std::vector<RunRecord> runs_newest_first();
 
+  // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
+  // `status` can show it with its time.
+  void record_last_error(const std::string& message, Time at);
+
  private:
   enum class IfMissing { create, fail };
   Database(const std::filesystem::path& path, IfMissing if_missing);

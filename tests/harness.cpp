@@ -50,12 +50,19 @@ Sandbox::Sandbox() {
   std::string pattern = (fs::temp_directory_path() / "foldaway-test-XXXXXX").string();
   if (!mkdtemp(pattern.data())) throw std::system_error(errno, std::generic_category(), "mkdtemp");
   root_ = fs::canonical(pattern);
+  removed_ = root_;
   fs::create_directory(downloads());
+}
+
+Sandbox::Sandbox(const std::string& home_name) : Sandbox() {
+  removed_ = root_;
+  root_ = root_ / home_name;
+  fs::create_directories(downloads());
 }
 
 Sandbox::~Sandbox() {
   std::error_code ignored;
-  fs::remove_all(root_, ignored);
+  fs::remove_all(removed_, ignored);
 }
 
 void Sandbox::write_rules(const std::string& text) const {
