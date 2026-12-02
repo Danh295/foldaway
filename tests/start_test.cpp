@@ -215,6 +215,19 @@ TEST(Start, AnsweringNoAgainKeepsTheFirstCutoff) {
             std::chrono::floor<std::chrono::microseconds>(first));
 }
 
+TEST(Start, ASourceFolderItCannotReadIsReportedAndExitsOne) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  fs::permissions(sandbox.downloads(), fs::perms::none);
+
+  const auto result = sandbox.run_with_answers({"start"}, "y\n");
+  fs::permissions(sandbox.downloads(), fs::perms::owner_all);
+
+  EXPECT_EQ(result.exit_status, 1);
+  EXPECT_TRUE(contains(result.err, "Downloads")) << result.err;
+  EXPECT_TRUE(contains(result.out, "brew services start foldaway")) << result.out;
+}
+
 TEST(Start, RefusesWhileAnotherCommandIsChangingFiles) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kPdfRules);

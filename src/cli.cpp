@@ -402,11 +402,14 @@ int start(const std::filesystem::path& home, std::ostream& out, std::ostream& er
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
+  // A Source folder that could not be read is reported (its files are not in the summary) and makes the exit status
+  // 1, as for a dry run; the question is still asked, about the folders that were read.
+  bool source_problems = false;
   try {
     hold_files_needing_review(*database, planner);
     const Plan plan = planner.plan(loaded->file);
     print_plan_summary(plan, home, out);
-    report_source_problems(plan, home, err);
+    source_problems = report_source_problems(plan, home, err);
     ask_backlog_at_start(*database, plan.planned_at, std::cin, out);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
@@ -414,7 +417,7 @@ int start(const std::filesystem::path& home, std::ostream& out, std::ostream& er
   }
   lock.reset();
   print_timer_advice(out);
-  return 0;
+  return source_problems ? 1 : 0;
 }
 
 // `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
