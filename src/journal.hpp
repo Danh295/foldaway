@@ -41,9 +41,20 @@ struct DoneMove {
 
 // What an undo of one Run has to work with: its done Moves, and the Moves whose outcome is not known (still planned,
 // needs review, or an earlier undo of them left unsettled), which an undo never touches.
+struct UnsettledMove {
+  enum class Why {
+    never_finished,  // still planned: the Run stopped before recording whether the file moved
+    needs_review,    // the rename gave an unexpected error, so the file may or may not have moved
+    undo_unsettled,  // done, but an earlier undo of it stopped or needs review, so it may already be back
+  };
+  std::filesystem::path original;
+  std::filesystem::path destination;
+  Why why = Why::never_finished;
+};
+
 struct UndoableMoves {
   std::vector<DoneMove> done;
-  std::vector<std::filesystem::path> unsettled;  // each one's original path, in the order they were planned
+  std::vector<UnsettledMove> unsettled;  // in the order they were planned
 };
 
 // What a Run left alone for one Skip reason: how many items, and the first few of them by name (with any detail),

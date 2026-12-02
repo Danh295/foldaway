@@ -60,8 +60,8 @@ struct UndoOutcome {
   std::int64_t undoing = 0;            // the Run being undone
   std::optional<std::int64_t> run_id;  // the undo Run; empty when nothing moved back and nothing needs review
   std::vector<UndoMoveOutcome> moves;  // one per done Move it tried, in the order they were planned
-  // Moves of the Run being undone whose outcome is unknown, by original path: never touched.
-  std::vector<std::filesystem::path> unsettled;
+  // Moves of the Run being undone whose outcome is unknown, and why: never touched.
+  std::vector<UnsettledMove> unsettled;
   std::string database_error;  // as RunOutcome::database_error
   std::size_t moved_back() const;
 };

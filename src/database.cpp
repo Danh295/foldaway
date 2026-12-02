@@ -308,7 +308,8 @@ void Database::mark_failed(std::int64_t move_id, const std::string& reason, Time
 
 void Database::mark_needs_review(std::int64_t move_id, const std::string& reason, Time at) {
   Statement(db_,
-            "UPDATE moves SET state = 'needs_review', reason = ?, needs_review_at = ? WHERE id = ? AND state = 'planned'")
+            "UPDATE moves SET state = 'needs_review', reason = ?, needs_review_at = ? "
+            "WHERE id = ? AND state = 'planned'")
       .bind(1, reason)
       .bind(2, microseconds(at))
       .bind(3, move_id)
@@ -341,9 +342,13 @@ std::optional<std::string> Database::run_kind(std::int64_t run_id) {
 }
 
 std::optional<std::int64_t> Database::latest_undoable_run() {
+  // A done Move counts only if no earlier undo of it is unsettled: such a Move is never moved back again until it is
+  // settled, so a Run holding only those would stop every bare `undo` from reaching the Runs before it.
   Statement row(db_,
                 "SELECT id FROM runs WHERE kind IN ('sort', 'fix') AND EXISTS "
-                "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'done') "
+                "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'done' AND NOT EXISTS "
+                "(SELECT 1 FROM moves AS r WHERE r.reverses_move_id = moves.id "
+                "AND r.state IN ('planned', 'needs_review'))) "
                 "ORDER BY id DESC LIMIT 1");
   if (!row.next_row()) return std::nullopt;
   return row.number(0);
@@ -360,8 +365,13 @@ UndoableMoves Database::undoable_moves(std::int64_t run_id) {
   rows.bind(1, run_id);
   UndoableMoves found;
   while (rows.next_row()) {
-    if (rows.text(10) != "done" || rows.number(11) != 0) {
-      found.unsettled.emplace_back(rows.text(1));
+    const std::string state = rows.text(10);
+    if (state != "done" || rows.number(11) != 0) {
+      using Why = UnsettledMove::Why;
+      const Why why = state == "planned" ? Why::never_finished
+                      : state == "needs_review" ? Why::needs_review
+                                                : Why::undo_unsettled;
+      found.unsettled.push_back({rows.text(1), rows.text(2), why});
       continue;
     }
     DoneMove m;

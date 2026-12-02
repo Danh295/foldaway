@@ -59,7 +59,8 @@ class Database {
   void mark_reversed(std::int64_t reverse_move_id, std::int64_t original_move_id, Time at);
   // A Run's kind ("sort", "undo" or "fix"), or nothing if there is no such Run.
   std::optional<std::string> run_kind(std::int64_t run_id);
-  // The newest sort or fix Run, in any state, that still has a done Move: what a bare `undo` reverses.
+  // The newest sort or fix Run, in any state, that still has a done Move no earlier undo left unsettled: what a
+  // bare `undo` reverses.
   std::optional<std::int64_t> latest_undoable_run();
   // A Run's done Moves to move back, and the Moves whose outcome is unknown.
   UndoableMoves undoable_moves(std::int64_t run_id);
@@ -69,8 +70,8 @@ class Database {
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
-  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with its Moves and Skip
-  // counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
+  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with
+  // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
   std::vector<RunRecord> runs_newest_first();
 
  private:

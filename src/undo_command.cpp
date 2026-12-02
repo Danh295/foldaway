@@ -45,9 +45,21 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
     }
     out << "\n";
   }
-  for (const std::filesystem::path& original : outcome.unsettled) {
+  for (const UnsettledMove& m : outcome.unsettled) {
     ++left;
-    out << "  " << original.filename().string() << ": left alone, its move was never recorded as finished\n";
+    out << "  " << m.original.filename().string() << ": left alone, ";
+    switch (m.why) {
+      case UnsettledMove::Why::never_finished: out << "its move was never recorded as finished"; break;
+      case UnsettledMove::Why::needs_review: out << "its move needs review (the system gave an unexpected error)"; break;
+      case UnsettledMove::Why::undo_unsettled: out << "an earlier undo of it stopped or needs review"; break;
+    }
+    out << "; it may be at " << display_path(m.original, home) << " or " << display_path(m.destination, home)
+        << "\n";
+  }
+  if (outcome.moves.empty()) {
+    out << "Nothing could be put back from Run " << outcome.undoing << ": "
+        << (left == 1 ? "its one remaining file has" : "its remaining files have") << " an unknown outcome.\n";
+    return left;
   }
   out << "Put back " << files(outcome.moved_back()) << " from Run " << outcome.undoing;
   if (left > 0) out << "; " << left << (left == 1 ? " left where it is" : " left where they are");
