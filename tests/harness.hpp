@@ -78,11 +78,18 @@ class Sandbox {
   void alter_before_rename(int n) { faults_["FOLDAWAY_TEST_ALTER_BEFORE_RENAME"] = std::to_string(n); }
   void clear_faults() { faults_.clear(); }
 
+  // What `status` learns about the background service (ticket 12). The program runs a stand-in for launchctl
+  // (through FOLDAWAY_TEST_LAUNCHCTL) that exits with this code: 0 as for a loaded service, 113 (the default) as for
+  // one launchd does not know. Without a code, the stand-in cannot be started at all.
+  void set_service_exit(std::optional<int> code) { service_exit_ = code; }
+
  private:
   std::filesystem::path root_;
   std::filesystem::path removed_;  // what the destructor removes: root_, or the temp folder holding it
   int settle_seconds_ = 0;
   std::map<std::string, std::string> faults_;  // environment variables for the program's test-build Filesystem
+  std::optional<int> service_exit_ = 113;
+  std::filesystem::path tools_;  // a temp folder of its own for the launchctl stand-in, removed with the Sandbox
 
   Result run_process(const std::vector<std::string>& args, const std::string* answers) const;
 };

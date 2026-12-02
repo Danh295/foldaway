@@ -454,6 +454,60 @@ TEST(Mover, ARefusalWhoseRecordCannotBeSavedIsStillReportedWithItsReason) {
   EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
 }
 
+TEST(Mover, ARunWhoseMovesWereAllRefusedByTheLastCheckLeavesNoRecord) {
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  std::ofstream(world.sandbox.downloads() / "a.pdf", std::ios::app) << "more";  // changed: tried again next time
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_FALSE(outcome.run_id.has_value());
+  EXPECT_TRUE(world.runs().empty());
+}
+
+TEST(Mover, ARunWhereAMoveFailedIsKeptEvenThoughNothingMoved) {
+  // Ticket 12 (user decision): so `status` can show why the timer moves nothing.
+  World world;
+  touch(world.sandbox.downloads() / "a.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.rename_fails_with = std::errc::operation_not_permitted;
+
+  const auto outcome = world.carry_out(plan);
+
+  EXPECT_EQ(outcome.moved_count(), 0u);
+  ASSERT_TRUE(outcome.run_id.has_value());
+  const auto runs = world.runs();
+  ASSERT_EQ(runs.size(), 1u);
+  EXPECT_EQ(runs[0].at("state"), "finished");
+  EXPECT_EQ(world.moves().at(0).at("state"), "failed");
+}
+
+TEST(Mover, OnlyTheLatestRunWhereEveryMoveFailedIsKept) {
+  // A file the system keeps refusing would otherwise add a Run on every timer pass, without end.
+  World world;
+  // Every rename of a.pdf is refused; any other file moves.
+  world.disk.before_rename = [&](const fs::path& from, const fs::path&) {
+    world.disk.rename_fails_with =
+        from.filename() == "a.pdf" ? std::optional(std::errc::operation_not_permitted) : std::nullopt;
+  };
+  touch(world.sandbox.downloads() / "a.pdf");
+  world.carry_out(world.planner.plan(world.rules));  // Run 1: a fails
+  touch(world.sandbox.downloads() / "b.pdf");
+  const auto moved = world.carry_out(world.planner.plan(world.rules));  // Run 2: b moves, a fails
+  world.carry_out(world.planner.plan(world.rules));                     // Run 3: a fails
+  const auto last = world.carry_out(world.planner.plan(world.rules));   // Run 4: a fails
+
+  const auto runs = harness::query(world.db_path(), "SELECT id FROM runs ORDER BY id");
+  ASSERT_EQ(runs.size(), 2u);  // the Run that moved b, and the latest failed-only one
+  EXPECT_EQ(runs[0].at("id"), std::to_string(*moved.run_id));
+  EXPECT_EQ(runs[1].at("id"), std::to_string(*last.run_id));
+  // Run 2's failed Move of a stays with it.
+  EXPECT_EQ(harness::query(world.db_path(), "SELECT * FROM moves WHERE run_id = " + std::to_string(*moved.run_id))
+                .size(),
+            2u);
+}
+
 TEST(Mover, APlanWithNothingToMoveOpensNoRun) {
   World world;
   touch(world.sandbox.downloads() / "notes.txt");
@@ -516,7 +570,8 @@ TEST(Mover, EveryKnownSafeRenameErrorIsAPlainFailure) {
     ASSERT_EQ(outcome.moves.size(), 1u);
     EXPECT_FALSE(outcome.moves[0].needs_review) << std::make_error_code(error).message();
     EXPECT_EQ(outcome.moves[0].skip, SkipReason::move_failed);
-    EXPECT_TRUE(world.runs().empty());
+    // Kept, with the Move failed, so `status` can show it (ticket 12).
+    EXPECT_EQ(world.moves().at(0).at("state"), "failed");
   }
 }
 

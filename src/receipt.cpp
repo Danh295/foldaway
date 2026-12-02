@@ -1,11 +1,11 @@
 #include "receipt.hpp"
 
 #include <algorithm>
-#include <ctime>
 #include <map>
 #include <string>
 #include <utility>
 
+#include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
 #include "review_command.hpp"
@@ -16,16 +16,6 @@ namespace {
 // "1 file", "2 files".
 std::string count(std::int64_t n, const char* one, const char* many) {
   return std::to_string(n) + " " + (n == 1 ? one : many);
-}
-
-// The local date and time to the minute, such as "2026-11-27 14:03".
-std::string local_time(std::chrono::system_clock::time_point at) {
-  const std::time_t seconds = std::chrono::system_clock::to_time_t(at);
-  std::tm parts{};
-  localtime_r(&seconds, &parts);
-  char text[32];
-  std::strftime(text, sizeof text, "%Y-%m-%d %H:%M", &parts);
-  return text;
 }
 
 // Adds one item left alone to its reason's tally.

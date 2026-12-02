@@ -78,13 +78,26 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
     }
     const bool any_needs_review =
         std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) { return m.needs_review; });
-    if (outcome.moved_count() == 0 && !any_needs_review) {
-      // Every Move was refused by its last check, so no file changed: the pass leaves no record.
+    // A Move the system refused ("move failed") keeps the Run even when nothing moved (ticket 12, user decision), so
+    // `status` can say why the timer moves nothing; `log` and `undo` pass over a Run with no Move that happened.
+    const bool any_move_failed = std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) {
+      return m.skip == SkipReason::move_failed;
+    });
+    if (outcome.moved_count() == 0 && !any_needs_review && !any_move_failed) {
+      // Every Move was refused by its last check (to be tried again), so no file changed: the pass leaves no record.
       database_.forget_run(run_id);
     } else {
       // What was left alone is saved in the same write that finishes the Run, so a finished Run's Receipt is whole.
       database_.finish_run(run_id, clock_.now(), skip_counts(plan, outcome));
       outcome.run_id = run_id;
+      if (outcome.moved_count() == 0 && !any_needs_review) {
+        // Only this latest Run of failures is kept. Best effort: this Run is already recorded whole, so a failure to
+        // tidy the earlier ones is left for the next such Run.
+        try {
+          database_.forget_earlier_failed_runs(run_id);
+        } catch (const DatabaseError&) {
+        }
+      }
     }
   } catch (const DatabaseError& e) {
     // The record can no longer be written, so no more files are moved. What already moved is still reported, and

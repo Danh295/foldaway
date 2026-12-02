@@ -52,6 +52,9 @@ Sandbox::Sandbox() {
   root_ = fs::canonical(pattern);
   removed_ = root_;
   fs::create_directory(downloads());
+  std::string tools = (fs::temp_directory_path() / "foldaway-test-tools-XXXXXX").string();
+  if (!mkdtemp(tools.data())) throw std::system_error(errno, std::generic_category(), "mkdtemp");
+  tools_ = tools;
 }
 
 Sandbox::Sandbox(const std::string& home_name) : Sandbox() {
@@ -63,6 +66,7 @@ Sandbox::Sandbox(const std::string& home_name) : Sandbox() {
 Sandbox::~Sandbox() {
   std::error_code ignored;
   fs::remove_all(removed_, ignored);
+  fs::remove_all(tools_, ignored);
 }
 
 void Sandbox::write_rules(const std::string& text) const {
@@ -114,6 +118,17 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::str
   env_storage.push_back("FOLDAWAY_TEST_NOTIFY_FILE=" + notification_path().string());
   for (const auto& [name, value] : faults_) env_storage.push_back(name + "=" + value);
   if (answers) env_storage.push_back("FOLDAWAY_TEST_ASSUME_TERMINAL=1");
+  // The stand-in for launchctl, so the real service on this machine never changes what a test sees.
+  // Kept outside the root, so tests that compare the home folder's contents never see it.
+  const fs::path launchctl = tools_ / "fake-launchctl";
+  if (service_exit_) {
+    std::ofstream(launchctl, std::ios::binary | std::ios::trunc) << "#!/bin/sh\nexit " << *service_exit_ << "\n";
+    fs::permissions(launchctl, fs::perms::owner_all);
+  } else {
+    std::error_code ignored;
+    fs::remove(launchctl, ignored);
+  }
+  env_storage.push_back("FOLDAWAY_TEST_LAUNCHCTL=" + launchctl.string());
   std::vector<char*> envp;
   for (auto& s : env_storage) envp.push_back(s.data());
   envp.push_back(nullptr);

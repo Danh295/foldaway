@@ -202,7 +202,7 @@ PRAGMA user_version = 1;
     result = sandbox.run({"run"});
   }
 
-  EXPECT_EQ(harness::user_version(sandbox.database_path()), 7);
+  EXPECT_EQ(harness::user_version(sandbox.database_path()), 6);
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM runs").size(), 1u);
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
 }
@@ -416,14 +416,27 @@ TEST(Scheduled, AScheduledRunExitsZeroSilentlyWhenTheLockIsHeldEvenWithABrokenRu
   EXPECT_EQ(result.err, "");
 }
 
-TEST(Scheduled, AScheduledRunWithABrokenRulesFileAndNoLockHeldStillFails) {
+// Ticket 12 (user decision): the problem is saved as the last error, where `status` shows it, so like everything else
+// already in the record it does not fail the timer's run. It is still printed. A manual run still exits 1.
+TEST(Scheduled, AScheduledRunWithABrokenRulesFileSavesItAsTheLastErrorAndExitsZero) {
   harness::Sandbox sandbox;
   sandbox.write_rules("this is not = = toml");
 
   auto result = sandbox.run({"run", "--scheduled"});
 
-  EXPECT_NE(result.exit_status, 0);
+  EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_FALSE(result.err.empty());
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
+  EXPECT_NE(sandbox.run({"run"}).exit_status, 0);
+}
+
+TEST(Scheduled, AScheduledRunWithNoRulesFileSavesItAsTheLastErrorAndExitsZero) {
+  harness::Sandbox sandbox;
+
+  auto result = sandbox.run({"run", "--scheduled"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
 }
 
 TEST(RunSafety, ASourceFolderThatCanBeListedButNotSearchedIsUnreadableNotFullOfBrokenFiles) {

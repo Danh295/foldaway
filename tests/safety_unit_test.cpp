@@ -46,6 +46,50 @@ TEST(Printable, DirectionMarksAndLineSeparatorsAreEscaped) {
   EXPECT_EQ(printable("a\xE2\x80\xA9" "b"), "a\\u{2029}b");  // paragraph separator
 }
 
+// Ticket 12: invisible characters that hide text or make two names look the same.
+TEST(Printable, EscapesInvisibleCharacters) {
+  EXPECT_EQ(printable("a\xE2\x80\x8B" "b"), "a\\u{200b}b");  // zero width space
+  EXPECT_EQ(printable("a\xE2\x80\x8C" "b"), "a\\u{200c}b");  // zero width non-joiner beside ASCII
+  EXPECT_EQ(printable("a\xE2\x80\x8D" "b"), "a\\u{200d}b");  // zero width joiner beside ASCII
+  EXPECT_EQ(printable("a\xE2\x81\xA0" "b"), "a\\u{2060}b");  // word joiner
+  EXPECT_EQ(printable("a\xEF\xBB\xBF" "b"), "a\\u{feff}b");  // zero width no-break space (byte order mark)
+  EXPECT_EQ(printable("a\xE2\x81\xAA" "b"), "a\\u{206a}b");  // first of the deprecated format characters
+  EXPECT_EQ(printable("a\xE2\x81\xAF" "b"), "a\\u{206f}b");  // last of them
+  EXPECT_EQ(printable("a\xE2\x80\x8A" "b"), "a\xE2\x80\x8A" "b");  // hair space, a visible space, is kept
+}
+
+// The joiners are part of emoji sequences and of Persian and Indic spelling: kept between two characters that are not
+// ASCII, escaped beside an ASCII character or at either end, where they could only hide something.
+TEST(Printable, KeepsJoinersInsideEmojiAndNonLatinScripts) {
+  const std::string family = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9";  // man, ZWJ, woman
+  EXPECT_EQ(printable(family + ".png"), family + ".png");
+  const std::string persian = "\xD9\x85\xDB\x8C\xE2\x80\x8C\xD8\xAE\xD9\x88\xD8\xA7\xD9\x87\xD9\x85";  // ZWNJ inside
+  EXPECT_EQ(printable(persian), persian);
+  EXPECT_EQ(printable("\xE2\x80\x8D" "\xD9\x85"), "\\u{200d}\xD9\x85");  // at the start
+  EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8C"), "\xD9\x85\\u{200c}");  // at the end
+  EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8C" "x"), "\xD9\x85\\u{200c}x");  // next to ASCII on one side
+  EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8B" "\xD9\x85"), "\xD9\x85\\u{200b}\xD9\x85");  // the space: always
+}
+
+// A joiner is kept only between two visible characters: never in a run of joiners, beside another invisible or
+// steering character, or beside a broken byte, where it could only hide something.
+TEST(Printable, EscapesJoinersThatCouldHideSomething) {
+  const std::string e = "\xC3\xA9";  // é
+  EXPECT_EQ(printable(e + "\xE2\x80\x8D\xE2\x80\x8D" + e), e + "\\u{200d}\\u{200d}" + e);
+  EXPECT_EQ(printable(e + "\xE2\x80\x8D\xE2\x80\xAE" + e), e + "\\u{200d}\\u{202e}" + e);
+  EXPECT_EQ(printable(e + "\xE2\x80\x8B\xE2\x80\x8C" + e), e + "\\u{200b}\\u{200c}" + e);
+  EXPECT_EQ(printable("\xA9\xE2\x80\x8D" + e), "\xA9\\u{200d}" + e);  // after a stray continuation byte
+  EXPECT_EQ(printable(e + "\xE2\x80\x8D\xC3"), e + "\\u{200d}\xC3");  // before a cut-off character
+}
+
+TEST(Printable, EscapesTagCharacters) {
+  EXPECT_EQ(printable("a\xF3\xA0\x80\x80" "b"), "a\\u{e0000}b");  // U+E0000
+  EXPECT_EQ(printable("a\xF3\xA0\x81\x81" "b"), "a\\u{e0041}b");  // tag latin capital A
+  EXPECT_EQ(printable("a\xF3\xA0\x81\xBF" "b"), "a\\u{e007f}b");  // cancel tag
+  EXPECT_EQ(printable("\xF0\x9F\x98\x80"), "\xF0\x9F\x98\x80");   // an emoji (four bytes too) is kept
+  EXPECT_EQ(printable("cut\xF3\xA0\x81"), "cut\xF3\xA0\x81");     // a broken sequence is kept
+}
+
 TEST(SourceProblemMessage, ADeniedFolderSaysWhatToTry) {
   const foldaway::SourceProblem problem{"/home/Downloads", std::error_code(EPERM, std::generic_category())};
 

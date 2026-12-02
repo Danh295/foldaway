@@ -142,6 +142,16 @@ TEST_F(FixTest, ARefusalWithNoDatabaseYetMakesNothingOnDisk) {
   EXPECT_FALSE(fs::exists(sandbox.data_folder()));
 }
 
+TEST_F(FixTest, StatusShowsAFixRunAsTheLastRun) {
+  touch(downloads() / "notes.xyz");
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\nn\n").exit_status, 0);
+
+  const auto status = sandbox.run({"status"});
+
+  EXPECT_TRUE(contains(status.out, "Last Run: Run 1, fix, ")) << status.out;
+  EXPECT_TRUE(contains(status.out, "moved 1 file")) << status.out;
+}
+
 TEST_F(FixTest, AFileWithNoExtensionIsMovedWithNoQuestion) {
   touch(downloads() / "README", "read me");
 

@@ -16,13 +16,13 @@
     - An empty answer or the end of input prints "Nothing was moved." and exits 1.
     - Receipts list fix Moves under `Rule "fix"`.
 - [x] A `fix` Move records two paths: where the file was before the fix (for recovery) and where undo should put it (where foldaway first found it).
-  - Note: migration 7 adds `moves.put_back_path`. It is NULL except on fix Moves of files foldaway had moved, and fixing a fix carries the first put-back path forward. `original_path` stays the path from before the fix, which recovery and review holds use.
+  - Note: migration 6 adds `moves.put_back_path`. It is NULL except on fix Moves of files foldaway had moved, and fixing a fix carries the first put-back path forward. `original_path` stays the path from before the fix, which recovery and review holds use.
 - [x] "From now on" is asked only for an extension no hand-written Rule covers; otherwise it says "Your rules.toml sends .pdf to PDFs. Edit it to change that." A file with no extension is moved with no question.
   - Note: a hand-written Rule covers an extension if its only condition is an extensions list that holds it, or if it has no conditions at all. A Rule that also needs a name glob or a size does not cover it. The message names the Rule. When an enabled Learned rule already sends that extension to the chosen folder, fix says so and does not ask.
 - [x] Learned rules live in the database, never the rules file, lose ties to hand-written rules, use the top-level idle time, and can be turned off.
-  - Note: they are in the `learned_rules` table (migration 7). Migration 6 is a placeholder for ticket 12, to be replaced by its real step when the two are merged.
+  - Note: they are in the `learned_rules` table (migration 6; ticket 12 added none).
     - `run`, the dry run and `unsorted` add the enabled ones after the hand-written Rules, named "Learned rule N (.ext)", with no idle time of their own.
-    - At most one is on per extension. Adding one, or turning one on, switches the others for that extension off and says so (decision for the user to confirm).
+    - At most one is on per extension. Adding one, or turning one on, switches the others for that extension off and says so (the user kept this).
 - [x] `rules learned` lists them with numeric ids; `rules learned off <id>` and `on <id>` switch one.
   - Note: `src/learned_rules.*`. It never makes a database and takes no Lock, because it changes only the record. An unknown id prints "There is no Learned rule N." and exits 1.
 - [x] A Learned rule stays after `undo` of its `fix` Run, and undo prints one line naming it and the exact `rules learned off <id>` command.
