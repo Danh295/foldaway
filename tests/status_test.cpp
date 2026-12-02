@@ -224,7 +224,7 @@ TEST(Status, AScheduledRunWithABrokenRulesFileSavesWhyAsTheLastError) {
   const auto run = sandbox.run({"run", "--scheduled"});
   const auto result = sandbox.run({"status"});
 
-  EXPECT_NE(run.exit_status, 0);
+  EXPECT_EQ(run.exit_status, 0) << run.err;
   EXPECT_TRUE(contains(result.out, "Last error, ")) << result.out;
   EXPECT_TRUE(contains(result.out, "rules.toml")) << result.out;
   EXPECT_TRUE(contains(result.out, "problem found")) << result.out;
@@ -263,6 +263,26 @@ TEST(Status, ShowsFailedMovesOfTheLastRunFromTheRecord) {
   EXPECT_TRUE(contains(result.out, "1 file failed to move:")) << result.out;
   EXPECT_TRUE(contains(result.out, "~/Downloads/b.pdf: move failed")) << result.out;
   EXPECT_FALSE(contains(result.out, "a.pdf:")) << result.out;
+}
+
+TEST(Status, ARunWhoseOnlyMoveFailedIsKeptForStatusButHiddenFromLogAndUndo) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "b.pdf");
+  harness::Result run;
+  {
+    Immutable stuck(sandbox.downloads() / "b.pdf");
+    run = sandbox.run({"run", "--scheduled"});
+  }
+
+  EXPECT_EQ(run.exit_status, 0) << run.err;
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM runs").size(), 1u);
+  const auto status = sandbox.run({"status"});
+  EXPECT_TRUE(contains(status.out, "Last Run: Run 1, sort, ")) << status.out;
+  EXPECT_TRUE(contains(status.out, "moved 0 files")) << status.out;
+  EXPECT_TRUE(contains(status.out, "~/Downloads/b.pdf: move failed")) << status.out;
+  EXPECT_TRUE(contains(sandbox.run({"log"}).out, "No Receipts yet")) << sandbox.run({"log"}).out;
+  EXPECT_TRUE(contains(sandbox.run({"undo"}).out, "Nothing to undo"));
 }
 
 TEST(Status, ListsMovesThatNeedReviewUntilResolved) {

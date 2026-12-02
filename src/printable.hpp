@@ -11,7 +11,8 @@ namespace foldaway {
 // is shown differently from one holding a real line break. The C1 controls, the bidirectional controls and marks, and
 // the line and paragraph separators, and invisible characters (zero-width spaces and joiners, the byte order mark, the
 // deprecated format characters and the tag characters), which take more than one byte, are written as "\u{202e}" so
-// they cannot steer the terminal, break a line, reorder how a name reads or hide part of it.
+// they cannot steer the terminal, break a line, reorder how a name reads or hide part of it. The zero-width joiner
+// and non-joiner are kept between two characters that are not ASCII (emoji sequences, Persian and Indic names).
 // Everything else, accents included, is kept as it is. Apply it once, where the text is printed: what is stored keeps
 // the real text.
 std::string printable(std::string_view text);

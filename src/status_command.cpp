@@ -98,7 +98,7 @@ int status_command(const std::filesystem::path& home, std::ostream& out, std::os
   Database::StatusRecord status;
   try {
     if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      status = database->status();
+      status = database->status(describe(SkipReason::move_failed));
     }
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";

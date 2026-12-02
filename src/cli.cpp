@@ -253,14 +253,12 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   std::unique_ptr<Database> database;
   if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
   // A timer Run opens the database before reading the rules file, so a rules file it cannot use is saved as the last
-  // error and `status` can say why the timer did nothing (nobody reads the timer's own output).
+  // error and `status` can say why the timer did nothing (nobody reads the timer's own output). Once it is in the
+  // record the timer's run exits 0, as for every other problem already recorded; 1 only if it could not be saved.
   if (scheduled) {
     std::vector<std::string> problems;
     loaded = load_rules(home, IfMissing::refuse, out, err, &problems);
-    if (!loaded) {
-      update_last_error(*database, problems, clock.now(), err);
-      return 1;
-    }
+    if (!loaded) return update_last_error(*database, problems, clock.now(), err) ? 0 : 1;
   }
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   // Any Run that stopped part way is settled before this one plans anything, so a file it left where it was is

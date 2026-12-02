@@ -49,13 +49,26 @@ TEST(Printable, DirectionMarksAndLineSeparatorsAreEscaped) {
 // Ticket 12: invisible characters that hide text or make two names look the same.
 TEST(Printable, EscapesInvisibleCharacters) {
   EXPECT_EQ(printable("a\xE2\x80\x8B" "b"), "a\\u{200b}b");  // zero width space
-  EXPECT_EQ(printable("a\xE2\x80\x8C" "b"), "a\\u{200c}b");  // zero width non-joiner
-  EXPECT_EQ(printable("a\xE2\x80\x8D" "b"), "a\\u{200d}b");  // zero width joiner
+  EXPECT_EQ(printable("a\xE2\x80\x8C" "b"), "a\\u{200c}b");  // zero width non-joiner beside ASCII
+  EXPECT_EQ(printable("a\xE2\x80\x8D" "b"), "a\\u{200d}b");  // zero width joiner beside ASCII
   EXPECT_EQ(printable("a\xE2\x81\xA0" "b"), "a\\u{2060}b");  // word joiner
   EXPECT_EQ(printable("a\xEF\xBB\xBF" "b"), "a\\u{feff}b");  // zero width no-break space (byte order mark)
   EXPECT_EQ(printable("a\xE2\x81\xAA" "b"), "a\\u{206a}b");  // first of the deprecated format characters
   EXPECT_EQ(printable("a\xE2\x81\xAF" "b"), "a\\u{206f}b");  // last of them
   EXPECT_EQ(printable("a\xE2\x80\x8A" "b"), "a\xE2\x80\x8A" "b");  // hair space, a visible space, is kept
+}
+
+// The joiners are part of emoji sequences and of Persian and Indic spelling: kept between two characters that are not
+// ASCII, escaped beside an ASCII character or at either end, where they could only hide something.
+TEST(Printable, KeepsJoinersInsideEmojiAndNonLatinScripts) {
+  const std::string family = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9";  // man, ZWJ, woman
+  EXPECT_EQ(printable(family + ".png"), family + ".png");
+  const std::string persian = "\xD9\x85\xDB\x8C\xE2\x80\x8C\xD8\xAE\xD9\x88\xD8\xA7\xD9\x87\xD9\x85";  // ZWNJ inside
+  EXPECT_EQ(printable(persian), persian);
+  EXPECT_EQ(printable("\xE2\x80\x8D" "\xD9\x85"), "\\u{200d}\xD9\x85");  // at the start
+  EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8C"), "\xD9\x85\\u{200c}");  // at the end
+  EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8C" "x"), "\xD9\x85\\u{200c}x");  // next to ASCII on one side
+  EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8B" "\xD9\x85"), "\xD9\x85\\u{200b}\xD9\x85");  // the space: always
 }
 
 TEST(Printable, EscapesTagCharacters) {

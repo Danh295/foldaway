@@ -554,7 +554,7 @@ void Database::clear_last_error() {
   Statement(db_, "DELETE FROM last_error").run();
 }
 
-Database::StatusRecord Database::status() {
+Database::StatusRecord Database::status(const std::string& failure_words) {
   if (sqlite3_exec(db_, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
     throw DatabaseError(std::string("database read failed: ") + sqlite3_errmsg(db_));
   }
@@ -568,8 +568,11 @@ Database::StatusRecord Database::status() {
                 "SELECT id, kind, state, started_at, "
                 "(SELECT count(*) FROM moves WHERE run_id = runs.id AND state IN ('done', 'undone')), "
                 "(SELECT count(*) FROM moves WHERE run_id = runs.id AND state = 'undone') FROM runs WHERE EXISTS "
-                "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state IN ('done', 'undone')) "
+                "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND (moves.state IN ('done', 'undone') OR "
+                "(moves.state = 'failed' AND (moves.reason = ?1 OR "
+                "substr(moves.reason, 1, length(?1) + 2) = ?1 || ' (')))) "
                 "ORDER BY id DESC LIMIT 1");
+  run.bind(1, std::string_view(failure_words));
   if (run.next_row()) {
     StatusRecord::LastRun last;
     last.id = run.number(0);

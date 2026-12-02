@@ -77,8 +77,13 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
     }
     const bool any_needs_review =
         std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) { return m.needs_review; });
-    if (outcome.moved_count() == 0 && !any_needs_review) {
-      // Every Move was refused by its last check, so no file changed: the pass leaves no record.
+    // A Move the system refused ("move failed") keeps the Run even when nothing moved (ticket 12, user decision), so
+    // `status` can say why the timer moves nothing; `log` and `undo` pass over a Run with no Move that happened.
+    const bool any_move_failed = std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) {
+      return m.skip == SkipReason::move_failed;
+    });
+    if (outcome.moved_count() == 0 && !any_needs_review && !any_move_failed) {
+      // Every Move was refused by its last check (to be tried again), so no file changed: the pass leaves no record.
       database_.forget_run(run_id);
     } else {
       // What was left alone is saved in the same write that finishes the Run, so a finished Run's Receipt is whole.

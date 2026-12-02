@@ -77,7 +77,14 @@ std::string printable(std::string_view text) {
         if ((next & 0xC0) != 0x80) valid = false;
         code_point = (code_point << 6) | (next & 0x3F);
       }
-      if (valid && is_wide_control(code_point)) {
+      // The joiners (U+200C, U+200D) belong inside emoji sequences and Persian or Indic spelling, between two
+      // characters that are not ASCII; beside an ASCII character, or at either end, they can only hide something.
+      // A byte below 0x80 is a whole ASCII character, and the last byte of any longer one is 0x80 or above.
+      const bool joiner = code_point == 0x200C || code_point == 0x200D;
+      const bool joins_wide_characters = joiner && i > 0 && i + length < text.size() &&
+                                         static_cast<unsigned char>(text[i - 1]) >= 0x80 &&
+                                         static_cast<unsigned char>(text[i + length]) >= 0x80;
+      if (valid && is_wide_control(code_point) && !joins_wide_characters) {
         escape_code_point(out, code_point);
         i += length - 1;
         continue;

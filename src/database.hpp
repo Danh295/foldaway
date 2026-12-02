@@ -113,11 +113,13 @@ class Database {
       std::int64_t undone = 0;          // of those, put back by an undo
       std::vector<MoveRecord> failed;   // its failed Moves, each with its reason
     };
-    std::optional<LastRun> last_run;  // the most recent Run, in any state, with a Move that happened
+    // The most recent Run, in any state, with a Move that happened or a Move the system refused (a failed Move whose
+    // reason is failure_words, alone or followed by " (detail)").
+    std::optional<LastRun> last_run;
     std::vector<MoveRecord> needs_review;  // every needs-review Move not yet resolved, oldest first
     std::optional<LastError> last_error;
   };
-  StatusRecord status();
+  StatusRecord status(const std::string& failure_words);
 
  private:
   enum class IfMissing { create, fail };
