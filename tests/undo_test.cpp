@@ -453,6 +453,6 @@ INSERT INTO runs VALUES (1, 'sort', 'finished', 0, 0);
 
   EXPECT_EQ(undo.exit_status, 0) << undo.out << undo.err;
   EXPECT_EQ(read(downloads() / "a.pdf"), "kept");
-  EXPECT_EQ(harness::user_version(sandbox.database_path()), 6);
+  EXPECT_EQ(harness::user_version(sandbox.database_path()), 7);
   EXPECT_EQ(moves("run_id = 1").at(0).at("state"), "undone");
 }

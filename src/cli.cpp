@@ -28,7 +28,9 @@
 #include "paths.hpp"
 #include "planner.hpp"
 #include "printable.hpp"
+#include "prompt.hpp"
 #include "run_safety.hpp"
+#include "start_command.hpp"
 #include "receipt.hpp"
 #include "command_setup.hpp"
 #include "fault_filesystem.hpp"
@@ -177,8 +179,8 @@ void leave_out_own_data_folder(RulesFile& rules, const std::filesystem::path& ho
 }
 
 // The Plan a Run would make now, for the commands that only look (the dry run and `why`): the same Rules (the
-// enabled Learned rules after the hand-written ones), the same holds for Moves that need review, and the same reserved
-// data folder. Never makes a database, takes no Lock and runs no recovery. A database that cannot be read does not
+// enabled Learned rules after the hand-written ones), the same holds for Moves that need review and for the Backlog,
+// and the same reserved data folder. Never makes a database, takes no Lock and runs no recovery. A database that cannot be read does not
 // stop it: the Plan is made without the holds and the Learned rules, with a warning naming who (as in "the dry run").
 Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Filesystem& filesystem, const Clock& clock,
                   const std::string& who, std::ostream& err) {
@@ -189,10 +191,11 @@ Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Fil
     if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
       hold_files_needing_review(*database, planner);
       append_learned_rules(*database, rules);
+      if (const auto cutoff = database->backlog_cutoff()) planner.leave_backlog_before(*cutoff);
     }
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; " << who
-        << " cannot tell which files a Move needing review holds back, so it may show them moving, "
+        << " cannot tell which files a Move needing review or the Backlog holds back, so it may show them moving, "
            "and it leaves out any Learned rules.\n";
   }
   return planner.plan(rules);
@@ -237,9 +240,14 @@ void point_to_receipt(const RunOutcome& outcome, std::ostream& out) {
       << "\" puts these files back.\n";
 }
 
-// `run`: carry out the Plan. Never asks a question. Holds the Lock from before planning until the last Move is
-// recorded, so two file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer.
-int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& out, std::ostream& err) {
+// `run`: carry out the Plan. Never asks a question, except that backlog (`--backlog`) asks the Backlog question
+// again first, which needs a terminal. Holds the Lock from before planning until the last Move is recorded, so two
+// file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer (never with backlog).
+int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, std::ostream& out, std::ostream& err) {
+  if (backlog && !input_is_terminal()) {
+    err << needs_terminal_message("foldaway run --backlog") << "\n";
+    return 1;
+  }
   // A timer Run takes the Lock before reading the rules file, so if another command is at work it exits quietly
   // whatever state the rules file is in meanwhile (the other command may be `start` rewriting it). A manual Run
   // reads the rules first, so a missing rules file makes nothing on disk.
@@ -278,13 +286,23 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   // planned again below, and one it moved is not.
   bool recovered_needs_review = false;
   if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
+  // Asked under the Lock and before planning, so a Yes tidies the Backlog in this same Run.
+  if (backlog) {
+    try {
+      ask_backlog_again(*database, std::cin, out);
+    } catch (const DatabaseError& e) {
+      err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
+      return 1;
+    }
+  }
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
-  // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks.
-  // The Learned rules come after the hand-written Rules, so they lose every tie.
+  // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks,
+  // and a file in the Backlog for good. The Learned rules come after the hand-written Rules, so they lose every tie.
   try {
     hold_files_needing_review(*database, planner);
     append_learned_rules(*database, loaded->file);
+    if (const auto cutoff = database->backlog_cutoff()) planner.leave_backlog_before(*cutoff);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     update_last_error(*database, {std::string(e.what()) + "; nothing was moved."}, clock.now(), err);
@@ -364,6 +382,54 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   // A manual Run exits 1 when recovery flagged a Move as needing review, as for one of its own Moves.
   if (recovered_needs_review && !scheduled) return 1;
   return run_exit_status(plan, outcome, scheduled);
+}
+
+// `start`: first-time setup. Makes the default rules file if there is none (never replacing one), prints a dry-run
+// summary, asks the Backlog question and ends with how to start the timer. Moves no file. Needs a terminal, which it
+// checks before making anything. Holds the Lock from before the rules file is made until the answer is saved, so a
+// timer Run cannot move the Backlog while the question waits.
+int start(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  if (!input_is_terminal()) {
+    err << needs_terminal_message("foldaway start") << "\n";
+    return 1;
+  }
+  std::error_code error;
+  std::filesystem::create_directories(data_folder(home), error);
+  if (error) {
+    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
+    return 1;
+  }
+  int status = 0;
+  std::optional<Lock> lock = take_command_lock(home, false, err, status);
+  if (!lock) return status;
+  std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
+  if (!loaded) return 1;
+  std::unique_ptr<Database> database;
+  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
+
+  // The summary shows every file the rules would move now, the Backlog included: the question is about them.
+  RealFilesystem filesystem;
+  SystemClock clock;
+  leave_out_own_data_folder(loaded->file, home, filesystem, err);
+  Planner planner(filesystem, clock, settle_wait());
+  planner.reserve_folder(data_folder(home));
+  // A Source folder that could not be read is reported (its files are not in the summary) and makes the exit status
+  // 1, as for a dry run; the question is still asked, about the folders that were read.
+  bool source_problems = false;
+  try {
+    hold_files_needing_review(*database, planner);
+    append_learned_rules(*database, loaded->file);  // the summary shows what a Run would do, Learned rules included
+    const Plan plan = planner.plan(loaded->file);
+    print_plan_summary(plan, home, out);
+    source_problems = report_source_problems(plan, home, err);
+    ask_backlog_at_start(*database, plan.planned_at, std::cin, out);
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
+  }
+  lock.reset();
+  print_timer_advice(out);
+  return source_problems ? 1 : 0;
 }
 
 // `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
@@ -454,9 +520,17 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   // Given only by the Homebrew service's timer, so it is left out of the help (an empty group hides an option).
   run->add_flag("--scheduled", scheduled, "Run from the timer: skip quietly if another command holds the lock")
       ->group("");
+  bool backlog = false;
+  run->add_flag("--backlog", backlog, "Ask again whether to tidy the Backlog (the files there at setup)")
+      ->excludes("--dry-run")
+      ->excludes("--scheduled");
   run->callback([&] {
-    status = dry ? dry_run(home, out, err) : real_run(home, scheduled, out, err);
+    status = dry ? dry_run(home, out, err) : real_run(home, scheduled, backlog, out, err);
   });
+
+  app.add_subcommand("start", "First-time setup: make the rules file, show what would move, and ask about the "
+                              "Backlog")
+      ->callback([&] { status = start(home, out, err); });
 
   app.add_subcommand("unsorted", "List files no Rule matches")->callback([&] {
     status = unsorted(home, out, err);

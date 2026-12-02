@@ -55,6 +55,9 @@ enum class SkipReason {
   // The file is at a path of a Move whose outcome is unknown (needs review, not yet resolved): it may be that very
   // file, so nothing is done with it until a person looks (`review resolve`). detail says how to resolve it.
   needs_review,
+  // The file was already idle at the Backlog cutoff: at setup the user chose to leave the idle files already there
+  // alone for good (ticket 13). No detail; `status` says how to change that choice.
+  backlog,
 };
 
 // How far a Plan goes for each file.
@@ -157,6 +160,11 @@ class Planner {
   // "." parts dropped), so another spelling of the Source folder does not slip past it.
   void hold_for_review(const std::filesystem::path& path, std::string detail);
 
+  // The Backlog cutoff: a file a Rule matches that was added before cutoff and already idle at it, by that Rule's
+  // idle time (see in_backlog: opening or changing it later does not free it), is left alone as "in the Backlog",
+  // before the idle check. A file not yet idle at the cutoff, or added at or after it, is tidied as usual.
+  void leave_backlog_before(std::chrono::system_clock::time_point cutoff) { backlog_cutoff_ = cutoff; }
+
   Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;
 
   // The check just before a move: whether the file still has the size, modified time and identity (disk and
@@ -226,6 +234,7 @@ class Planner {
   std::chrono::seconds settle_wait_;
   std::filesystem::path reserved_path_;
   std::map<std::string, std::string> held_;  // folded path -> detail, from hold_for_review
+  std::optional<std::chrono::system_clock::time_point> backlog_cutoff_;
 };
 
 }  // namespace foldaway

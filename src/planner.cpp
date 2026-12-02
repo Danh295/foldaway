@@ -219,6 +219,11 @@ bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& 
     decision.skip = SkipReason::unreadable_file;
     return false;
   }
+  if (backlog_cutoff_ && in_backlog(*dates, idle_hours_for(rule, rules), *backlog_cutoff_)) {
+    // No detail: a Receipt would repeat it after every example name. `status` says how to change the choice.
+    decision.skip = SkipReason::backlog;
+    return false;
+  }
   IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(rule, rules), now);
   switch (verdict.state) {
     case IdleState::idle: return true;
@@ -248,6 +253,7 @@ const char* describe(SkipReason reason) {
     case SkipReason::destination_unchecked: return "destination cannot be checked";
     case SkipReason::destination_is_source: return "destination is a Source folder";
     case SkipReason::needs_review: return "needs review";
+    case SkipReason::backlog: return "in the Backlog";
   }
   return "unknown";
 }

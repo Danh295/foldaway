@@ -63,4 +63,14 @@ IdleVerdict idle_verdict(const FileDates& dates, std::int64_t idle_hours, std::c
   return {IdleState::waiting, describe_left(idle_from - now) + " left, counted from when it was " + counted_from};
 }
 
+bool in_backlog(const FileDates& dates, std::int64_t idle_hours, std::chrono::system_clock::time_point cutoff) {
+  const std::chrono::system_clock::time_point added = dates.added.value_or(dates.modified);
+  if (added >= cutoff) return false;  // a new arrival
+  FileDates then;
+  then.added = added;
+  then.modified = dates.modified <= cutoff ? dates.modified : added;
+  if (dates.last_opened && *dates.last_opened <= cutoff) then.last_opened = dates.last_opened;
+  return idle_verdict(then, idle_hours, cutoff).state == IdleState::idle;
+}
+
 }  // namespace foldaway

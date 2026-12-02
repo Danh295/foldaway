@@ -912,3 +912,124 @@ TEST(PlannerReview, TheHeldPathIsComparedAsAMacDiskComparesNames) {
   ASSERT_EQ(plan.decisions.size(), 1u);
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::needs_review);
 }
+
+// The Backlog cutoff (ticket 13): a file that was already idle at the cutoff (by its matching Rule's idle time) is
+// left alone for good; one that was not yet idle then is tidied once it is.
+TEST(PlannerBacklog, AFileAlreadyIdleAtTheCutoffIsLeftAlone) {
+  IdleWorld world(dates(hours(48), hours(48)));  // 28 hours old at the cutoff; the idle time is 24
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(20));
+
+  const Plan plan = planner.plan(world.rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::backlog);
+  EXPECT_EQ(plan.decisions[0].rule_name, "PDFs");
+  EXPECT_TRUE(plan.decisions[0].destination.empty());
+  EXPECT_STREQ(foldaway::describe(SkipReason::backlog), "in the Backlog");
+}
+
+TEST(PlannerBacklog, AFileIdleExactlyAtTheCutoffIsInTheBacklog) {
+  IdleWorld world(dates(hours(48), hours(48)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(24));
+
+  EXPECT_EQ(planner.plan(world.rules).decisions.at(0).skip, SkipReason::backlog);
+}
+
+TEST(PlannerBacklog, AFileNotYetIdleAtTheCutoffMovesOnceIdle) {
+  // Added 10 hours before the cutoff (not idle then, with 24 hours), and idle now.
+  IdleWorld world(dates(hours(30), hours(30)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(20));
+
+  const Decision d = planner.plan(world.rules).decisions.at(0);
+
+  EXPECT_FALSE(d.skip.has_value());
+  EXPECT_EQ(d.destination, fs::path("/out/a.pdf"));
+}
+
+TEST(PlannerBacklog, AFileNotYetIdleAtTheCutoffWaitsAsUsual) {
+  // Downloaded minutes before setup: not in the Backlog, just not idle yet.
+  IdleWorld world(dates(hours(1), hours(1)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - std::chrono::minutes(50));
+
+  EXPECT_EQ(planner.plan(world.rules).decisions.at(0).skip, SkipReason::not_idle_yet);
+}
+
+TEST(PlannerBacklog, TheMatchingRulesOwnIdleTimeDecides) {
+  IdleWorld world(dates(hours(10), hours(10)));  // 5 hours old at the cutoff
+  world.rules.rules[0].idle_hours = 2;
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(5));
+
+  EXPECT_EQ(planner.plan(world.rules).decisions.at(0).skip, SkipReason::backlog);
+}
+
+TEST(PlannerBacklog, AChangeBeforeTheCutoffMeansItWasNotIdleThen) {
+  // Added long ago but changed 5 hours before the cutoff: not idle at the cutoff, and idle now.
+  IdleWorld world(dates(hours(100), hours(55)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(50));
+
+  EXPECT_FALSE(planner.plan(world.rules).decisions.at(0).skip.has_value());
+}
+
+TEST(PlannerBacklog, AFileAddedAfterTheCutoffIsUnaffected) {
+  IdleWorld world(dates(hours(30), hours(30)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(40));
+
+  const Plan plan = planner.plan(world.rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_FALSE(plan.decisions[0].skip.has_value());
+  EXPECT_EQ(plan.decisions[0].destination, fs::path("/out/a.pdf"));
+}
+
+TEST(PlannerBacklog, AFileAddedAtTheCutoffIsANewArrival) {
+  IdleWorld world(dates(hours(30), hours(30)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(30));
+
+  EXPECT_FALSE(planner.plan(world.rules).decisions.at(0).skip.has_value());
+}
+
+TEST(PlannerBacklog, OpeningOrChangingABacklogFileDoesNotFreeIt) {
+  // Idle at the cutoff, then changed and opened after it: still the Backlog. Dates after the cutoff say nothing
+  // about whether it was idle then, so they are not counted.
+  IdleWorld world(dates(hours(100), hours(30), hours(28)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(50));
+
+  EXPECT_EQ(planner.plan(world.rules).decisions.at(0).skip, SkipReason::backlog);
+}
+
+TEST(PlannerBacklog, WithoutAnAddedDateTheModifiedDateDecides) {
+  IdleWorld world(dates(std::nullopt, hours(100)));
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(50));
+
+  EXPECT_EQ(planner.plan(world.rules).decisions.at(0).skip, SkipReason::backlog);
+}
+
+TEST(PlannerBacklog, AnUnmatchedFileStaysUnmatched) {
+  IdleWorld world(dates(hours(100), hours(100)));
+  world.rules.rules = {rule("Images", "/out", {"png"})};
+  FixedClock clock(kNoon);
+  Planner planner(world.disk, clock);
+  planner.leave_backlog_before(kNoon - hours(50));
+
+  EXPECT_EQ(planner.plan(world.rules).decisions.at(0).skip, SkipReason::no_matching_rule);
+}

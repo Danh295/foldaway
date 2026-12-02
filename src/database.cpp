@@ -11,7 +11,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 6> kMigrations{
+constexpr std::array<std::string_view, 7> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -96,6 +96,14 @@ CREATE TABLE learned_rules (
   enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
   created_by_run INTEGER NOT NULL REFERENCES runs(id),
   created_at INTEGER NOT NULL
+);
+)sql",
+    // 7: the Backlog cutoff (ticket 13). Saved when setup's Backlog question is answered No: a file already idle at
+    // it is never moved. One row at most; none means every idle file is tidied.
+    R"sql(
+CREATE TABLE backlog_cutoff (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  at INTEGER NOT NULL
 );
 )sql",
 };
@@ -592,6 +600,22 @@ void Database::clear_last_error() {
   // Looked for first, so a Run with nothing to record writes nothing.
   if (Statement(db_, "SELECT count(*) FROM last_error").one_number() == 0) return;
   Statement(db_, "DELETE FROM last_error").run();
+}
+
+std::optional<Database::Time> Database::backlog_cutoff() {
+  Statement row(db_, "SELECT at FROM backlog_cutoff WHERE id = 1");
+  if (!row.next_row()) return std::nullopt;
+  return Time(std::chrono::microseconds(row.number(0)));
+}
+
+void Database::keep_backlog_cutoff(Time at) {
+  // An existing cutoff is kept: moving it later would freeze files that arrived since.
+  Statement(db_, "INSERT OR IGNORE INTO backlog_cutoff (id, at) VALUES (1, ?)").bind(1, microseconds(at)).run();
+}
+
+void Database::clear_backlog_cutoff() {
+  if (!backlog_cutoff()) return;
+  Statement(db_, "DELETE FROM backlog_cutoff").run();
 }
 
 void Database::forget_earlier_failed_runs(std::int64_t run_id) {

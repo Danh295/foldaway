@@ -22,19 +22,11 @@
 #include "paths.hpp"
 #include "planner.hpp"
 #include "printable.hpp"
+#include "prompt.hpp"
 #include "review_command.hpp"
 #include "rule_engine.hpp"
 
 namespace foldaway {
-
-bool input_is_terminal() {
-#ifdef FOLDAWAY_TEST_HOOKS
-  if (const char* value = std::getenv("FOLDAWAY_TEST_ASSUME_TERMINAL"); value && std::string_view(value) == "1") {
-    return true;
-  }
-#endif
-  return isatty(STDIN_FILENO) == 1;
-}
 
 namespace {
 
@@ -80,21 +72,6 @@ Found classify(const Filesystem& filesystem, Database* database, const RulesFile
     }
   }
   return {};
-}
-
-// Reads one answer line, without the line end or surrounding spaces. Empty at the end of input, after ending the
-// prompt's line so what follows starts on its own.
-std::string answer(std::istream& in, std::ostream& out) {
-  out << std::flush;
-  std::string line;
-  if (!std::getline(in, line)) {
-    out << "\n";
-    return "";
-  }
-  const auto blank = [](unsigned char c) { return std::isspace(c) != 0; };
-  line.erase(line.begin(), std::find_if_not(line.begin(), line.end(), blank));
-  line.erase(std::find_if_not(line.rbegin(), line.rend(), blank).base(), line.end());
-  return line;
 }
 
 // The folder the user typed, if it is one foldaway can use: absolute or starting with "~/", with no "..".
@@ -218,7 +195,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   Planner planner(filesystem, clock);
   planner.reserve_folder(data_folder(home));
   out << "Where should it go? Type a folder starting with / or ~/ (nothing cancels): ";
-  const std::string typed = answer(in, out);
+  const std::string typed = read_answer(in, out);
   if (typed.empty()) {
     out << "Nothing was moved.\n";
     return 1;
@@ -258,11 +235,9 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
     } else if (same) {
       out << describe_learned_rule(*same, home) << " already sends ." << printable(extension) << " files there.\n";
     } else {
-      out << "From now on, move ." << printable(extension) << " files to " << display_path(*folder, home)
-          << "? [y/N] ";
-      std::string yes = answer(in, out);
-      std::transform(yes.begin(), yes.end(), yes.begin(), [](unsigned char c) { return std::tolower(c); });
-      learn = yes == "y" || yes == "yes";
+      learn = ask_yes_no(in, out,
+                         "From now on, move ." + printable(extension) + " files to " + display_path(*folder, home) +
+                             "?");
     }
   }
   database.reset();

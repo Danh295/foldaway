@@ -167,6 +167,16 @@ TEST_F(WhyTest, AFileANeedsReviewMoveHoldsIsNeedsReview) {
   EXPECT_TRUE(contains(why.out, "foldaway review resolve 1")) << why.out;
 }
 
+TEST_F(WhyTest, AFileLeftInTheBacklogIsInTheBacklog) {
+  touch(downloads() / "old.pdf");
+  ASSERT_EQ(sandbox.run_with_answers({"start"}, "n\n").exit_status, 0);  // leave the Backlog alone for good
+
+  const auto why = sandbox.run({"why", "old.pdf"});
+
+  EXPECT_EQ(why.exit_status, 0) << why.out << why.err;
+  EXPECT_TRUE(contains(why.out, "old.pdf: left alone, in the Backlog")) << why.out;
+}
+
 TEST_F(WhyTest, AnUnknownFileSaysSoAndExits1) {
   const auto why = sandbox.run({"why", "nothing.pdf"});
 
