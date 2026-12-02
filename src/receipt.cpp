@@ -100,8 +100,12 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   std::map<std::pair<std::string, std::filesystem::path>, std::size_t> index;
   std::int64_t moved = 0;
   std::int64_t unsettled = 0;
+  std::int64_t undone = 0;
+  std::vector<const MoveRecord*> review;
   for (const MoveRecord& m : run.moves) {
     if (m.state == "planned") ++unsettled;
+    if (m.state == "undone") ++undone;
+    if (m.state == "needs_review") review.push_back(&m);
     if (m.state != "done") continue;
     ++moved;
     const std::filesystem::path folder = m.destination.parent_path();
@@ -133,6 +137,7 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   // Still going (log reads while a Run works) or stopped part way; recovery (ticket 10) tells which.
   if (!finished) out << " (not finished: still going, or stopped part way)";
   out << "\n";
+  if (run.undid) out << "  Undid Run " << *run.undid << "\n";
 
   for (const Group& g : groups) {
     out << "  Rule \"" << printable(g.rule_name) << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
@@ -166,7 +171,17 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
       out << ")\n";
     }
   }
-  if (moved > 0) out << "  Undo: foldaway undo --run " << run.id << "\n";
+  if (!review.empty()) {
+    out << "  Needs review: " << count(static_cast<std::int64_t>(review.size()), "file", "files")
+        << " whose move may or may not have happened\n";
+    for (const MoveRecord* m : review) {
+      out << "    " << printable(m->original, home) << " -> " << printable(m->destination, home) << ": "
+          << printable(m->reason) << "\n";
+    }
+  }
+  if (undone > 0) out << "  Put back by undo: " << count(undone, "file", "files") << "\n";
+  // An undo Run cannot itself be undone, so it never offers the command.
+  if (moved > 0 && run.kind != "undo") out << "  Undo: foldaway undo --run " << run.id << "\n";
 }
 
 }  // namespace foldaway

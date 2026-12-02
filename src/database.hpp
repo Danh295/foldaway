@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -50,13 +51,25 @@ class Database {
   void mark_done(std::int64_t move_id, Time at);
   // A Move that did not happen, with the reason in words.
   void mark_failed(std::int64_t move_id, const std::string& reason, Time at);
+  // A Move whose outcome cannot be told (the rename gave an unexpected error, so the file may have moved): nothing
+  // more is done with it until a person looks.
+  void mark_needs_review(std::int64_t move_id, const std::string& reason, Time at);
+  // An undo Run's Move is done: in one transaction it is marked done and the Move it reverses marked undone, so the
+  // two never disagree. Throws if either is not in the state expected (planned, and done).
+  void mark_reversed(std::int64_t reverse_move_id, std::int64_t original_move_id, Time at);
+  // A Run's kind ("sort", "undo" or "fix"), or nothing if there is no such Run.
+  std::optional<std::string> run_kind(std::int64_t run_id);
+  // The newest sort or fix Run, in any state, that still has a done Move: what a bare `undo` reverses.
+  std::optional<std::int64_t> latest_undoable_run();
+  // A Run's done Moves to move back, and the Moves whose outcome is unknown.
+  UndoableMoves undoable_moves(std::int64_t run_id);
   // Marks a Run finished and saves, in the same transaction, what it left alone (one SkipCount per reason), so a
   // finished Run's Receipt is never missing that part.
   void finish_run(std::int64_t run_id, Time at, const std::vector<SkipCount>& skips);
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
-  // Every Run with a Move that is done or may have happened (still planned), newest first, with its Moves and Skip
+  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with its Moves and Skip
   // counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
   std::vector<RunRecord> runs_newest_first();
 

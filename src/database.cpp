@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 
 #include <array>
+#include <optional>
 #include <string_view>
 
 namespace foldaway {
@@ -10,7 +11,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 2> kMigrations{
+constexpr std::array<std::string_view, 3> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -57,6 +58,14 @@ CREATE TABLE skip_examples (
   PRIMARY KEY (skip_count_id, position)
 );
 )sql",
+    // 3: undo (ticket 08). An undo Run's Move names the done Move it moves back; that Move becomes undone, with its
+    // time, once the reverse Move is done. A Move whose outcome cannot be told gets the time it was flagged.
+    R"sql(
+ALTER TABLE moves ADD COLUMN reverses_move_id INTEGER REFERENCES moves(id);
+ALTER TABLE moves ADD COLUMN undone_at INTEGER;
+ALTER TABLE moves ADD COLUMN needs_review_at INTEGER;
+CREATE INDEX moves_by_reversed ON moves (reverses_move_id);
+)sql",
 };
 
 std::int64_t microseconds(Database::Time t) {
@@ -66,8 +75,9 @@ std::int64_t microseconds(Database::Time t) {
 const char* kind_text(RunKind kind) {
   switch (kind) {
     case RunKind::sort: return "sort";
+    case RunKind::undo: return "undo";
   }
-  return "sort";
+  throw DatabaseError("database write failed: unknown Run kind");
 }
 
 // One prepared statement, finalized when it goes out of scope.
@@ -82,6 +92,12 @@ class Statement {
 
   Statement& bind(int index, std::int64_t value) {
     if (sqlite3_bind_int64(statement_, index, value) != SQLITE_OK) fail("bind");
+    return *this;
+  }
+  // Binds a number, or NULL when there is none.
+  Statement& bind(int index, const std::optional<std::int64_t>& value) {
+    if (value) return bind(index, *value);
+    if (sqlite3_bind_null(statement_, index) != SQLITE_OK) fail("bind");
     return *this;
   }
   Statement& bind(int index, std::string_view text) {
@@ -240,8 +256,8 @@ std::int64_t Database::start_run(RunKind kind, Time at, const std::vector<Planne
   std::vector<std::int64_t> ids;
   Statement row(db_,
                 "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
-                "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)");
+                "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at, reverses_move_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?)");
   for (const PlannedMove& m : moves) {
     row.reset();
     // SQLite keeps whole numbers signed; disk and inode numbers are stored as the same 64 bits.
@@ -256,6 +272,7 @@ std::int64_t Database::start_run(RunKind kind, Time at, const std::vector<Planne
         .bind(9, m.identity.modified_seconds)
         .bind(10, m.identity.modified_nanoseconds)
         .bind(11, microseconds(at))
+        .bind(12, m.reverses)
         .run();
     ids.push_back(sqlite3_last_insert_rowid(db_));
   }
@@ -287,6 +304,80 @@ void Database::mark_failed(std::int64_t move_id, const std::string& reason, Time
       .bind(3, move_id)
       .run();
   expect_one_change(db_, "marking a Move failed");
+}
+
+void Database::mark_needs_review(std::int64_t move_id, const std::string& reason, Time at) {
+  Statement(db_,
+            "UPDATE moves SET state = 'needs_review', reason = ?, needs_review_at = ? WHERE id = ? AND state = 'planned'")
+      .bind(1, reason)
+      .bind(2, microseconds(at))
+      .bind(3, move_id)
+      .run();
+  expect_one_change(db_, "marking a Move needs review");
+}
+
+void Database::mark_reversed(std::int64_t reverse_move_id, std::int64_t original_move_id, Time at) {
+  Transaction transaction(db_);
+  Statement(db_,
+            "UPDATE moves SET state = 'done', done_at = ? WHERE id = ? AND state = 'planned' AND reverses_move_id = ?")
+      .bind(1, microseconds(at))
+      .bind(2, reverse_move_id)
+      .bind(3, original_move_id)
+      .run();
+  expect_one_change(db_, "marking a reverse Move done");
+  Statement(db_, "UPDATE moves SET state = 'undone', undone_at = ? WHERE id = ? AND state = 'done'")
+      .bind(1, microseconds(at))
+      .bind(2, original_move_id)
+      .run();
+  expect_one_change(db_, "marking a Move undone");
+  transaction.commit();
+}
+
+std::optional<std::string> Database::run_kind(std::int64_t run_id) {
+  Statement row(db_, "SELECT kind FROM runs WHERE id = ?");
+  row.bind(1, run_id);
+  if (!row.next_row()) return std::nullopt;
+  return row.text(0);
+}
+
+std::optional<std::int64_t> Database::latest_undoable_run() {
+  Statement row(db_,
+                "SELECT id FROM runs WHERE kind IN ('sort', 'fix') AND EXISTS "
+                "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'done') "
+                "ORDER BY id DESC LIMIT 1");
+  if (!row.next_row()) return std::nullopt;
+  return row.number(0);
+}
+
+UndoableMoves Database::undoable_moves(std::int64_t run_id) {
+  // A done Move that an earlier undo was moving back when it stopped (its reverse Move still planned or needing
+  // review) may already be back where it came from, so it counts as unsettled, not as done.
+  Statement rows(db_,
+                 "SELECT id, original_path, destination_path, rule_name, rule_frozen, disk, inode, size_bytes, "
+                 "modified_seconds, modified_nanoseconds, state, EXISTS (SELECT 1 FROM moves AS r WHERE "
+                 "r.reverses_move_id = moves.id AND r.state IN ('planned', 'needs_review')) "
+                 "FROM moves WHERE run_id = ? AND state IN ('done', 'planned', 'needs_review') ORDER BY id");
+  rows.bind(1, run_id);
+  UndoableMoves found;
+  while (rows.next_row()) {
+    if (rows.text(10) != "done" || rows.number(11) != 0) {
+      found.unsettled.emplace_back(rows.text(1));
+      continue;
+    }
+    DoneMove m;
+    m.id = rows.number(0);
+    m.original = rows.text(1);
+    m.destination = rows.text(2);
+    m.rule_name = rows.text(3);
+    m.rule_frozen = rows.text(4);
+    m.identity.disk = static_cast<std::uint64_t>(rows.number(5));
+    m.identity.inode = static_cast<std::uint64_t>(rows.number(6));
+    m.identity.size_bytes = static_cast<std::uint64_t>(rows.number(7));
+    m.identity.modified_seconds = rows.number(8);
+    m.identity.modified_nanoseconds = rows.number(9);
+    found.done.push_back(std::move(m));
+  }
+  return found;
 }
 
 void Database::finish_run(std::int64_t run_id, Time at, const std::vector<SkipCount>& skips) {
@@ -339,8 +430,10 @@ std::vector<RunRecord> Database::runs_newest_first() {
 
   std::vector<RunRecord> runs;
   Statement run_rows(db_,
-                     "SELECT id, kind, state, started_at FROM runs WHERE EXISTS "
-                     "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state IN ('done', 'planned')) "
+                     "SELECT id, kind, state, started_at, (SELECT o.run_id FROM moves AS r JOIN moves AS o "
+                     "ON o.id = r.reverses_move_id WHERE r.run_id = runs.id LIMIT 1) FROM runs WHERE EXISTS "
+                     "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND "
+                     "moves.state IN ('done', 'planned', 'needs_review', 'undone')) "
                      "ORDER BY id DESC");
   while (run_rows.next_row()) {
     RunRecord run;
@@ -348,6 +441,7 @@ std::vector<RunRecord> Database::runs_newest_first() {
     run.kind = run_rows.text(1);
     run.state = run_rows.text(2);
     run.started_at = Time(std::chrono::microseconds(run_rows.number(3)));
+    if (run.kind == "undo" && !run_rows.text(4).empty()) run.undid = run_rows.number(4);
     runs.push_back(std::move(run));
   }
   Statement move_rows(db_,

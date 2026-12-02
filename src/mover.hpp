@@ -4,6 +4,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "clock.hpp"
@@ -20,9 +21,49 @@ struct MoveOutcome {
   std::filesystem::path destination;   // where the file went (moved), or where it was going
   bool done = false;                   // the file was moved
   std::optional<SkipReason> skip;      // set when it was left alone
-  std::string detail;                  // more about the skip; may be empty
+  std::string detail;                  // more about the skip or the needs-review; may be empty
+  // The rename gave an error outside the known-safe list, so the file may or may not have moved: the Move is marked
+  // needs-review and nothing more is done with it. Neither done nor skip is set.
+  bool needs_review = false;
 
   bool moved() const { return done; }
+};
+
+// Whether a failed rename certainly left the file where it was: the system refused it for a reason that means
+// nothing happened (a taken name, another disk, no support for an exclusive rename, no permission, a missing path,
+// a name too long). Any other error, such as an I/O error or a timeout on a network drive, may hide a rename that
+// did happen, so the Move needs review instead of being marked failed. Shared by sort Runs, undo and recovery.
+bool rename_error_is_known_safe(std::error_code error);
+
+// Why undo left one file where it is. Words from describe(UndoSkip).
+enum class UndoSkip {
+  file_gone,             // nothing (or not a plain file) is where the Move put it
+  file_changed,          // the file there is not the one that was moved: other size, modified time, disk or inode
+  original_folder_gone,  // the folder it came from is no longer there; undo never makes it again
+  original_taken,        // something is at the original path, so moving back would replace it
+  different_disk,        // the rename would cross disks
+  move_failed,           // the system refused the rename; detail gives its words
+};
+const char* describe(UndoSkip reason);
+
+// What became of one file an undo meant to move back.
+struct UndoMoveOutcome {
+  std::filesystem::path from;  // where the file is (the original Move's destination)
+  std::filesystem::path to;    // where it goes back to (the original Move's original path)
+  bool done = false;           // the file was moved back
+  bool needs_review = false;   // as MoveOutcome::needs_review
+  std::optional<UndoSkip> skip;
+  std::string detail;
+};
+
+struct UndoOutcome {
+  std::int64_t undoing = 0;            // the Run being undone
+  std::optional<std::int64_t> run_id;  // the undo Run; empty when nothing moved back and nothing needs review
+  std::vector<UndoMoveOutcome> moves;  // one per done Move it tried, in the order they were planned
+  // Moves of the Run being undone whose outcome is unknown, by original path: never touched.
+  std::vector<std::filesystem::path> unsettled;
+  std::string database_error;  // as RunOutcome::database_error
+  std::size_t moved_back() const;
 };
 
 struct RunOutcome {
@@ -51,6 +92,13 @@ class Mover {
   // Carries out the Plan's moves. rules is the RulesFile the Plan was made from (for idle times).
   RunOutcome carry_out(const Plan& plan, const RulesFile& rules);
 
+  // Undoes a Run: a new Run of kind undo whose Moves are the reverse of the given Run's done Moves, through the same
+  // protocol (all saved as planned first, then each file checked and renamed back without replacing anything). A
+  // file whose identity changed, or whose original path is taken, is left where it is and the rest carry on. Each
+  // original Move becomes undone in the same write that marks its reverse done. The caller holds the Lock and has
+  // checked that run_id is not itself an undo Run.
+  UndoOutcome undo(std::int64_t run_id);
+
  private:
   // How much the check before a rename looks at: everything, or (between "name (N)" attempts) all but the dates.
   enum class Depth { full, quick };
@@ -59,6 +107,8 @@ class Mover {
                                                std::string& detail) const;
   // Carries out one Move, filling in outcome (whose decision is set).
   void move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules);
+  // Moves one file back for undo, filling in outcome.
+  void move_back(UndoMoveOutcome& outcome, const DoneMove& original, std::int64_t move_id);
 
   Filesystem& filesystem_;
   const Clock& clock_;

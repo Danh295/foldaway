@@ -1,6 +1,7 @@
 #include "mover.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <system_error>
 
 #include "idle.hpp"
@@ -17,6 +18,23 @@ std::string reason_text(SkipReason reason, const std::string& detail) {
 }
 
 }  // namespace
+
+bool rename_error_is_known_safe(std::error_code error) {
+  if (error.category() != std::generic_category() && error.category() != std::system_category()) return false;
+  switch (error.value()) {
+    case EEXIST:
+    case EXDEV:
+    case ENOTSUP:
+    case EOPNOTSUPP:  // macOS has both; either means the disk refused the exclusive rename outright
+    case EPERM:
+    case EACCES:
+    case ENOENT:
+    case ENAMETOOLONG:
+      return true;
+    default:
+      return false;
+  }
+}
 
 std::size_t RunOutcome::moved_count() const {
   return static_cast<std::size_t>(std::count_if(moves.begin(), moves.end(), [](const MoveOutcome& m) {
@@ -37,7 +55,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   std::vector<PlannedMove> planned;
   for (const Decision* d : moving) {
     planned.push_back({d->source, d->destination, d->rule_name,
-                       frozen_rule(*d->rule, idle_hours_for(*d->rule, rules)), *d->settled_as});
+                       frozen_rule(*d->rule, idle_hours_for(*d->rule, rules)), *d->settled_as, std::nullopt});
   }
   std::vector<std::int64_t> move_ids;
   const std::int64_t run_id = database_.start_run(RunKind::sort, clock_.now(), planned, move_ids);
@@ -48,7 +66,9 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
       outcome.moves.push_back(MoveOutcome{.decision = moving[i]});
       move_one(outcome.moves.back(), move_ids[i], rules);
     }
-    if (outcome.moved_count() == 0) {
+    const bool any_needs_review =
+        std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) { return m.needs_review; });
+    if (outcome.moved_count() == 0 && !any_needs_review) {
       // Every Move was refused by its last check, so no file changed: the pass leaves no record.
       database_.forget_run(run_id);
     } else {
@@ -60,7 +80,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
     // The record can no longer be written, so no more files are moved. What already moved is still reported, and
     // the Run stays "running" in the record for recovery to settle.
     outcome.database_error = e.what();
-    std::erase_if(outcome.moves, [](const MoveOutcome& m) { return !m.done && !m.skip; });
+    std::erase_if(outcome.moves, [](const MoveOutcome& m) { return !m.done && !m.skip && !m.needs_review; });
     outcome.run_id = run_id;
   }
   return outcome;
@@ -169,6 +189,13 @@ void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile
     if (error == std::errc::not_supported) {
       // Some disks (exFAT, FAT, some network shares) cannot rename without the risk of replacing a file.
       return refuse(SkipReason::move_failed, "this disk cannot move a file without risking replacing another");
+    }
+    if (!rename_error_is_known_safe(error)) {
+      // The file may have moved, so it is neither failed nor tried again: a person looks (spec: never guess).
+      outcome.needs_review = true;
+      outcome.detail = "the system gave an unexpected error: " + error.message();
+      database_.mark_needs_review(move_id, outcome.detail, clock_.now());
+      return;
     }
     if (error != std::errc::file_exists) return refuse(SkipReason::move_failed, error.message());
     // Taken: the next counter, skipping the one the Plan predicted (already tried).

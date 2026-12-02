@@ -2,6 +2,7 @@
 #include <chrono>
 #include <filesystem>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -12,9 +13,11 @@ namespace foldaway {
 // The Journal's words (GLOSSARY.md): a Run is one pass that changes files, and each of its Moves is one file's
 // relocation. The Database stores them; the Mover writes them as it works.
 
-enum class RunKind { sort };  // undo and fix Runs come with their tickets
+enum class RunKind { sort, undo };  // fix Runs come with their ticket
 
-enum class MoveState { planned, done, failed };  // needs-review and undone come with recovery and undo
+// A Move's state. needs_review: the outcome cannot be told (an unexpected rename error), so nothing more is done until
+// a person looks. undone: a later undo Run moved the file back.
+enum class MoveState { planned, done, failed, needs_review, undone };
 
 // A Move as saved before its file is touched: the intent record.
 struct PlannedMove {
@@ -23,6 +26,24 @@ struct PlannedMove {
   std::string rule_name;
   std::string rule_frozen;  // the Rule as it was, see frozen_rule()
   FileState identity;       // size, modified time, disk and inode when the Plan saw the file settled
+  std::optional<std::int64_t> reverses;  // for an undo Run's Move: the done Move it moves back
+};
+
+// A done Move as an undo reads it back: where the file went, where it came from, and the identity it had then.
+struct DoneMove {
+  std::int64_t id = 0;
+  std::filesystem::path original;
+  std::filesystem::path destination;
+  std::string rule_name;
+  std::string rule_frozen;
+  FileState identity;
+};
+
+// What an undo of one Run has to work with: its done Moves, and the Moves whose outcome is not known (still planned,
+// needs review, or an earlier undo of them left unsettled), which an undo never touches.
+struct UndoableMoves {
+  std::vector<DoneMove> done;
+  std::vector<std::filesystem::path> unsettled;  // each one's original path, in the order they were planned
 };
 
 // What a Run left alone for one Skip reason: how many items, and the first few of them by name (with any detail),
@@ -39,16 +60,17 @@ struct MoveRecord {
   std::filesystem::path original;
   std::filesystem::path destination;
   std::string rule_name;
-  std::string state;   // "planned", "done", "failed", ... as stored
+  std::string state;   // "planned", "done", "failed", "needs_review" or "undone", as stored
   std::string reason;  // for a failed Move, why: the Skip reason's words, then any detail in brackets
 };
 
 // A Run as read back from the Journal, with its Moves (in the order they were planned) and its Skip counts.
 struct RunRecord {
   std::int64_t id = 0;
-  std::string kind;   // "sort", ... as stored
+  std::string kind;   // "sort", "undo" or "fix", as stored
   std::string state;  // "running", "finished" or "interrupted"
   std::chrono::system_clock::time_point started_at;
+  std::optional<std::int64_t> undid;  // for an undo Run: the Run its Moves moved back
   std::vector<MoveRecord> moves;
   std::vector<SkipCount> skips;
 };

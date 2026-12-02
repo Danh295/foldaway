@@ -106,6 +106,10 @@ struct World {
     foldaway::Database database(db_path());
     return foldaway::Mover(disk, clock, planner, database).carry_out(plan, rules);
   }
+  foldaway::UndoOutcome undo(std::int64_t run_id) {
+    foldaway::Database database(db_path());
+    return foldaway::Mover(disk, clock, planner, database).undo(run_id);
+  }
   std::vector<harness::Row> moves() const { return harness::query(db_path(), "SELECT * FROM moves ORDER BY id"); }
   std::vector<harness::Row> runs() const { return harness::query(db_path(), "SELECT * FROM runs"); }
 };
@@ -456,4 +460,92 @@ TEST(Mover, APlanWithNothingToMoveOpensNoRun) {
   EXPECT_TRUE(outcome.moves.empty());
   EXPECT_FALSE(outcome.run_id.has_value());
   EXPECT_TRUE(world.runs().empty());
+}
+
+TEST(Mover, ARenameWithAnUnexpectedErrorIsMarkedNeedsReviewBecauseTheFileMayHaveMoved) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const foldaway::Plan plan = world.planner.plan(world.rules);
+  world.disk.rename_fails_with = std::errc::io_error;  // as a network drive that timed out might answer
+
+  const auto outcome = world.carry_out(plan);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_TRUE(outcome.moves[0].needs_review);
+  EXPECT_FALSE(outcome.moves[0].skip.has_value());
+  EXPECT_FALSE(outcome.moves[0].moved());
+  ASSERT_TRUE(outcome.run_id.has_value()) << "a Move that may have happened keeps its Run";
+  const auto moves = world.moves();
+  ASSERT_EQ(moves.size(), 1u);
+  EXPECT_EQ(moves[0].at("state"), "needs_review");
+  EXPECT_NE(moves[0].at("reason").find("unexpected error"), std::string::npos) << moves[0].at("reason");
+  EXPECT_EQ(world.runs().at(0).at("state"), "finished");
+}
+
+TEST(Mover, EveryKnownSafeRenameErrorIsAPlainFailure) {
+  for (const std::errc error : {std::errc::permission_denied, std::errc::operation_not_permitted,
+                                std::errc::no_such_file_or_directory, std::errc::filename_too_long}) {
+    World world;
+    touch(world.sandbox.downloads() / "report.pdf");
+    const foldaway::Plan plan = world.planner.plan(world.rules);
+    world.disk.rename_fails_with = error;
+
+    const auto outcome = world.carry_out(plan);
+
+    ASSERT_EQ(outcome.moves.size(), 1u);
+    EXPECT_FALSE(outcome.moves[0].needs_review) << std::make_error_code(error).message();
+    EXPECT_EQ(outcome.moves[0].skip, SkipReason::move_failed);
+    EXPECT_TRUE(world.runs().empty());
+  }
+}
+
+TEST(Mover, AnUndoRenameWithAnUnexpectedErrorIsMarkedNeedsReviewAndTheOriginalStaysDone) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const auto sorted = world.carry_out(world.planner.plan(world.rules));
+  ASSERT_EQ(sorted.moved_count(), 1u);
+  world.disk.rename_fails_with = std::errc::io_error;
+
+  const auto outcome = world.undo(*sorted.run_id);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_TRUE(outcome.moves[0].needs_review);
+  ASSERT_TRUE(outcome.run_id.has_value());
+  const auto moves = world.moves();
+  ASSERT_EQ(moves.size(), 2u);
+  EXPECT_EQ(moves[0].at("state"), "done");
+  EXPECT_EQ(moves[1].at("state"), "needs_review");
+  EXPECT_EQ(moves[1].at("reverses_move_id"), moves[0].at("id"));
+}
+
+TEST(Mover, TheUndoIntentRecordIsSavedBeforeTheFileIsTouched) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf");
+  const auto sorted = world.carry_out(world.planner.plan(world.rules));
+  std::vector<harness::Row> seen;
+  world.disk.before_rename = [&](const fs::path&, const fs::path&) { seen = world.moves(); };
+
+  const auto outcome = world.undo(*sorted.run_id);
+
+  ASSERT_EQ(seen.size(), 2u);
+  EXPECT_EQ(seen[0].at("state"), "done");
+  EXPECT_EQ(seen[1].at("state"), "planned");
+  EXPECT_EQ(seen[1].at("destination_path"), (world.sandbox.downloads() / "report.pdf").string());
+  EXPECT_TRUE(fs::exists(world.sandbox.downloads() / "report.pdf"));
+  EXPECT_EQ(world.moves().at(0).at("state"), "undone");
+}
+
+TEST(Mover, AnOriginalPathTakenJustBeforeTheUndoRenameIsSkippedNotOverwritten) {
+  World world;
+  touch(world.sandbox.downloads() / "report.pdf", "mine");
+  const auto sorted = world.carry_out(world.planner.plan(world.rules));
+  world.disk.before_rename = [&](const fs::path&, const fs::path& to) { touch(to, "theirs"); };
+
+  const auto outcome = world.undo(*sorted.run_id);
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].skip, foldaway::UndoSkip::original_taken);
+  EXPECT_EQ(read(world.sandbox.downloads() / "report.pdf"), "theirs");
+  EXPECT_EQ(read(world.sorted() / "report.pdf"), "mine");
+  EXPECT_EQ(world.moves().at(0).at("state"), "done");
 }

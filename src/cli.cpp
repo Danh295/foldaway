@@ -27,6 +27,7 @@
 #include "paths.hpp"
 #include "planner.hpp"
 #include "receipt.hpp"
+#include "undo_command.hpp"
 #include "version.hpp"
 
 namespace foldaway {
@@ -250,6 +251,7 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
   std::map<const Decision*, const MoveOutcome*> by_decision;
   for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
   std::size_t moved = 0;
+  std::size_t review = 0;  // Moves whose outcome is unknown (an unexpected rename error): the file may have moved
   const std::filesystem::path* heading = nullptr;
   for (const Decision& d : plan.decisions) {
     if (!heading || *heading != d.source_folder) {
@@ -262,6 +264,10 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
       ++moved;
       out << "  " << d.source.filename().string() << " -> " << display_path(m->destination, home) << " (Rule \""
           << d.rule_name << "\")\n";
+    } else if (m && m->needs_review) {
+      ++review;
+      out << "  " << d.source.filename().string() << ": needs review, " << m->detail << "; it may now be at "
+          << display_path(m->destination, home) << " (Rule \"" << d.rule_name << "\")\n";
     } else if (m && m->skip) {
       print_left_alone(d, *m->skip, m->detail, out);
     } else if (d.skip) {
@@ -272,8 +278,9 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
       out << "\n";
     }
   }
-  const std::size_t left = plan.decisions.size() - moved;
+  const std::size_t left = plan.decisions.size() - moved - review;
   out << (moved == 0 ? std::string("Nothing moved") : "Moved " + count(moved, "file", "files"));
+  if (review > 0) out << "; " << count(review, "file needs", "files need") << " review";
   if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
   out << ".\n";
   point_to_receipt(outcome, out);
@@ -286,7 +293,7 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
   // waiting on the banner must not turn another Run away.
   lock.reset();
   if (moved > 0) notify_moved(moved, outcome.database_error.empty());
-  return source_problems || !outcome.database_error.empty() ? 1 : 0;
+  return source_problems || review > 0 || !outcome.database_error.empty() ? 1 : 0;
 }
 
 // `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
@@ -364,6 +371,12 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App* log_command = app.add_subcommand("log", "List Receipts of the Runs that moved files, newest first");
   log_command->add_flag("--full", full, "List every file each Run moved");
   log_command->callback([&] { status = log(home, full, out, err); });
+
+  std::optional<std::int64_t> undo_run;
+  CLI::App* undo = app.add_subcommand("undo", "Put back the files of the last Run that moved files, or of Run N");
+  // Any whole number is taken: one that names no Run (0, a negative) gets the same plain "There is no Run N".
+  undo->add_option("--run", undo_run, "The number of the Run to undo, as \"foldaway log\" shows it");
+  undo->callback([&] { status = undo_command(home, undo_run, out, err); });
 
   if (args.size() <= 1) {
     out << app.help();
