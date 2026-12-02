@@ -256,8 +256,11 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   try {
     outcome = Mover(filesystem, clock, planner, *database).carry_out(plan, loaded->file);
   } catch (const DatabaseError& e) {
-    // Only the intent record can fail this way, before any file is touched.
+    // Only the intent record can fail this way, before any file is touched. A Source folder that could not be read
+    // is still reported, and saved as the last error if the database takes it.
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
+    record_last_error(*database, plan, home, clock.now(), err);
+    report_source_problems(plan, home, err);
     return 1;
   }
   const bool last_error_saved = record_last_error(*database, plan, home, clock.now(), err);

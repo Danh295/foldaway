@@ -612,3 +612,25 @@ TEST(RunSafety, ADestinationSpelledThroughTheDataFirmlinkMovesNothing) {
   EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
   EXPECT_FALSE(fs::exists(sandbox.data_folder() / "inbox"));
 }
+
+TEST(RunSafety, ADeniedSourceFolderIsStillReportedWhenTheIntentRecordCannotBeWritten) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(R"(
+sources = ["~/Downloads", "~/Desktop"]
+)" + std::string(kPdfRules));
+  fs::create_directories(sandbox.root() / "Desktop");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // makes the database at its current version
+  touch(sandbox.root() / "Desktop" / "report.pdf");
+  fs::permissions(sandbox.database_path(), fs::perms::owner_read);
+  harness::Result result;
+  {
+    PermissionsTaken denied(sandbox.downloads(), fs::perms::none);
+    result = sandbox.run({"run"});
+  }
+  fs::permissions(sandbox.database_path(), fs::perms::owner_read | fs::perms::owner_write);
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "nothing was moved")) << result.err;
+  EXPECT_TRUE(contains(result.err, "Source folder ~/Downloads cannot be read")) << result.err;
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Desktop" / "report.pdf"));
+}
