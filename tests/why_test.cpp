@@ -92,6 +92,39 @@ TEST_F(WhyTest, AFixChainShowsEveryMoveAndWhichRuleMovedItFirst) {
   EXPECT_TRUE(contains(by_original.out, "~/Sorted/PDFs/report.pdf -> ~/Docs/report.pdf")) << by_original.out;
 }
 
+TEST_F(WhyTest, AFixWhoseOutcomeWasUnknownDoesNotSplitTheStoryOfALaterFix) {
+  touch(downloads() / "report.pdf", "hello");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  // Run 2: a fix whose file was altered, then stopped before its rename, so recovery flags it as needing review.
+  sandbox.alter_before_rename(1);
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "report.pdf").string()}, "~/Docs\n").exit_status, 128 + 9);
+  sandbox.clear_faults();
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 1);
+  ASSERT_EQ(rows("SELECT state FROM moves WHERE run_id = 2").at(0).at("state"), "needs_review");
+  ASSERT_EQ(sandbox.run({"review", "resolve", "2"}).exit_status, 0);
+  // Run 3 (or later): the fix is made again and works.
+  const auto fix = sandbox.run_with_answers({"fix", (pdfs() / "report.pdf").string()}, "~/Docs\n");
+  ASSERT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+
+  const auto why = sandbox.run({"why", (docs() / "report.pdf").string()});
+
+  EXPECT_EQ(why.exit_status, 0) << why.out << why.err;
+  // One story: the sort, then the fix that worked.
+  EXPECT_TRUE(contains(why.out, "Rule \"PDFs\")\n  Run 3, ")) << why.out;
+}
+
+TEST_F(WhyTest, ADatabaseItCannotReadIsNotTakenForNoRecord) {
+  fs::create_directories(sandbox.data_folder());
+  std::ofstream(sandbox.database_path(), std::ios::binary) << "this is not a database, just text long enough";
+
+  const auto why = sandbox.run({"why", "report.pdf"});
+
+  EXPECT_EQ(why.exit_status, 1);
+  EXPECT_FALSE(contains(why.err, "has no record")) << why.err;
+  EXPECT_TRUE(contains(why.err, "cannot be read")) << why.err;
+}
+
 TEST_F(WhyTest, AnUndoneMoveSaysWhichRunPutItBackAndWhatAFreshPlanSays) {
   touch(downloads() / "report.pdf");
   ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);

@@ -121,7 +121,9 @@ std::size_t print_history(const std::vector<RunRecord>& runs, const Matcher& mat
   std::vector<std::optional<std::size_t>> previous(moves.size());
   std::map<std::size_t, std::size_t> next;
   for (std::size_t i = 0; i < moves.size(); ++i) {
-    if (moves[i].run->kind != "fix") continue;
+    // A fix Move that did not happen (failed, unfinished, needs review) stands as its own story, so it never takes
+    // the place of a later fix of the same file that did.
+    if (moves[i].run->kind != "fix" || !happened(*moves[i].move)) continue;
     // Names are compared first and whole paths (which look at the disk) only when the names agree, so a long history
     // costs little.
     const std::string name = fold_name(moves[i].move->original.filename().string());
@@ -231,11 +233,13 @@ int why_command(const std::filesystem::path& home, const Plan& plan, const Rules
                 std::ostream& out, std::ostream& err) {
   const Matcher matcher(read_target(target, home));
   std::vector<RunRecord> runs;
+  bool history_read = true;
   try {
     if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
       runs = database->runs_newest_first();
     }
   } catch (const DatabaseError& e) {
+    history_read = false;
     err << "foldaway: " << printable(e.what()) << "; what foldaway moved cannot be read.\n";
   }
   const std::size_t stories = print_history(runs, matcher, home, out);
@@ -243,6 +247,12 @@ int why_command(const std::filesystem::path& home, const Plan& plan, const Rules
   // A Source folder that could not be read may hold the file, so it is always reported.
   for (const SourceProblem& p : plan.problems) err << source_problem_message(p, home) << "\n";
   if (stories + items > 0) return 0;
+  if (!history_read) {
+    // Not "no record": the record could not be read at all.
+    err << "\"" << printable(target) << "\" is not in a Source folder it could read, and foldaway's record cannot be "
+           "read to tell whether it moved it.\n";
+    return 1;
+  }
   err << "foldaway has no record of moving \"" << printable(target)
       << "\", and it is not in a Source folder it could read.\n";
   return 1;
