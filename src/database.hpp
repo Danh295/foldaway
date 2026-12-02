@@ -102,6 +102,15 @@ class Database {
   // Forgets the last error, once a Run has read every Source folder. Writes nothing when there is none.
   void clear_last_error();
 
+  // The Backlog cutoff (ticket 13): files added before it are never moved. Nothing when there is none, so every idle
+  // file is tidied.
+  std::optional<Time> backlog_cutoff();
+  // Saves at as the Backlog cutoff, unless one is already saved, which is kept (a later one would also freeze the
+  // files that arrived since).
+  void keep_backlog_cutoff(Time at);
+  // Forgets the Backlog cutoff, so the Backlog is tidied like any other file. Writes nothing when there is none.
+  void clear_backlog_cutoff();
+
   // Removes every finished sort Run before run_id all of whose Moves failed, with their Moves and Skip counts, so a
   // file the system keeps refusing leaves one such Run (the latest, which `status` shows), not one per timer pass.
   // Runs where anything happened, and interrupted Runs recovery kept, are never removed.

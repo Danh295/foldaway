@@ -51,8 +51,13 @@ class Sandbox {
   void write_rules(const std::string& text) const;
 
   // Runs the foldaway program as a separate process with the sandbox root as its working directory
-  // and as its HOME.
+  // and as its HOME. Its standard input is empty and not a terminal (/dev/null), so a command that would ask a
+  // question refuses instead of waiting, and no test can hang on input.
   Result run(const std::vector<std::string>& args) const;
+  // As run, but the program is told to treat its standard input as a terminal (FOLDAWAY_TEST_ASSUME_TERMINAL, read
+  // only by a build with test hooks), and answers is all it can read there, then end of input. Each answer is
+  // usually a line, such as "y\n".
+  Result run_with_answers(const std::vector<std::string>& args, const std::string& answers) const;
 
   // The readiness check's wait for the program, through FOLDAWAY_TEST_SETTLE_SECONDS. 0 by default so tests do not
   // spend seconds on each call; a test of the wait itself sets it.
@@ -78,6 +83,9 @@ class Sandbox {
   void set_service_exit(std::optional<int> code) { service_exit_ = code; }
 
  private:
+  // answers empty: stdin is /dev/null; otherwise a pipe holding them, with the program told it is a terminal.
+  Result run_process(const std::vector<std::string>& args, const std::optional<std::string>& answers) const;
+
   std::filesystem::path root_;
   std::filesystem::path removed_;  // what the destructor removes: root_, or the temp folder holding it
   int settle_seconds_ = 0;
