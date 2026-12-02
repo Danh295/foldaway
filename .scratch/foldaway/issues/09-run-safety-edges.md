@@ -22,3 +22,5 @@
 - [ ] From the ticket 06 review (accepted by the user): folders the Mover makes for a Move that is then refused stay on disk (never a deletion), and if the whole Run moved nothing, no record says who made them. Decide whether to record them.
 - [ ] From the ticket 06 review (decided by the user): a manual `run` exits non-zero when any Move ended in "move failed"; scheduled runs follow `--scheduled`. Today it exits 0.
 - [ ] From the ticket 06 review: a destination link repointed after planning to a folder an earlier Move of the same Run made is accepted by the Mover (part of the accepted race gaps above).
+- [ ] From the ticket 07 review (user decided): move `printable()` out of the receipt code into one shared header used by `run`, the dry run, `unsorted`, `log` and the other printed paths; it escapes ASCII controls, C1 codes (U+0080-U+009F) and bidi characters.
+- [ ] From the ticket 06 review (user decided): a destination spelled through the `/System/Volumes/Data/...` firmlink is caught by the "not into foldaway's data folder" check by comparing folder identity (disk and inode), in the Mover and in `rules check`.
