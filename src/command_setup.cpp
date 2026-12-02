@@ -82,7 +82,7 @@ bool recover_first(Filesystem& filesystem, Database& database, const std::filesy
           break;
       }
     }
-    if (!any) out << "  every file it moved was already recorded\n";
+    if (!any) out << "  nothing was left to settle; every file it got to was already recorded\n";
   }
   return true;
 }
