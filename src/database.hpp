@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "journal.hpp"
+#include "rule.hpp"
 
 struct sqlite3;
 
@@ -94,6 +95,22 @@ class Database {
   // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
   // `status` can show it with its time.
   void record_last_error(const std::string& message, Time at);
+
+  // fix and Learned rules (ticket 14).
+  // The done Moves of sort and fix Runs whose file had this disk and inode, newest first: the candidates for "foldaway
+  // moved this file". The caller checks that the file is still at the Move's destination.
+  std::vector<MoveOfFile> done_moves_of_file(std::uint64_t disk, std::uint64_t inode);
+  // Adds an enabled Learned rule made by a fix Run and returns its id. In the same transaction every other enabled
+  // Learned rule for that extension is switched off (and listed in switched_off), so at most one is on per extension.
+  std::int64_t add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
+                                std::int64_t created_by_run, Time at, std::vector<LearnedRule>& switched_off);
+  // Every Learned rule, on or off, oldest first.
+  std::vector<LearnedRule> learned_rules();
+  // The Learned rules a fix Run added, oldest first.
+  std::vector<LearnedRule> learned_rules_added_by(std::int64_t run_id);
+  // Switches a Learned rule on or off and returns it as it now is, or nothing if there is no such rule. Switching one
+  // on switches off any other for the same extension (listed in switched_off).
+  std::optional<LearnedRule> switch_learned_rule(std::int64_t id, bool on, std::vector<LearnedRule>& switched_off);
 
  private:
   enum class IfMissing { create, fail };

@@ -10,6 +10,7 @@
 #include "database.hpp"
 #include "fault_filesystem.hpp"
 #include "filesystem.hpp"
+#include "learned_rules.hpp"
 #include "mover.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
@@ -138,6 +139,8 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
   if (outcome.run_id && outcome.database_error.empty()) {
     out << "Recorded as Run " << *outcome.run_id << ": \"foldaway log\" shows it.\n";
   }
+  // Undo reverses file moves, never rules: a Learned rule the undone fix Run added stays, and this says so.
+  print_learned_rules_kept(*database, outcome.undoing, home, out, err);
   if (!outcome.database_error.empty()) {
     err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
         << ". The files listed above as put back did move; the rest were not touched.\n";

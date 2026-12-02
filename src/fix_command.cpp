@@ -1,0 +1,316 @@
+#include "fix_command.hpp"
+
+#include <unistd.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <istream>
+#include <memory>
+#include <optional>
+#include <ostream>
+#include <string_view>
+#include <system_error>
+
+#include "clock.hpp"
+#include "command_setup.hpp"
+#include "database.hpp"
+#include "fault_filesystem.hpp"
+#include "filesystem.hpp"
+#include "learned_rules.hpp"
+#include "mover.hpp"
+#include "paths.hpp"
+#include "planner.hpp"
+#include "printable.hpp"
+#include "review_command.hpp"
+#include "rule_engine.hpp"
+
+namespace foldaway {
+
+bool input_is_terminal() {
+#ifdef FOLDAWAY_TEST_HOOKS
+  if (const char* value = std::getenv("FOLDAWAY_TEST_ASSUME_TERMINAL"); value && std::string_view(value) == "1") {
+    return true;
+  }
+#endif
+  return isatty(STDIN_FILENO) == 1;
+}
+
+namespace {
+
+// Where the file is, as fix sees it.
+struct Found {
+  enum class Where {
+    moved_by_foldaway,  // still where a done Move of a sort or fix Run put it
+    in_source,          // directly inside a Source folder
+    elsewhere,          // anything else: someone else moved it there, so fix leaves it alone
+  };
+  Where where = Where::elsewhere;
+  std::optional<MoveOfFile> move;  // for moved_by_foldaway
+};
+
+// The same file: the same disk and inode. Size and modified time are not compared, so a file the user edited after
+// foldaway moved it still counts as the one foldaway moved.
+bool same_file(const std::optional<FileState>& a, const FileState& b) {
+  return a && a->disk == b.disk && a->inode == b.inode;
+}
+
+Found classify(const Filesystem& filesystem, Database* database, const RulesFile& rules,
+               const std::filesystem::path& path, const FileState& state) {
+  if (database) {
+    // The newest done Move of this file that put it where it is now (by whatever spelling the user typed).
+    for (const MoveOfFile& m : database->done_moves_of_file(state.disk, state.inode)) {
+      if (same_file(filesystem.file_state(m.destination), state)) return {Found::Where::moved_by_foldaway, m};
+    }
+  }
+  const std::optional<FolderIdentity> folder = filesystem.folder_identity(path.parent_path());
+  if (folder) {
+    for (const std::filesystem::path& source : rules.sources) {
+      if (filesystem.folder_identity(source) == folder) return {Found::Where::in_source, std::nullopt};
+    }
+  }
+  return {};
+}
+
+// Reads one answer line, without the line end or surrounding spaces. Empty at the end of input, after ending the
+// prompt's line so what follows starts on its own.
+std::string answer(std::istream& in, std::ostream& out) {
+  out << std::flush;
+  std::string line;
+  if (!std::getline(in, line)) {
+    out << "\n";
+    return "";
+  }
+  const auto blank = [](unsigned char c) { return std::isspace(c) != 0; };
+  line.erase(line.begin(), std::find_if_not(line.begin(), line.end(), blank));
+  line.erase(std::find_if_not(line.rbegin(), line.rend(), blank).base(), line.end());
+  return line;
+}
+
+// The folder the user typed, if it is one foldaway can use: absolute or starting with "~/", with no "..".
+std::optional<std::filesystem::path> folder_from(const std::string& text, const std::filesystem::path& home) {
+  const std::filesystem::path path(expand_home(text, home));
+  if (!path.is_absolute()) return std::nullopt;
+  for (const std::filesystem::path& part : path) {
+    if (part == "..") return std::nullopt;
+  }
+  std::filesystem::path folder = path.lexically_normal();
+  if (folder.filename().empty() && folder != folder.root_path()) folder = folder.parent_path();
+  return folder;
+}
+
+// Every Source folder, by identity where it exists and by path, as the Plan gathers them.
+SourceFolders source_folders_of(const Filesystem& filesystem, const RulesFile& rules) {
+  SourceFolders folders;
+  for (const std::filesystem::path& source : rules.sources) {
+    if (const auto id = filesystem.folder_identity(source)) folders.identities.insert(*id);
+    folders.paths.push_back(source);
+  }
+  return folders;
+}
+
+// Why the file may not go into folder, in words, or nothing if it may.
+std::optional<std::string> folder_problem(const Filesystem& filesystem, const Planner& planner,
+                                          const RulesFile& rules, const std::filesystem::path& path,
+                                          const std::filesystem::path& folder) {
+  std::string detail;
+  const std::filesystem::path from = path.parent_path();
+  const std::optional<SkipReason> problem = planner.destination_problem(
+      filesystem.folder_identity(from), filesystem.disk_of(from), folder, source_folders_of(filesystem, rules), detail);
+  if (!problem) return std::nullopt;
+  std::string text = *problem == SkipReason::already_in_destination ? "it is already in that folder"
+                                                                     : describe(*problem);
+  if (!detail.empty()) text += " (" + detail + ")";
+  return text;
+}
+
+// The first hand-written Rule that sends every file with this extension somewhere: one that lists the extension, or
+// one with no conditions at all. A Learned rule for it could then never fire.
+const Rule* rule_covering(const RulesFile& rules, const std::string& extension) {
+  for (const Rule& rule : rules.rules) {
+    if (rule.learned_id) continue;
+    const bool lists = std::find(rule.extensions.begin(), rule.extensions.end(), extension) != rule.extensions.end();
+    const bool matches_all =
+        rule.extensions.empty() && !rule.name_glob && !rule.min_size_bytes && !rule.max_size_bytes;
+    if (lists || matches_all) return &rule;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+int fix_command(const std::filesystem::path& home, const RulesFile& rules, const std::string& file, std::istream& in,
+                std::ostream& out, std::ostream& err) {
+  std::error_code error;
+  const std::filesystem::path path = std::filesystem::absolute(file, error).lexically_normal();
+  const std::string name = path.filename().string();
+  const std::unique_ptr<Filesystem> disk = command_filesystem();
+  Filesystem& filesystem = *disk;
+  SystemClock clock;
+  const std::optional<FileState> state = filesystem.file_state(path);
+  if (error || name.empty() || !state) {
+    err << "There is no file at " << display_path(path, home) << ". \"foldaway fix\" takes one file.\n";
+    return 1;
+  }
+
+  // First look, before any question: recovery settles any Run that stopped part way (it may have moved this very
+  // file), then the file is placed. The Lock is let go while the user answers, so a timer Run is not turned away
+  // meanwhile; everything is looked at again once it is taken back.
+  std::unique_ptr<Database> database;
+  bool recovered_needs_review = false;
+  Found found;
+  try {
+    if (std::filesystem::exists(database_file_path(home), error)) {
+      int status = 0;
+      std::optional<Lock> lock = take_command_lock(home, false, err, status);
+      if (!lock) return status;
+      if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
+      if (database && !recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
+    }
+    found = classify(filesystem, database.get(), rules, path, *state);
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
+    return 1;
+  }
+  switch (found.where) {
+    case Found::Where::elsewhere:
+      err << "foldaway did not move " << display_path(path, home)
+          << ", and it is not in a Source folder, so \"foldaway fix\" leaves it alone. Move it yourself.\n";
+      return 1;
+    case Found::Where::moved_by_foldaway:
+      out << printable(name) << " was moved by Run " << found.move->run_id << " (Rule \""
+          << printable(found.move->rule_name) << "\") from " << display_path(found.move->original, home) << ".\n";
+      break;
+    case Found::Where::in_source:
+      out << printable(name) << " is in the Source folder " << display_path(path.parent_path(), home) << ".\n";
+      break;
+  }
+
+  Planner planner(filesystem, clock);
+  planner.reserve_folder(data_folder(home));
+  out << "Where should it go? Type a folder starting with / or ~/ (nothing cancels): ";
+  const std::string typed = answer(in, out);
+  if (typed.empty()) {
+    out << "Nothing was moved.\n";
+    return 1;
+  }
+  const std::optional<std::filesystem::path> folder = folder_from(typed, home);
+  if (!folder) {
+    err << "\"" << printable(typed)
+        << "\" is not a folder foldaway can use: type a full path starting with / or ~/, with no \"..\". Nothing "
+           "was moved.\n";
+    return 1;
+  }
+  if (const auto problem = folder_problem(filesystem, planner, rules, path, *folder)) {
+    err << "Cannot move it to " << display_path(*folder, home) << ": " << printable(*problem)
+        << ". Nothing was moved.\n";
+    return 1;
+  }
+
+  // "From now on" only for an extension no hand-written Rule covers (a Learned rule for it could never fire), and
+  // never for a file with no extension.
+  const std::string extension = extension_of(name);
+  bool learn = false;
+  if (!extension.empty()) {
+    std::optional<LearnedRule> same;
+    try {
+      if (database) {
+        for (const LearnedRule& rule : database->learned_rules()) {
+          if (rule.enabled && rule.extension == extension && rule.destination == *folder) same = rule;
+        }
+      }
+    } catch (const DatabaseError& e) {
+      err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
+      return 1;
+    }
+    if (const Rule* covering = rule_covering(rules, extension)) {
+      out << "Your rules.toml sends ." << printable(extension) << " to " << printable(covering->name)
+          << ". Edit it to change that.\n";
+    } else if (same) {
+      out << describe_learned_rule(*same, home) << " already sends ." << printable(extension) << " files there.\n";
+    } else {
+      out << "From now on, move ." << printable(extension) << " files to " << display_path(*folder, home)
+          << "? [y/N] ";
+      std::string yes = answer(in, out);
+      std::transform(yes.begin(), yes.end(), yes.begin(), [](unsigned char c) { return std::tolower(c); });
+      learn = yes == "y" || yes == "yes";
+    }
+  }
+  database.reset();
+
+  // Second look, under the Lock until the Move is recorded: the file must still be the one the user was asked about,
+  // in the same place.
+  std::filesystem::create_directories(data_folder(home), error);
+  if (error) {
+    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
+    return 1;
+  }
+  int status = 0;
+  const std::optional<Lock> lock = take_command_lock(home, false, err, status);
+  if (!lock) return status;
+  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
+  bool needs_review_now = false;
+  if (!recover_first(filesystem, *database, home, out, err, needs_review_now)) return 1;
+  recovered_needs_review = recovered_needs_review || needs_review_now;
+  FixOutcome outcome;
+  try {
+    const std::optional<FileState> now = filesystem.file_state(path);
+    const Found again = now ? classify(filesystem, database.get(), rules, path, *now) : Found{};
+    const bool same_move = again.move.has_value() == found.move.has_value() &&
+                           (!found.move || again.move->id == found.move->id);
+    if (now != state || again.where != found.where || !same_move) {
+      err << printable(name) << " changed while you answered, so nothing was moved. Run \"foldaway fix\" again.\n";
+      return 1;
+    }
+    if (const auto problem = folder_problem(filesystem, planner, rules, path, *folder)) {
+      err << "Cannot move it to " << display_path(*folder, home) << ": " << printable(*problem)
+          << ". Nothing was moved.\n";
+      return 1;
+    }
+    FixRequest request{.source = path, .identity = *state, .folder = *folder, .put_back = std::nullopt};
+    if (found.move) request.put_back = found.move->put_back;
+    outcome = Mover(filesystem, clock, planner, *database).fix(request);
+  } catch (const DatabaseError& e) {
+    // Only reading the record or saving the intent record can fail this way, before the file is touched.
+    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
+    return 1;
+  }
+
+  if (outcome.done) {
+    out << "Moved " << display_path(path, home) << " -> " << display_path(outcome.destination, home) << "\n";
+  } else if (outcome.needs_review) {
+    out << printable(name) << ": needs review, " << printable(outcome.detail) << "; it may now be at "
+        << display_path(outcome.destination, home) << "; " << review_resolve_hint(outcome.move_id) << "\n";
+  } else if (outcome.skip) {
+    out << printable(name) << ": left alone, " << describe(*outcome.skip);
+    if (!outcome.detail.empty()) out << " (" << printable(outcome.detail) << ")";
+    out << "\n";
+  }
+  if (!outcome.database_error.empty()) {
+    err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
+        << (outcome.done ? ". The file did move.\n" : ". The file was not touched.\n");
+    return 1;
+  }
+  if (!outcome.done) return 1;
+
+  bool learned_ok = true;
+  if (learn) {
+    try {
+      std::vector<LearnedRule> off;
+      const std::int64_t id = database->add_learned_rule(extension, *folder, *outcome.run_id, clock.now(), off);
+      const LearnedRule added{id, extension, *folder, true, *outcome.run_id};
+      out << "Added " << describe_learned_rule(added, home) << ": from now on, idle ." << printable(extension)
+          << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
+             "rules.\n";
+      print_switched_off(off, home, out);
+    } catch (const DatabaseError& e) {
+      err << "foldaway: the Learned rule could not be saved: " << printable(e.what()) << ". The file did move.\n";
+      learned_ok = false;
+    }
+  }
+  out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *outcome.run_id
+      << "\" puts it back where foldaway first found it.\n";
+  return learned_ok && !recovered_needs_review ? 0 : 1;
+}
+
+}  // namespace foldaway

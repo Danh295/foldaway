@@ -51,8 +51,14 @@ class Sandbox {
   void write_rules(const std::string& text) const;
 
   // Runs the foldaway program as a separate process with the sandbox root as its working directory
-  // and as its HOME.
+  // and as its HOME. Its standard input is /dev/null, which is not a terminal, so a command that asks a question
+  // refuses instead of waiting for an answer.
   Result run(const std::vector<std::string>& args) const;
+
+  // As run, but the program's standard input is a pipe holding the answers (closed after them, so a missing answer
+  // reads as the end of input, never a wait), and the program treats it as a terminal through
+  // FOLDAWAY_TEST_ASSUME_TERMINAL, a test-build hook, so it asks its questions. Each answer is one line.
+  Result run_with_answers(const std::vector<std::string>& args, const std::string& answers) const;
 
   // The readiness check's wait for the program, through FOLDAWAY_TEST_SETTLE_SECONDS. 0 by default so tests do not
   // spend seconds on each call; a test of the wait itself sets it.
@@ -77,6 +83,8 @@ class Sandbox {
   std::filesystem::path removed_;  // what the destructor removes: root_, or the temp folder holding it
   int settle_seconds_ = 0;
   std::map<std::string, std::string> faults_;  // environment variables for the program's test-build Filesystem
+
+  Result run_process(const std::vector<std::string>& args, const std::string* answers) const;
 };
 
 }  // namespace harness

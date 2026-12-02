@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <optional>
@@ -33,6 +34,8 @@
 #include "fault_filesystem.hpp"
 #include "undo_command.hpp"
 #include "review_command.hpp"
+#include "fix_command.hpp"
+#include "learned_rules.hpp"
 #include "version.hpp"
 
 namespace foldaway {
@@ -177,13 +180,16 @@ int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& 
   planner.reserve_folder(data_folder(home));
   // The files a real Run would leave alone because a Move of theirs needs review. Never makes a database. A database
   // that cannot be read does not stop the preview: it is printed without those holds, with a warning.
+  // The Learned rules come from there too, after the hand-written Rules.
   try {
     if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
       hold_files_needing_review(*database, planner);
+      append_learned_rules(*database, loaded->file);
     }
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what())
-        << "; the dry run cannot tell which files a Move needing review holds back, so it may show them moving.\n";
+        << "; the dry run cannot tell which files a Move needing review holds back, so it may show them moving, "
+           "and it leaves out any Learned rules.\n";
   }
   const Plan plan = planner.plan(loaded->file);
 
@@ -258,8 +264,10 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
   // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks.
+  // The Learned rules come after the hand-written Rules, so they lose every tie.
   try {
     hold_files_needing_review(*database, planner);
+    append_learned_rules(*database, loaded->file);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     return 1;
@@ -365,6 +373,14 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   SystemClock clock;
   // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
+  // A file a Learned rule matches is not unsorted. A database that cannot be read leaves them out, with a warning.
+  try {
+    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
+      append_learned_rules(*database, loaded->file);
+    }
+  } catch (const DatabaseError& e) {
+    err << "foldaway: " << printable(e.what()) << "; the list leaves out any Learned rules.\n";
+  }
   const Plan plan = Planner(filesystem, clock).plan(loaded->file, PlanDepth::match_only);
 
   std::size_t found = 0;
@@ -392,6 +408,18 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   rules->add_subcommand("check", "Check the rules file for mistakes")->callback([&] {
     status = rules_check(home, out, err);
   });
+  CLI::App* learned = rules->add_subcommand("learned", "List the Learned rules that \"foldaway fix\" added");
+  learned->require_subcommand(0, 1);
+  std::optional<LearnedSwitch> learned_switch;
+  std::int64_t learned_id = 0;
+  for (const bool on : {false, true}) {
+    CLI::App* change = learned->add_subcommand(on ? "on" : "off", on ? "Turn a Learned rule on" : "Turn a Learned rule off");
+    change->add_option("id", learned_id, "The Learned rule's number, as \"foldaway rules learned\" lists it")
+        ->required();
+    change->callback([&, on] { learned_switch = LearnedSwitch{learned_id, on}; });
+  }
+  // Runs after an on or off below it, which only says which one to switch.
+  learned->callback([&] { status = rules_learned_command(home, learned_switch, out, err); });
 
   bool dry = false;
   CLI::App* run = app.add_subcommand("run", "Tidy the Source folders now");
@@ -418,6 +446,26 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   // Any whole number is taken: one that names no Run (0, a negative) gets the same plain "There is no Run N".
   undo->add_option("--run", undo_run, "The number of the Run to undo, as \"foldaway log\" shows it");
   undo->callback([&] { status = undo_command(home, undo_run, out, err); });
+
+  std::string fix_file;
+  CLI::App* fix = app.add_subcommand("fix", "Move one file where it should have gone, and maybe learn from it");
+  fix->add_option("file", fix_file, "The file: one foldaway moved, or one still in a Source folder")->required();
+  fix->callback([&] {
+    // The questions need a terminal; without one nothing is read, looked at or made.
+    if (!input_is_terminal()) {
+      err << "\"foldaway fix\" asks where the file should go, so it needs a terminal. Run it in Terminal.\n";
+      status = 1;
+      return;
+    }
+    std::optional<LoadResult> loaded = load_rules(home, IfMissing::refuse, out, err);
+    if (!loaded) {
+      status = 1;
+      return;
+    }
+    RealFilesystem filesystem;
+    leave_out_own_data_folder(loaded->file, home, filesystem, err);
+    status = fix_command(home, loaded->file, fix_file, std::cin, out, err);
+  });
 
   CLI::App* review = app.add_subcommand("review", "Close a Move that needs review");
   review->require_subcommand(1);

@@ -11,7 +11,7 @@ namespace {
 
 // The schema, as ordered migrations: entry N brings a database from version N to N + 1. Never edit one that has
 // shipped; add a new one at the end. Each runs in its own transaction with the user-version bump.
-constexpr std::array<std::string_view, 5> kMigrations{
+constexpr std::array<std::string_view, 7> kMigrations{
     // 1: Runs and their Moves (ticket 06). Times are microseconds since 1970 (UTC).
     R"sql(
 CREATE TABLE runs (
@@ -80,6 +80,24 @@ CREATE INDEX moves_by_reversed ON moves (reverses_move_id);
     R"sql(
 ALTER TABLE moves ADD COLUMN resolved_at INTEGER;
 )sql",
+    // 6: reserved for ticket 12 (`status`), built in parallel; replaced by its real step when the two are merged.
+    R"sql(
+SELECT 1;
+)sql",
+    // 7: fix and Learned rules (ticket 14). A fix Move's put-back path is where undo puts the file (where foldaway
+    // first found it) when that is not its original path, which stays where the file was just before the fix, for
+    // recovery. A Learned rule sends files with one extension to one folder; it is kept apart from the rules file.
+    R"sql(
+ALTER TABLE moves ADD COLUMN put_back_path TEXT;
+CREATE TABLE learned_rules (
+  id INTEGER PRIMARY KEY,
+  extension TEXT NOT NULL CHECK (extension <> ''),
+  destination TEXT NOT NULL,
+  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  created_by_run INTEGER NOT NULL REFERENCES runs(id),
+  created_at INTEGER NOT NULL
+);
+)sql",
 };
 
 // An undo Run's Move that leaves the Move it reverses unsettled: still planned, or needing review and not resolved.
@@ -96,6 +114,7 @@ const char* kind_text(RunKind kind) {
   switch (kind) {
     case RunKind::sort: return "sort";
     case RunKind::undo: return "undo";
+    case RunKind::fix: return "fix";
   }
   throw DatabaseError("database write failed: unknown Run kind");
 }
@@ -276,8 +295,8 @@ std::int64_t Database::start_run(RunKind kind, Time at, const std::vector<Planne
   std::vector<std::int64_t> ids;
   Statement row(db_,
                 "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
-                "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at, reverses_move_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?)");
+                "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at, reverses_move_id, "
+                "put_back_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)");
   for (const PlannedMove& m : moves) {
     row.reset();
     // SQLite keeps whole numbers signed; disk and inode numbers are stored as the same 64 bits.
@@ -292,8 +311,13 @@ std::int64_t Database::start_run(RunKind kind, Time at, const std::vector<Planne
         .bind(9, m.identity.modified_seconds)
         .bind(10, m.identity.modified_nanoseconds)
         .bind(11, microseconds(at))
-        .bind(12, m.reverses)
-        .run();
+        .bind(12, m.reverses);
+    if (m.put_back) {
+      row.bind(13, m.put_back->native());
+    } else {
+      row.bind(13, std::optional<std::int64_t>());  // NULL: undo puts the file back at its original path
+    }
+    row.run();
     ids.push_back(sqlite3_last_insert_rowid(db_));
   }
   transaction.commit();
@@ -380,7 +404,8 @@ UndoableMoves Database::undoable_moves(std::int64_t run_id) {
   Statement rows(db_,
                  "SELECT id, original_path, destination_path, rule_name, rule_frozen, disk, inode, size_bytes, "
                  "modified_seconds, modified_nanoseconds, state, EXISTS (SELECT 1 FROM moves AS r WHERE "
-                 "r.reverses_move_id = moves.id AND " FOLDAWAY_UNSETTLED_REVERSE ") "
+                 "r.reverses_move_id = moves.id AND " FOLDAWAY_UNSETTLED_REVERSE "), "
+                 "coalesce(put_back_path, original_path) "
                  "FROM moves WHERE run_id = ? AND (state IN ('done', 'planned') OR "
                  "(state = 'needs_review' AND resolved_at IS NULL)) ORDER BY id");
   rows.bind(1, run_id);
@@ -398,6 +423,7 @@ UndoableMoves Database::undoable_moves(std::int64_t run_id) {
     DoneMove m;
     m.id = rows.number(0);
     m.original = rows.text(1);
+    m.put_back = rows.text(12);
     m.destination = rows.text(2);
     m.rule_name = rows.text(3);
     m.rule_frozen = rows.text(4);
@@ -591,6 +617,97 @@ std::vector<RunRecord> Database::runs_newest_first() {
     }
   }
   return runs;
+}
+
+// fix and Learned rules (ticket 14).
+
+std::vector<MoveOfFile> Database::done_moves_of_file(std::uint64_t disk, std::uint64_t inode) {
+  // Undo Runs' Moves are left out: a file an undo put back is where foldaway found it, not where foldaway put it.
+  Statement rows(db_,
+                 "SELECT moves.id, run_id, original_path, coalesce(put_back_path, original_path), destination_path, "
+                 "rule_name FROM moves JOIN runs ON runs.id = moves.run_id WHERE runs.kind IN ('sort', 'fix') AND "
+                 "moves.state = 'done' AND disk = ? AND inode = ? ORDER BY moves.id DESC");
+  rows.bind(1, static_cast<std::int64_t>(disk)).bind(2, static_cast<std::int64_t>(inode));
+  std::vector<MoveOfFile> found;
+  while (rows.next_row()) {
+    found.push_back({rows.number(0), rows.number(1), rows.text(2), rows.text(3), rows.text(4), rows.text(5)});
+  }
+  return found;
+}
+
+namespace {
+
+std::vector<LearnedRule> read_learned_rules(sqlite3* db, const char* sql, std::optional<std::int64_t> value) {
+  Statement rows(db, sql);
+  if (value) rows.bind(1, *value);
+  std::vector<LearnedRule> found;
+  while (rows.next_row()) {
+    found.push_back({rows.number(0), rows.text(1), rows.text(2), rows.number(3) != 0, rows.number(4)});
+  }
+  return found;
+}
+
+constexpr const char* kLearnedColumns = "SELECT id, extension, destination, enabled, created_by_run FROM learned_rules ";
+
+// Switches off every other Learned rule for the same extension as rule id, so at most one is on per extension.
+// Returns them. Inside the caller's transaction.
+std::vector<LearnedRule> switch_off_others(sqlite3* db, std::int64_t id, const std::string& extension) {
+  std::vector<LearnedRule> off;
+  Statement find(db, (std::string(kLearnedColumns) + "WHERE enabled = 1 AND id <> ? AND extension = ? ORDER BY id")
+                         .c_str());
+  find.bind(1, id).bind(2, extension);
+  while (find.next_row()) {
+    off.push_back({find.number(0), find.text(1), find.text(2), false, find.number(4)});
+  }
+  Statement(db, "UPDATE learned_rules SET enabled = 0 WHERE enabled = 1 AND id <> ? AND extension = ?")
+      .bind(1, id)
+      .bind(2, extension)
+      .run();
+  return off;
+}
+
+}  // namespace
+
+std::int64_t Database::add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
+                                        std::int64_t created_by_run, Time at, std::vector<LearnedRule>& switched_off) {
+  Transaction transaction(db_);
+  Statement(db_,
+            "INSERT INTO learned_rules (extension, destination, enabled, created_by_run, created_at) "
+            "VALUES (?, ?, 1, ?, ?)")
+      .bind(1, extension)
+      .bind(2, destination.native())
+      .bind(3, created_by_run)
+      .bind(4, microseconds(at))
+      .run();
+  const std::int64_t id = sqlite3_last_insert_rowid(db_);
+  std::vector<LearnedRule> off = switch_off_others(db_, id, extension);
+  transaction.commit();
+  switched_off = std::move(off);
+  return id;
+}
+
+std::vector<LearnedRule> Database::learned_rules() {
+  return read_learned_rules(db_, (std::string(kLearnedColumns) + "ORDER BY id").c_str(), std::nullopt);
+}
+
+std::vector<LearnedRule> Database::learned_rules_added_by(std::int64_t run_id) {
+  return read_learned_rules(db_, (std::string(kLearnedColumns) + "WHERE created_by_run = ? ORDER BY id").c_str(),
+                            run_id);
+}
+
+std::optional<LearnedRule> Database::switch_learned_rule(std::int64_t id, bool on,
+                                                         std::vector<LearnedRule>& switched_off) {
+  Transaction transaction(db_);
+  std::vector<LearnedRule> rule =
+      read_learned_rules(db_, (std::string(kLearnedColumns) + "WHERE id = ?").c_str(), id);
+  if (rule.empty()) return std::nullopt;
+  Statement(db_, "UPDATE learned_rules SET enabled = ? WHERE id = ?").bind(1, on ? 1 : 0).bind(2, id).run();
+  std::vector<LearnedRule> off;
+  if (on) off = switch_off_others(db_, id, rule[0].extension);
+  transaction.commit();
+  rule[0].enabled = on;
+  switched_off = std::move(off);
+  return rule[0];
 }
 
 }  // namespace foldaway

@@ -39,6 +39,9 @@ LoadResult load_rules_text(const std::string& text, const std::string& source_na
 // record says. idle_hours is the idle time the Rule had in effect (its own, or the rules file's top-level one).
 std::string frozen_rule(const Rule& rule, std::int64_t idle_hours);
 
+// What a fix Move keeps in place of a frozen Rule: the folder the user chose, as TOML text.
+std::string frozen_fix(const std::filesystem::path& folder);
+
 // The text of the default rules file.
 const char* default_rules_text();
 

@@ -56,17 +56,18 @@ UndoOutcome Mover::undo(std::int64_t run_id) {
   if (undoable.done.empty()) return outcome;  // nothing to move back: no Run, no record
 
   // The intent record: every reverse Move saved as planned, in one transaction, before any file is touched. Each
-  // goes from where the file was put back to where it came from, expecting the identity it had when it was moved.
+  // goes from where the file was put back to where it came from, expecting the identity it had when it was moved. A
+  // fix Move goes back to where foldaway first found the file (story 43), not to where it was just before the fix.
   std::vector<PlannedMove> planned;
   for (const DoneMove& m : undoable.done) {
-    planned.push_back({m.destination, m.original, m.rule_name, m.rule_frozen, m.identity, m.id});
+    planned.push_back({m.destination, m.put_back, m.rule_name, m.rule_frozen, m.identity, m.id, std::nullopt});
   }
   std::vector<std::int64_t> move_ids;
   const std::int64_t undo_run = database_.start_run(RunKind::undo, clock_.now(), planned, move_ids);
 
   try {
     for (std::size_t i = 0; i < undoable.done.size(); ++i) {
-      outcome.moves.push_back({.from = undoable.done[i].destination, .to = undoable.done[i].original});
+      outcome.moves.push_back({.from = undoable.done[i].destination, .to = undoable.done[i].put_back});
       move_back(outcome.moves.back(), undoable.done[i], move_ids[i]);
     }
     const bool any_needs_review = std::any_of(outcome.moves.begin(), outcome.moves.end(),

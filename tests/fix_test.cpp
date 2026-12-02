@@ -1,0 +1,345 @@
+// `foldaway fix <file>` and Learned rules (ticket 14), through the real program. fix asks where one file should have
+// gone, moves it there as its own Run of kind fix, and may add a Learned rule kept in the database. Answers reach the
+// program through Sandbox::run_with_answers; plain run gives it no terminal.
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "db_reader.hpp"
+#include "harness.hpp"
+
+namespace {
+namespace fs = std::filesystem;
+
+bool contains(const std::string& hay, const std::string& needle) { return hay.find(needle) != std::string::npos; }
+
+// Makes a file that arrived and last changed this many hours ago (30 days by default, so it is idle).
+void touch(const fs::path& p, const std::string& text = "x", int hours_ago = 24 * 30) {
+  fs::create_directories(p.parent_path());
+  std::ofstream(p, std::ios::binary) << text;
+  const auto then = std::chrono::system_clock::now() - std::chrono::hours(hours_ago);
+  harness::set_file_dates(p, then, then);
+}
+
+std::string read(const fs::path& p) {
+  std::ifstream in(p, std::ios::binary);
+  std::stringstream text;
+  text << in.rdbuf();
+  return text.str();
+}
+
+const char* kPdfRules = R"(
+[[rule]]
+name = "PDFs"
+destination = "~/Sorted/PDFs"
+extensions = ["pdf"]
+)";
+
+struct FixTest : ::testing::Test {
+  harness::Sandbox sandbox;
+  fs::path downloads() const { return sandbox.downloads(); }
+  fs::path pdfs() const { return sandbox.root() / "Sorted" / "PDFs"; }
+  fs::path docs() const { return sandbox.root() / "Docs"; }
+  std::vector<harness::Row> rows(const std::string& sql) const { return harness::query(sandbox.database_path(), sql); }
+  void SetUp() override { sandbox.write_rules(kPdfRules); }
+};
+
+}  // namespace
+
+TEST_F(FixTest, WithoutATerminalItPrintsACleanErrorAndRecordsNothing) {
+  touch(downloads() / "notes.xyz");
+
+  const auto fix = sandbox.run({"fix", (downloads() / "notes.xyz").string()});
+
+  EXPECT_EQ(fix.exit_status, 1);
+  EXPECT_TRUE(contains(fix.err, "needs a terminal")) << fix.err;
+  EXPECT_EQ(fix.out, "");
+  EXPECT_TRUE(fs::exists(downloads() / "notes.xyz"));
+  EXPECT_FALSE(fs::exists(sandbox.database_path()));
+}
+
+TEST_F(FixTest, AFileFoldawayMovedGoesWhereTheUserSaysAsAFixRunWithAReceipt) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_TRUE(fs::exists(pdfs() / "a.pdf"));
+
+  const auto fix = sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(read(docs() / "a.pdf"), "mine");
+  EXPECT_FALSE(fs::exists(pdfs() / "a.pdf"));
+  EXPECT_TRUE(contains(fix.out, "moved by Run 1")) << fix.out;
+  EXPECT_TRUE(contains(fix.out, "~/Sorted/PDFs/a.pdf -> ~/Docs/a.pdf")) << fix.out;
+  // A hand-written Rule covers .pdf, so a Learned rule could never fire: no question, and it says why.
+  EXPECT_TRUE(contains(fix.out, "Your rules.toml sends .pdf to PDFs. Edit it to change that.")) << fix.out;
+  EXPECT_FALSE(contains(fix.out, "From now on")) << fix.out;
+  EXPECT_TRUE(contains(fix.out, "foldaway undo --run 2")) << fix.out;
+
+  const auto runs = rows("SELECT * FROM runs ORDER BY id");
+  ASSERT_EQ(runs.size(), 2u);
+  EXPECT_EQ(runs[1].at("kind"), "fix");
+  EXPECT_EQ(runs[1].at("state"), "finished");
+  const auto moves = rows("SELECT * FROM moves WHERE run_id = 2");
+  ASSERT_EQ(moves.size(), 1u);
+  EXPECT_EQ(moves[0].at("state"), "done");
+  // Two paths: where the file was before the fix (for recovery), and where undo puts it (where foldaway found it).
+  EXPECT_EQ(moves[0].at("original_path"), (pdfs() / "a.pdf").string());
+  EXPECT_EQ(moves[0].at("put_back_path"), (downloads() / "a.pdf").string());
+  EXPECT_EQ(moves[0].at("destination_path"), (docs() / "a.pdf").string());
+  EXPECT_TRUE(rows("SELECT * FROM learned_rules").empty());
+
+  const auto log = sandbox.run({"log"});
+  EXPECT_TRUE(contains(log.out, "Run 2, fix")) << log.out;
+}
+
+TEST_F(FixTest, AFileStillInASourceFolderIsMovedAndTheUserIsAskedAboutFromNowOn) {
+  touch(downloads() / "notes.xyz", "notes");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\nn\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(read(docs() / "notes.xyz"), "notes");
+  EXPECT_TRUE(contains(fix.out, "From now on, move .xyz files to ~/Docs? [y/N]")) << fix.out;
+  EXPECT_TRUE(rows("SELECT * FROM learned_rules").empty());
+  const auto moves = rows("SELECT * FROM moves");
+  ASSERT_EQ(moves.size(), 1u);
+  EXPECT_EQ(moves[0].at("original_path"), (downloads() / "notes.xyz").string());
+  EXPECT_EQ(rows("SELECT kind FROM runs").at(0).at("kind"), "fix");
+}
+
+TEST_F(FixTest, AFileSomeoneElseMovedIsRefusedAndNothingIsRecorded) {
+  touch(downloads() / "a.pdf");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  touch(sandbox.root() / "Elsewhere" / "b.pdf", "theirs");
+  // Also a file foldaway moved that someone then moved on by hand.
+  fs::create_directories(sandbox.root() / "Mine");
+  fs::rename(pdfs() / "a.pdf", sandbox.root() / "Mine" / "a.pdf");
+
+  for (const fs::path& file : {sandbox.root() / "Elsewhere" / "b.pdf", sandbox.root() / "Mine" / "a.pdf"}) {
+    const auto fix = sandbox.run_with_answers({"fix", file.string()}, "~/Docs\ny\n");
+    EXPECT_EQ(fix.exit_status, 1) << file;
+    EXPECT_TRUE(contains(fix.err, "foldaway did not move")) << fix.err;
+    EXPECT_TRUE(fs::exists(file));
+  }
+  EXPECT_FALSE(fs::exists(docs()));
+  EXPECT_EQ(rows("SELECT * FROM runs").size(), 1u);
+  EXPECT_EQ(rows("SELECT * FROM moves").size(), 1u);
+  EXPECT_TRUE(rows("SELECT * FROM learned_rules").empty());
+}
+
+TEST_F(FixTest, ARefusalWithNoDatabaseYetMakesNothingOnDisk) {
+  touch(sandbox.root() / "Elsewhere" / "b.pdf");
+
+  const auto fix = sandbox.run_with_answers({"fix", (sandbox.root() / "Elsewhere" / "b.pdf").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 1);
+  EXPECT_TRUE(contains(fix.err, "foldaway did not move")) << fix.err;
+  EXPECT_FALSE(fs::exists(sandbox.data_folder()));
+}
+
+TEST_F(FixTest, AFileWithNoExtensionIsMovedWithNoQuestion) {
+  touch(downloads() / "README", "read me");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "README").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(read(docs() / "README"), "read me");
+  EXPECT_FALSE(contains(fix.out, "From now on")) << fix.out;
+  EXPECT_FALSE(contains(fix.out, "rules.toml")) << fix.out;
+}
+
+TEST_F(FixTest, AnEmptyAnswerOrTheEndOfInputMovesNothingAndRecordsNothing) {
+  touch(downloads() / "notes.xyz");
+
+  for (const std::string answers : {"\n", ""}) {
+    const auto fix = sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, answers);
+    EXPECT_EQ(fix.exit_status, 1);
+    EXPECT_TRUE(contains(fix.out, "Nothing was moved")) << fix.out;
+  }
+  EXPECT_TRUE(fs::exists(downloads() / "notes.xyz"));
+  EXPECT_FALSE(fs::exists(sandbox.database_path()) && !rows("SELECT * FROM runs").empty());
+}
+
+TEST_F(FixTest, AFolderNothingMayGoIntoIsRefusedBeforeAnythingIsRecorded) {
+  touch(downloads() / "notes.xyz");
+
+  const auto into_data = sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()},
+                                                  "~/Library/Application Support/Foldaway\n");
+  EXPECT_EQ(into_data.exit_status, 1);
+  const auto relative = sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "Docs\n");
+  EXPECT_EQ(relative.exit_status, 1);
+  EXPECT_TRUE(contains(relative.err, "~/")) << relative.err;
+  const auto same_folder = sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Downloads\n");
+  EXPECT_EQ(same_folder.exit_status, 1);
+
+  EXPECT_TRUE(fs::exists(downloads() / "notes.xyz"));
+  EXPECT_FALSE(fs::exists(sandbox.database_path()) && !rows("SELECT * FROM runs").empty());
+}
+
+TEST_F(FixTest, UndoOfAFixRunPutsTheFileWhereFoldawayFirstFoundIt) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n").exit_status, 0);
+
+  const auto undo = sandbox.run({"undo"});
+
+  EXPECT_EQ(undo.exit_status, 0) << undo.out << undo.err;
+  EXPECT_TRUE(contains(undo.out, "Put back 1 file from Run 2")) << undo.out;
+  EXPECT_EQ(read(downloads() / "a.pdf"), "mine");
+  EXPECT_FALSE(fs::exists(pdfs() / "a.pdf"));
+  EXPECT_FALSE(fs::exists(docs() / "a.pdf"));
+}
+
+TEST_F(FixTest, FixingAFixKeepsWhereFoldawayFirstFoundTheFile) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n").exit_status, 0);
+
+  const auto again = sandbox.run_with_answers({"fix", (docs() / "a.pdf").string()}, "~/Taxes\n");
+
+  ASSERT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "moved by Run 2")) << again.out;
+  EXPECT_EQ(rows("SELECT put_back_path FROM moves WHERE run_id = 3").at(0).at("put_back_path"),
+            (downloads() / "a.pdf").string());
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 0);
+  EXPECT_EQ(read(downloads() / "a.pdf"), "mine");
+}
+
+TEST_F(FixTest, AFixRunStoppedAfterItsMoveIsSettledByThePathBeforeTheFixAndUndoneToTheFirstPath) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.stop_after_rename(1);
+  const auto stopped = sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n");
+  ASSERT_EQ(stopped.exit_status, 128 + 9) << stopped.out << stopped.err;
+  ASSERT_TRUE(fs::exists(docs() / "a.pdf"));
+  sandbox.clear_faults();
+
+  const auto undo = sandbox.run({"undo"});
+
+  EXPECT_EQ(undo.exit_status, 0) << undo.out << undo.err;
+  EXPECT_TRUE(contains(undo.out, "found moved to ~/Docs/a.pdf")) << undo.out;
+  EXPECT_EQ(read(downloads() / "a.pdf"), "mine");
+  EXPECT_FALSE(fs::exists(docs() / "a.pdf"));
+}
+
+TEST_F(FixTest, AFixRunStoppedBeforeItsMoveIsSettledAsNotMoved) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n").exit_status, 128 + 9);
+  sandbox.clear_faults();
+
+  const auto run = sandbox.run({"run"});
+
+  EXPECT_TRUE(contains(run.out, "found not moved, still at ~/Sorted/PDFs/a.pdf")) << run.out;
+  EXPECT_EQ(read(pdfs() / "a.pdf"), "mine");
+}
+
+// Learned rules.
+
+TEST_F(FixTest, YesAddsALearnedRuleThatMovesLaterFilesWithTheTopLevelIdleTime) {
+  sandbox.write_rules(std::string("idle_hours = 48\n") + kPdfRules);
+  touch(downloads() / "notes.xyz", "first");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\ny\n");
+
+  ASSERT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_TRUE(contains(fix.out, "Added Learned rule 1")) << fix.out;
+  EXPECT_FALSE(contains(read(sandbox.rules_path()), "xyz")) << "never written to the rules file";
+  const auto learned = rows("SELECT * FROM learned_rules");
+  ASSERT_EQ(learned.size(), 1u);
+  EXPECT_EQ(learned[0].at("extension"), "xyz");
+  EXPECT_EQ(learned[0].at("destination"), docs().string());
+  EXPECT_EQ(learned[0].at("enabled"), "1");
+  EXPECT_EQ(learned[0].at("created_by_run"), "1");
+
+  touch(downloads() / "old.XYZ", "old");
+  touch(downloads() / "young.xyz", "young", 30);  // idle for a Rule's 24 hours, not the top-level 48
+  const auto run = sandbox.run({"run"});
+
+  EXPECT_EQ(run.exit_status, 0) << run.out << run.err;
+  EXPECT_EQ(read(docs() / "old.XYZ"), "old");
+  EXPECT_TRUE(fs::exists(downloads() / "young.xyz")) << run.out;
+  EXPECT_TRUE(contains(run.out, "Learned rule 1")) << run.out;
+  const auto dry = sandbox.run({"run", "--dry-run"});
+  EXPECT_TRUE(contains(dry.out, "young.xyz: left alone, not idle yet")) << dry.out;
+}
+
+TEST_F(FixTest, ALearnedRuleLosesToAHandWrittenRule) {
+  touch(downloads() / "notes.xyz");
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\ny\n").exit_status, 0);
+  sandbox.write_rules(std::string(kPdfRules) + R"(
+[[rule]]
+name = "Notes"
+destination = "~/Notes"
+extensions = ["xyz"]
+)");
+  touch(downloads() / "later.xyz");
+
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Notes" / "later.xyz"));
+}
+
+TEST_F(FixTest, RulesLearnedListsThemAndOffAndOnSwitchOne) {
+  const auto none = sandbox.run({"rules", "learned"});
+  EXPECT_EQ(none.exit_status, 0) << none.err;
+  EXPECT_TRUE(contains(none.out, "No Learned rules yet")) << none.out;
+  EXPECT_FALSE(fs::exists(sandbox.database_path()));
+
+  touch(downloads() / "notes.xyz");
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\ny\n").exit_status, 0);
+  const auto list = sandbox.run({"rules", "learned"});
+  EXPECT_EQ(list.exit_status, 0) << list.err;
+  EXPECT_TRUE(contains(list.out, "1  on   .xyz -> ~/Docs")) << list.out;
+
+  const auto off = sandbox.run({"rules", "learned", "off", "1"});
+  EXPECT_EQ(off.exit_status, 0) << off.err;
+  EXPECT_TRUE(contains(sandbox.run({"rules", "learned"}).out, "1  off  .xyz -> ~/Docs"));
+  touch(downloads() / "later.xyz");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  EXPECT_TRUE(fs::exists(downloads() / "later.xyz")) << "a Learned rule that is off moves nothing";
+  EXPECT_TRUE(contains(sandbox.run({"unsorted"}).out, "later.xyz"));
+
+  const auto on = sandbox.run({"rules", "learned", "on", "1"});
+  EXPECT_EQ(on.exit_status, 0) << on.err;
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  EXPECT_TRUE(fs::exists(docs() / "later.xyz"));
+
+  const auto missing = sandbox.run({"rules", "learned", "off", "7"});
+  EXPECT_EQ(missing.exit_status, 1);
+  EXPECT_TRUE(contains(missing.err, "There is no Learned rule 7")) << missing.err;
+}
+
+TEST_F(FixTest, ALearnedRuleStaysAfterUndoOfItsFixRunAndUndoSaysHowToTurnItOff) {
+  touch(downloads() / "notes.xyz", "notes");
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\ny\n").exit_status, 0);
+
+  const auto undo = sandbox.run({"undo"});
+
+  EXPECT_EQ(undo.exit_status, 0) << undo.out << undo.err;
+  EXPECT_EQ(read(downloads() / "notes.xyz"), "notes");
+  EXPECT_TRUE(contains(undo.out, "Learned rule 1 (.xyz -> ~/Docs) stays")) << undo.out;
+  EXPECT_TRUE(contains(undo.out, "\"foldaway rules learned off 1\"")) << undo.out;
+  EXPECT_EQ(rows("SELECT enabled FROM learned_rules").at(0).at("enabled"), "1");
+}
+
+TEST_F(FixTest, ANewLearnedRuleForAnExtensionTurnsOffTheOlderOne) {
+  touch(downloads() / "a.xyz");
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (downloads() / "a.xyz").string()}, "~/Docs\ny\n").exit_status, 0);
+  touch(downloads() / "b.xyz");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "b.xyz").string()}, "~/Notes\ny\n");
+
+  ASSERT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  const auto learned = rows("SELECT id, enabled FROM learned_rules ORDER BY id");
+  ASSERT_EQ(learned.size(), 2u);
+  EXPECT_EQ(learned[0].at("enabled"), "0");
+  EXPECT_EQ(learned[1].at("enabled"), "1");
+  EXPECT_TRUE(contains(fix.out, "Learned rule 1")) << "says it turned the older one off: " << fix.out;
+}
