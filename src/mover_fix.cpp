@@ -11,7 +11,7 @@ FixOutcome Mover::fix(const FixRequest& request) {
 
   // The intent record, before the file is touched.
   const std::vector<PlannedMove> planned{{request.source, outcome.destination, "fix", frozen_fix(request.folder),
-                                          request.identity, std::nullopt, request.put_back}};
+                                          request.identity, std::nullopt, request.put_back, request.fixes}};
   std::vector<std::int64_t> move_ids;
   const std::int64_t run_id = database_.start_run(RunKind::fix, clock_.now(), planned, move_ids);
   outcome.move_id = move_ids.at(0);

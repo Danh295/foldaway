@@ -288,8 +288,12 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
           << ". Nothing was moved.\n";
       return 1;
     }
-    FixRequest request{.source = path, .identity = *state, .folder = *folder, .put_back = std::nullopt};
-    if (found.move) request.put_back = found.move->put_back;
+    FixRequest request{.source = path, .identity = *state, .folder = *folder, .put_back = std::nullopt,
+                       .fixes = std::nullopt};
+    if (found.move) {
+      request.put_back = found.move->put_back;
+      request.fixes = found.move->id;
+    }
     outcome = Mover(filesystem, clock, planner, *database).fix(request);
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before the file is touched.

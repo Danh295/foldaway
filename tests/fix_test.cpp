@@ -220,6 +220,57 @@ TEST_F(FixTest, FixingAFixKeepsWhereFoldawayFirstFoundTheFile) {
   EXPECT_EQ(read(downloads() / "a.pdf"), "mine");
 }
 
+TEST_F(FixTest, UndoOfAFixAlsoSettlesTheMoveItReplacedSoTheNextUndoReachesTheOlderRun) {
+  touch(downloads() / "old.pdf", "old");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // Run 1
+  touch(downloads() / "new.pdf", "new");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // Run 2
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "new.pdf").string()}, "~/Docs\n").exit_status, 0);  // Run 3
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 0);  // Run 4 undoes Run 3
+  ASSERT_EQ(read(downloads() / "new.pdf"), "new");
+
+  const auto log = sandbox.run({"log"});
+  EXPECT_TRUE(contains(log.out, "new.pdf (put back by Run 4)")) << log.out;
+  const auto again = sandbox.run({"undo"});
+
+  EXPECT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "from Run 1")) << again.out;
+  EXPECT_EQ(read(downloads() / "old.pdf"), "old");
+  EXPECT_EQ(rows("SELECT state FROM moves WHERE run_id = 2").at(0).at("state"), "undone");
+  const auto run_two = sandbox.run({"undo", "--run", "2"});
+  EXPECT_TRUE(contains(run_two.out, "already put back")) << run_two.out;
+}
+
+TEST_F(FixTest, UndoOfAFixedFixSettlesEveryMoveItReplaced) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n").exit_status, 0);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (docs() / "a.pdf").string()}, "~/Taxes\n").exit_status, 0);
+
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 0);
+
+  EXPECT_EQ(read(downloads() / "a.pdf"), "mine");
+  for (const auto& m : rows("SELECT state FROM moves WHERE run_id IN (1, 2)")) EXPECT_EQ(m.at("state"), "undone");
+  const auto again = sandbox.run({"undo"});
+  EXPECT_TRUE(contains(again.out, "Nothing to undo")) << again.out << again.err;
+}
+
+TEST_F(FixTest, AnUndoOfAFixStoppedAfterItsRenameSettlesTheReplacedMoveOnRecovery) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_EQ(sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "~/Docs\n").exit_status, 0);
+  sandbox.stop_after_rename(1);
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 128 + 9);
+  sandbox.clear_faults();
+
+  const auto again = sandbox.run({"undo"});
+
+  EXPECT_TRUE(contains(again.out, "found moved")) << again.out;
+  EXPECT_TRUE(contains(again.out, "Nothing to undo")) << again.out << again.err;
+  EXPECT_EQ(read(downloads() / "a.pdf"), "mine");
+  EXPECT_EQ(rows("SELECT state FROM moves WHERE run_id = 1").at(0).at("state"), "undone");
+}
+
 TEST_F(FixTest, AFixRunStoppedAfterItsMoveIsSettledByThePathBeforeTheFixAndUndoneToTheFirstPath) {
   touch(downloads() / "a.pdf", "mine");
   ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);

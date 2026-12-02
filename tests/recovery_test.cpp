@@ -65,7 +65,7 @@ struct Stopped {
     for (const std::string& name : names) {
       const auto identity = disk.file_state(original(name));
       if (!identity) throw std::runtime_error("no file " + name);
-      planned.push_back({original(name), destination(name), "PDFs", "frozen", *identity, std::nullopt, std::nullopt});
+      planned.push_back({original(name), destination(name), "PDFs", "frozen", *identity, std::nullopt, std::nullopt, std::nullopt});
     }
     foldaway::Database database(sandbox.database_path());
     run_id = database.start_run(foldaway::RunKind::sort, clock.now(), planned, move_ids);
@@ -274,7 +274,7 @@ struct StoppedUndo : Stopped {
     database.finish_run(run_id, clock.now(), {});
     const auto identity = disk.file_state(destination());
     undo_run = database.start_run(foldaway::RunKind::undo, clock.now(),
-                                  {{destination(), original(), "PDFs", "frozen", *identity, move_ids[0], std::nullopt}},
+                                  {{destination(), original(), "PDFs", "frozen", *identity, move_ids[0], std::nullopt, std::nullopt}},
                                   reverse_ids);
   }
   // Puts the file back as undo's rename would, without recording it.

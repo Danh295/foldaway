@@ -60,7 +60,7 @@ UndoOutcome Mover::undo(std::int64_t run_id) {
   // fix Move goes back to where foldaway first found the file (story 43), not to where it was just before the fix.
   std::vector<PlannedMove> planned;
   for (const DoneMove& m : undoable.done) {
-    planned.push_back({m.destination, m.put_back, m.rule_name, m.rule_frozen, m.identity, m.id, std::nullopt});
+    planned.push_back({m.destination, m.put_back, m.rule_name, m.rule_frozen, m.identity, m.id, std::nullopt, std::nullopt});
   }
   std::vector<std::int64_t> move_ids;
   const std::int64_t undo_run = database_.start_run(RunKind::undo, clock_.now(), planned, move_ids);

@@ -32,6 +32,9 @@ struct PlannedMove {
   // not original (the file was where an earlier Move put it). original stays where the file really was before the
   // fix, which recovery compares.
   std::optional<std::filesystem::path> put_back;
+  // For such a fix Move: the done Move it replaces (the one that put the file where fix found it). Undoing the fix
+  // marks that Move undone too.
+  std::optional<std::int64_t> fixes;
 };
 
 // A done Move as an undo reads it back: where the file went, where it came from, and the identity it had then.

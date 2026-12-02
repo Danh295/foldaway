@@ -82,9 +82,13 @@ ALTER TABLE moves ADD COLUMN resolved_at INTEGER;
 )sql",
     // 6: fix and Learned rules (ticket 14). A fix Move's put-back path is where undo puts the file (where foldaway
     // first found it) when that is not its original path, which stays where the file was just before the fix, for
-    // recovery. A Learned rule sends files with one extension to one folder; it is kept apart from the rules file.
+    // recovery. Such a fix Move names the Move it replaced (the one that put the file where fix found it); when undo
+    // puts the file back, that Move (and any Move it replaced in turn) becomes undone, with the undo Run that did it.
+    // A Learned rule sends files with one extension to one folder; it is kept apart from the rules file.
     R"sql(
 ALTER TABLE moves ADD COLUMN put_back_path TEXT;
+ALTER TABLE moves ADD COLUMN fixes_move_id INTEGER REFERENCES moves(id);
+ALTER TABLE moves ADD COLUMN put_back_by_run INTEGER REFERENCES runs(id);
 CREATE TABLE learned_rules (
   id INTEGER PRIMARY KEY,
   extension TEXT NOT NULL CHECK (extension <> ''),
@@ -292,7 +296,7 @@ std::int64_t Database::start_run(RunKind kind, Time at, const std::vector<Planne
   Statement row(db_,
                 "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
                 "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at, reverses_move_id, "
-                "put_back_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?)");
+                "put_back_path, fixes_move_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?, ?, ?, ?)");
   for (const PlannedMove& m : moves) {
     row.reset();
     // SQLite keeps whole numbers signed; disk and inode numbers are stored as the same 64 bits.
@@ -313,6 +317,7 @@ std::int64_t Database::start_run(RunKind kind, Time at, const std::vector<Planne
     } else {
       row.bind(13, std::optional<std::int64_t>());  // NULL: undo puts the file back at its original path
     }
+    row.bind(14, m.fixes);
     row.run();
     ids.push_back(sqlite3_last_insert_rowid(db_));
   }
@@ -371,6 +376,19 @@ void Database::mark_reversed(std::int64_t reverse_move_id, std::int64_t original
       .bind(2, original_move_id)
       .run();
   expect_one_change(db_, "marking a Move undone");
+  // A fix Move put back where foldaway first found the file also settles the Move it replaced, and any Move that one
+  // replaced in turn, as put back by this undo Run: they are where the file was before, so it is back as if none of
+  // them happened (ticket 14, user decision). One that is no longer done is left as it is.
+  Statement(db_,
+            "WITH RECURSIVE replaced(id) AS (SELECT fixes_move_id FROM moves WHERE id = ?1 UNION "
+            "SELECT m.fixes_move_id FROM moves AS m JOIN replaced ON m.id = replaced.id) "
+            "UPDATE moves SET state = 'undone', undone_at = ?2, "
+            "put_back_by_run = (SELECT run_id FROM moves WHERE id = ?3) "
+            "WHERE state = 'done' AND id IN (SELECT id FROM replaced WHERE id IS NOT NULL)")
+      .bind(1, original_move_id)
+      .bind(2, microseconds(at))
+      .bind(3, reverse_move_id)
+      .run();
   transaction.commit();
 }
 
@@ -676,8 +694,8 @@ std::vector<RunRecord> Database::runs_newest_first() {
   }
   Statement move_rows(db_,
                       "SELECT original_path, destination_path, rule_name, state, coalesce(reason, ''), "
-                      "(SELECT r.run_id FROM moves AS r WHERE r.reverses_move_id = moves.id AND r.state = 'done' "
-                      "LIMIT 1), id, resolved_at IS NOT NULL FROM moves WHERE run_id = ? ORDER BY id");
+                      "coalesce((SELECT r.run_id FROM moves AS r WHERE r.reverses_move_id = moves.id AND "
+                      "r.state = 'done' LIMIT 1), put_back_by_run), id, resolved_at IS NOT NULL FROM moves WHERE run_id = ? ORDER BY id");
   Statement skip_rows(db_, "SELECT id, reason, count FROM skip_counts WHERE run_id = ? ORDER BY id");
   Statement example_rows(db_, "SELECT name FROM skip_examples WHERE skip_count_id = ? ORDER BY position");
   for (RunRecord& run : runs) {

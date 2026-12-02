@@ -87,6 +87,8 @@ struct FixRequest {
   std::filesystem::path folder;  // where the user said it goes; made if missing
   // Where undo puts it back, when that is not source: where foldaway first found a file it moved (story 43).
   std::optional<std::filesystem::path> put_back;
+  // The done Move that put the file where it is now, which this fix replaces: none for a file still in a Source folder.
+  std::optional<std::int64_t> fixes;
 };
 
 struct FixOutcome {
