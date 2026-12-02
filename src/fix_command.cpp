@@ -124,17 +124,35 @@ std::optional<std::string> folder_problem(const Filesystem& filesystem, const Pl
   return text;
 }
 
-// The first hand-written Rule that sends every file with this extension somewhere: one that lists the extension, or
-// one with no conditions at all. A Learned rule for it could then never fire.
+// The first hand-written Rule that sends every file with this extension somewhere: one whose only condition is a
+// list holding the extension, or one with no conditions at all. A Learned rule for it could then never fire. A Rule
+// that also needs a name or a size covers only some such files, so it does not count.
 const Rule* rule_covering(const RulesFile& rules, const std::string& extension) {
   for (const Rule& rule : rules.rules) {
-    if (rule.learned_id) continue;
+    if (rule.learned_id || rule.name_glob || rule.min_size_bytes || rule.max_size_bytes) continue;
     const bool lists = std::find(rule.extensions.begin(), rule.extensions.end(), extension) != rule.extensions.end();
-    const bool matches_all =
-        rule.extensions.empty() && !rule.name_glob && !rule.min_size_bytes && !rule.max_size_bytes;
-    if (lists || matches_all) return &rule;
+    if (lists || rule.extensions.empty()) return &rule;
   }
   return nullptr;
+}
+
+// The needs-review Move (not yet resolved) holding this very file, if any: recovery could not tell what became of
+// it, so nothing is done with the file until a person looks (ticket 11).
+std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, Database* database, const FileState& state) {
+  if (!database) return std::nullopt;
+  for (const ReviewHold& hold : database->paths_needing_review()) {
+    if (same_file(filesystem.file_state(hold.path), state)) return hold.move_id;
+  }
+  return std::nullopt;
+}
+
+bool refuse_if_held(const Filesystem& filesystem, Database* database, const FileState& state,
+                    const std::filesystem::path& path, const std::filesystem::path& home, std::ostream& err) {
+  const std::optional<std::int64_t> move = held_for_review(filesystem, database, state);
+  if (!move) return false;
+  err << display_path(path, home) << " is held by a Move that needs review, so \"foldaway fix\" leaves it alone; "
+      << review_resolve_hint(*move) << ".\n";
+  return true;
 }
 
 }  // namespace
@@ -167,6 +185,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
       if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
       if (database && !recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
     }
+    if (refuse_if_held(filesystem, database.get(), *state, path, home, err)) return 1;
     found = classify(filesystem, database.get(), rules, path, *state);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
@@ -255,6 +274,8 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   FixOutcome outcome;
   try {
     const std::optional<FileState> now = filesystem.file_state(path);
+    // Recovery may just have flagged this file (a Run stopped while the user answered).
+    if (now && refuse_if_held(filesystem, database.get(), *now, path, home, err)) return 1;
     const Found again = now ? classify(filesystem, database.get(), rules, path, *now) : Found{};
     const bool same_move = again.move.has_value() == found.move.has_value() &&
                            (!found.move || again.move->id == found.move->id);

@@ -240,6 +240,39 @@ TEST_F(FixTest, AFixRunStoppedBeforeItsMoveIsSettledAsNotMoved) {
   EXPECT_EQ(read(pdfs() / "a.pdf"), "mine");
 }
 
+TEST_F(FixTest, ARuleThatListsTheExtensionButAlsoNeedsANameDoesNotCoverIt) {
+  sandbox.write_rules(R"(
+[[rule]]
+name = "Invoices"
+destination = "~/Invoices"
+extensions = ["pdf"]
+name_glob = "invoice*"
+)");
+  touch(downloads() / "report.pdf");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "report.pdf").string()}, "~/Docs\nn\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_TRUE(contains(fix.out, "From now on, move .pdf files to ~/Docs?")) << fix.out;
+  EXPECT_FALSE(contains(fix.out, "rules.toml sends")) << fix.out;
+}
+
+TEST_F(FixTest, AFileAMoveNeedingReviewHoldsIsRefused) {
+  touch(downloads() / "a.pdf", "mine");
+  sandbox.alter_before_rename(1);
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 128 + 9);
+  sandbox.clear_faults();
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "a.pdf").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 1) << fix.out << fix.err;
+  EXPECT_TRUE(contains(fix.err, "needs review")) << fix.err;
+  EXPECT_TRUE(fs::exists(downloads() / "a.pdf"));
+  EXPECT_FALSE(fs::exists(docs()));
+  EXPECT_TRUE(rows("SELECT * FROM runs WHERE kind = 'fix'").empty());
+}
+
 // Learned rules.
 
 TEST_F(FixTest, YesAddsALearnedRuleThatMovesLaterFilesWithTheTopLevelIdleTime) {
