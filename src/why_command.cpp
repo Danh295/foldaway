@@ -74,10 +74,11 @@ class Matcher {
 struct HistoryMove {
   const RunRecord* run = nullptr;
   const MoveRecord* move = nullptr;
-  std::string original_key;     // path_key of each path, worked out once
-  std::string destination_key;
 };
 
+// A Move that carried the file to its destination. An undone one counts: a fix can only start from a done Move's
+// destination (fix_command refuses any other file outside a Source folder), and undoing that fix later marks the Move
+// it replaced undone too, so the chain must still pass through it.
 bool happened(const MoveRecord& m) { return m.state == "done" || m.state == "undone"; }
 
 void print_history_move(const HistoryMove& h, const std::filesystem::path& home, std::ostream& out) {
@@ -104,13 +105,13 @@ void print_history_move(const HistoryMove& h, const std::filesystem::path& home,
 
 // Prints every story of Moves that touched the file. A story is a chain of Moves joined where a fix Move starts from
 // the destination of an earlier Move that happened. Returns how many stories were printed.
-std::size_t print_history(const std::vector<RunRecord>& runs, const Matcher& matcher, const std::filesystem::path& home,
-                          std::ostream& out) {
+std::size_t print_history(const std::vector<RunRecord>& runs, const Matcher& matcher,
+                          const std::filesystem::path& home, std::ostream& out) {
   // Every Move of a sort or fix Run, oldest first. An undo Run's Moves are told through "put back by Run N".
   std::vector<HistoryMove> moves;
   for (const RunRecord& run : runs) {
     if (run.kind == "undo") continue;
-    for (const MoveRecord& m : run.moves) moves.push_back({&run, &m, path_key(m.original), path_key(m.destination)});
+    for (const MoveRecord& m : run.moves) moves.push_back({&run, &m});
   }
   std::sort(moves.begin(), moves.end(),
             [](const HistoryMove& a, const HistoryMove& b) { return a.move->id < b.move->id; });
@@ -121,8 +122,14 @@ std::size_t print_history(const std::vector<RunRecord>& runs, const Matcher& mat
   std::map<std::size_t, std::size_t> next;
   for (std::size_t i = 0; i < moves.size(); ++i) {
     if (moves[i].run->kind != "fix") continue;
+    // Names are compared first and whole paths (which look at the disk) only when the names agree, so a long history
+    // costs little.
+    const std::string name = fold_name(moves[i].move->original.filename().string());
+    std::optional<std::string> start;
     for (std::size_t j = i; j-- > 0;) {
-      if (!happened(*moves[j].move) || moves[j].destination_key != moves[i].original_key) continue;
+      if (!happened(*moves[j].move) || fold_name(moves[j].move->destination.filename().string()) != name) continue;
+      if (!start) start = path_key(moves[i].move->original);
+      if (path_key(moves[j].move->destination) != *start) continue;
       if (next.contains(j)) break;  // already carried on by a later fix: the chain cannot fork
       previous[i] = j;
       next[j] = i;
@@ -201,8 +208,8 @@ void print_decision(const Decision& d, const RulesFile& rules, const std::filesy
 }
 
 // Prints what the fresh Plan says about each matching item, under its Source folder. Returns how many were found.
-std::size_t print_plan(const Plan& plan, const RulesFile& rules, const Matcher& matcher, const std::filesystem::path& home, std::ostream& out,
-                       bool after_history) {
+std::size_t print_plan(const Plan& plan, const RulesFile& rules, const Matcher& matcher,
+                       const std::filesystem::path& home, std::ostream& out, bool after_history) {
   std::size_t found = 0;
   const std::filesystem::path* heading = nullptr;
   for (const Decision& d : plan.decisions) {
@@ -220,8 +227,8 @@ std::size_t print_plan(const Plan& plan, const RulesFile& rules, const Matcher& 
 
 }  // namespace
 
-int why_command(const std::filesystem::path& home, const Plan& plan, const RulesFile& rules, const std::string& target, std::ostream& out,
-                std::ostream& err) {
+int why_command(const std::filesystem::path& home, const Plan& plan, const RulesFile& rules, const std::string& target,
+                std::ostream& out, std::ostream& err) {
   const Matcher matcher(read_target(target, home));
   std::vector<RunRecord> runs;
   try {

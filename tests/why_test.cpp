@@ -102,7 +102,8 @@ TEST_F(WhyTest, AnUndoneMoveSaysWhichRunPutItBackAndWhatAFreshPlanSays) {
   EXPECT_EQ(why.exit_status, 0) << why.out << why.err;
   EXPECT_TRUE(contains(why.out, "put back by Run 2")) << why.out;
   // Back in Downloads, and put back counts as just added, so a fresh Plan waits for it to be idle again.
-  EXPECT_TRUE(contains(why.out, "Now in Source folder ~/Downloads:\n  report.pdf: left alone, not idle yet")) << why.out;
+  EXPECT_TRUE(contains(why.out, "Now in Source folder ~/Downloads:\n  report.pdf: left alone, not idle yet"))
+      << why.out;
 }
 
 TEST_F(WhyTest, ALearnedRuleMoveNamesTheLearnedRule) {
