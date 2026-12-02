@@ -4,7 +4,7 @@
 
 **Blocked by:** 08 Undo, 11 Recovery for undo and review
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] `fix` moves one file where the user says, as its own Run with a Receipt; it works on a file foldaway moved and on one still in a Source folder, and refuses (recording nothing) a file someone else moved.
   - Note: `src/fix_command.*`, and `Mover::fix` in `src/mover_fix.cpp`. It uses the same intent-record protocol and "name (2)" naming as a sort Run, the Run kind is fix, and `recover_first` runs first.
@@ -34,3 +34,7 @@
 - [x] From ticket 08: undo puts a file back at its Move's `original_path`. A `fix` Move needs a separate put-back path (story 43): record where the file actually was before the fix (for recovery) and where undo should put it (where foldaway first found it), and make undo of a `fix` Run use the latter.
   - Note: `undoable_moves` reads `coalesce(put_back_path, original_path)` into `DoneMove::put_back`, and `Mover::undo` uses it as the reverse Move's destination. Three tests cover it: undo of a fix, undo of a fixed fix, and undo of a fix Run stopped after its rename. Reverting that one line makes all three fail.
   - Note (user decision after review): a fix Move of a file foldaway had moved names the Move it replaced (`fixes_move_id`, migration 6). When undo (or recovery of a stopped undo) puts the fix's file back, `mark_reversed` marks that Move, and any Move it replaced in turn, undone in the same write, with `put_back_by_run`. Its Receipt then says "put back by Run N", and bare `undo` moves on to older Runs. A fix of a file still in a Source folder replaces no Move.
+
+## Outcome (2026-12-02)
+
+Merged into local main with ticket 12, 351/351 tests pass with sanitizers on a clean build. /code-review medium ran (Codex retired). Fix and Learned rules are schema migration 6. User decisions: one Learned rule on per extension; a fix into a Source folder is refused; the covered-extension message names the Rule; fix Moves show under Rule "fix"; cancelling exits 1; the Lock is released while the user answers, then everything is re-checked; a Rule with a name or size condition does not count as covering an extension; each fix Move records the Move it replaced (`fixes_move_id`), and undoing the fix marks that Move undone ("put back by Run N"), so bare `undo` reaches older Runs. Left as nits: `undo --run N` on an older sort Run still tries a Move a later fix replaced (reported like a file moved by hand); a hand-written Rule named like "Learned rule 1 (.pdf)" could make Receipts ambiguous.
