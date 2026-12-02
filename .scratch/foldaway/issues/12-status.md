@@ -13,3 +13,5 @@
 - [ ] From the ticket 09 review (user decided): scheduled-run failures that save no last error today (an unreadable rules file, a database error mid-run) are saved as the last error, by opening the database before reading the rules file, so `status` can say why the timer did nothing.
 - [ ] From the ticket 09 review (user decided): the last error is cleared after a run that reads every Source folder, so it does not go stale; it is stored already escaped, one line per Source folder, and printed as it is.
 - [ ] From the ticket 09 review (user decided): `status` shows failed and needs-review Moves from the moves record (a scheduled run exits 0 on a failed move and saves no last error for it).
+- [ ] From the ticket 08 review (user decided): the last-error text is stored unescaped and escaped only where `status` prints it, so it is never escaped twice (change ticket 09's storing code).
+- [ ] From the ticket 08 review (user decided): the shared escaping helper also escapes invisible characters it misses today: U+200B-U+200D, U+2060, U+FEFF, U+206A-U+206F and the tag characters (U+E0000 up).
