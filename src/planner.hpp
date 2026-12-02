@@ -128,6 +128,9 @@ struct Plan {
 // reads; nothing on disk changes. It takes the file system and the clock as inputs so tests can supply both.
 class Planner {
  public:
+  // The highest "name (N)" counter tried before giving up on a name, in the Plan and in the Mover.
+  static constexpr int kMaxCounter = 9999;
+
   // The readiness check, a heuristic: a plain file under an ordinary name is settled only if its size and modified
   // time are the same on two looks this far apart (one wait for the whole Plan, even when idle_hours is 0). It
   // catches a download written under its final name that is still growing or was paused mid-write within the gap;
@@ -194,9 +197,9 @@ class Planner {
                                                 const std::filesystem::path& destination,
                                                 const SourceFolders& source_folders) const;
 
-  // The first of "name", "name (2)", "name (3)"... in the folder that is neither on disk nor claimed by an earlier
-  // file of this Plan; claims it. folder_key is claim_folder_key(folder).
-  std::filesystem::path free_name(const std::filesystem::path& folder, const std::string& folder_key,
+  // The first of "name", "name (2)", "name (3)"... up to kMaxCounter in the folder that is neither on disk nor
+  // claimed by an earlier file of this Plan; claims it. Empty when none is free. folder_key is claim_folder_key(folder).
+  std::optional<std::filesystem::path> free_name(const std::filesystem::path& folder, const std::string& folder_key,
                                   const std::string& name, std::set<std::string>& claimed) const;
   // True if the file in decision is idle for rule at now (the Plan's one time); otherwise sets decision's Skip reason and detail.
   bool check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,

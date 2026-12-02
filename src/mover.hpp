@@ -43,7 +43,7 @@ struct RunOutcome {
 class Mover {
  public:
   // The highest "name (N)" counter tried before giving up on a name.
-  static constexpr int kMaxCounter = 9999;
+  static constexpr int kMaxCounter = Planner::kMaxCounter;
 
   Mover(Filesystem& filesystem, const Clock& clock, const Planner& planner, Database& database)
       : filesystem_(filesystem), clock_(clock), planner_(planner), database_(database) {}

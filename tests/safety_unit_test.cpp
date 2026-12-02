@@ -32,6 +32,14 @@ TEST(Printable, ControlsWrittenAsSeveralBytesAreEscaped) {
   EXPECT_EQ(printable("cut\xE2\x80"), "cut\xE2\x80");                               // a broken sequence is kept
 }
 
+TEST(Printable, DirectionMarksAndLineSeparatorsAreEscaped) {
+  EXPECT_EQ(printable("a\xE2\x80\x8F" "b"), "a\\u{200f}b");  // right-to-left mark
+  EXPECT_EQ(printable("a\xE2\x80\x8E" "b"), "a\\u{200e}b");  // left-to-right mark
+  EXPECT_EQ(printable("a\xD8\x9C" "b"), "a\\u{61c}b");        // Arabic letter mark
+  EXPECT_EQ(printable("a\xE2\x80\xA8" "b"), "a\\u{2028}b");  // line separator
+  EXPECT_EQ(printable("a\xE2\x80\xA9" "b"), "a\\u{2029}b");  // paragraph separator
+}
+
 TEST(SourceProblemMessage, ADeniedFolderSaysWhatToTry) {
   const foldaway::SourceProblem problem{"/home/Downloads", std::error_code(EPERM, std::generic_category())};
 

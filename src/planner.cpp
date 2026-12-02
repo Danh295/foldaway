@@ -164,14 +164,17 @@ std::string Planner::claim_folder_key(const std::filesystem::path& folder) const
   }
 }
 
-std::filesystem::path Planner::free_name(const std::filesystem::path& folder, const std::string& folder_key,
-                                         const std::string& name, std::set<std::string>& claimed) const {
-  // A prediction only: the real move (ticket 06) finds the name again by refusing to overwrite.
-  for (int counter = 1;; ++counter) {
+std::optional<std::filesystem::path> Planner::free_name(const std::filesystem::path& folder,
+                                                        const std::string& folder_key, const std::string& name,
+                                                        std::set<std::string>& claimed) const {
+  // A prediction only: the real move (ticket 06) finds the name again by refusing to overwrite. Bounded like the
+  // Mover's search, so a folder where every name counts as taken (none can be looked at) cannot loop forever.
+  for (int counter = 1; counter <= kMaxCounter; ++counter) {
     const std::string candidate = counter == 1 ? name : with_counter(name, counter);
     if (filesystem_.exists(folder / candidate)) continue;
     if (claimed.insert(fold_name(folder_key + "/" + candidate)).second) return folder / candidate;
   }
+  return std::nullopt;
 }
 
 bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,
@@ -403,7 +406,11 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
     decision.destination_anchor_seen = anchor->second.identity;
     auto key = folder_keys.find(folder);
     if (key == folder_keys.end()) key = folder_keys.emplace(folder, claim_folder_key(candidate.folder)).first;
-    decision.destination = free_name(candidate.folder, key->second, decision.source.filename().string(), claimed);
+    if (auto name = free_name(candidate.folder, key->second, decision.source.filename().string(), claimed)) {
+      decision.destination = std::move(*name);
+    } else {
+      decision.skip = SkipReason::name_collision_unresolved;
+    }
   }
 }
 

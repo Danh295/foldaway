@@ -28,11 +28,13 @@ void escape_code_point(std::string& out, std::uint32_t code_point) {
 }
 
 // Characters written as more than one byte that still steer a terminal or change how a name reads: the C1 controls
-// (U+0080 to U+009F, which some terminals obey like ESC) and the bidirectional controls (U+202A to U+202E and U+2066
-// to U+2069, which can make "invoice\u{202e}fdp.exe" show as "invoiceexe.pdf").
+// (U+0080 to U+009F, which some terminals obey like ESC), the bidirectional controls and marks (U+202A to U+202E,
+// U+2066 to U+2069, U+200E, U+200F and U+061C, which can make "invoice\u{202e}fdp.exe" show as "invoiceexe.pdf"),
+// and the line and paragraph separators (U+2028, U+2029, which some terminals show as a line break).
 bool is_wide_control(std::uint32_t code_point) {
   return (code_point >= 0x80 && code_point <= 0x9F) || (code_point >= 0x202A && code_point <= 0x202E) ||
-         (code_point >= 0x2066 && code_point <= 0x2069);
+         (code_point >= 0x2066 && code_point <= 0x2069) || code_point == 0x200E || code_point == 0x200F ||
+         code_point == 0x061C || code_point == 0x2028 || code_point == 0x2029;
 }
 
 }  // namespace

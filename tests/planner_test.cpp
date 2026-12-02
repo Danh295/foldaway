@@ -38,8 +38,9 @@ class FakeFilesystem final : public foldaway::Filesystem {
     if (it == folders.end()) return {{}, std::make_error_code(std::errc::no_such_file_or_directory)};
     return it->second;
   }
+  std::set<fs::path> every_name_taken;  // folders in which every name counts as taken (as when none can be looked at)
   bool exists(const fs::path& path) const override {
-    if (taken.contains(path)) return true;
+    if (taken.contains(path) || every_name_taken.contains(path.parent_path())) return true;
     auto it = folders.find(path.parent_path());
     if (it == folders.end()) return false;
     for (const FolderEntry& e : it->second.entries) {
@@ -853,4 +854,21 @@ TEST(PlannerSafety, AnExcludedNameThatCannotBeLookedAtIsStillExcluded) {
 
   ASSERT_EQ(plan.decisions.size(), 1u);
   EXPECT_EQ(plan.decisions[0].skip, SkipReason::excluded);
+}
+
+TEST(PlannerSafety, AFolderWhereEveryNameCountsAsTakenEndsTheNameSearch) {
+  FakeFilesystem disk;
+  disk.folders["/in"] = {{file("a.pdf")}, {}};
+  disk.disks = {{"/in", 1}, {"/out", 1}};
+  disk.every_name_taken.insert("/out");
+  RulesFile rules;
+  rules.sources = {"/in"};
+  rules.rules = {rule("PDFs", "/out", {"pdf"})};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  ASSERT_EQ(plan.decisions.size(), 1u);
+  EXPECT_EQ(plan.decisions[0].skip, SkipReason::name_collision_unresolved);
+  EXPECT_FALSE(plan.decisions[0].moves());
 }
