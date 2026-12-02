@@ -102,6 +102,11 @@ class Database {
   // Forgets the last error, once a Run has read every Source folder. Writes nothing when there is none.
   void clear_last_error();
 
+  // Removes every finished sort Run before run_id all of whose Moves failed, with their Moves and Skip counts, so a
+  // file the system keeps refusing leaves one such Run (the latest, which `status` shows), not one per timer pass.
+  // Runs where anything happened, and interrupted Runs recovery kept, are never removed.
+  void forget_earlier_failed_runs(std::int64_t run_id);
+
   // What `status` shows, read in one go so a Run being written meanwhile is seen whole or not at all.
   struct StatusRecord {
     struct LastRun {

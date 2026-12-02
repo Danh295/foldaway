@@ -1,6 +1,7 @@
 #include "printable.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace foldaway {
 namespace {
@@ -42,6 +43,44 @@ bool is_wide_control(std::uint32_t code_point) {
          (code_point >= 0x206A && code_point <= 0x206F) || (code_point >= 0xE0000 && code_point <= 0xE007F);
 }
 
+// One character of more than one byte, decoded.
+struct Decoded {
+  std::uint32_t code_point = 0;
+  std::size_t length = 0;
+};
+
+// The UTF-8 character of two to four bytes that starts at text[i], or nothing if none does (ASCII, a stray or
+// missing continuation byte, or a sequence cut off by the end).
+std::optional<Decoded> decode_at(std::string_view text, std::size_t i) {
+  const auto byte = static_cast<unsigned char>(text[i]);
+  const std::size_t length = (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : (byte & 0xF8) == 0xF0 ? 4 : 1;
+  if (length == 1 || i + length > text.size()) return std::nullopt;
+  std::uint32_t code_point = byte & (length == 2 ? 0x1F : length == 3 ? 0x0F : 0x07);
+  for (std::size_t k = 1; k < length; ++k) {
+    const auto next = static_cast<unsigned char>(text[i + k]);
+    if ((next & 0xC0) != 0x80) return std::nullopt;
+    code_point = (code_point << 6) | (next & 0x3F);
+  }
+  return Decoded{code_point, length};
+}
+
+// A character that is shown and kept as it is: valid, wider than ASCII, and none of the characters escaped above.
+bool visible_wide(const std::optional<Decoded>& c) { return c && !is_wide_control(c->code_point); }
+
+// The joiners (U+200C, U+200D) belong inside emoji sequences and Persian or Indic spelling, between two visible
+// characters wider than ASCII, and are kept there. Anywhere else (beside ASCII, at either end, next to another joiner
+// or invisible character, or beside a broken byte) they can only hide something, so they are escaped.
+bool joins_visible_characters(std::string_view text, std::size_t i, const Decoded& here) {
+  if (here.code_point != 0x200C && here.code_point != 0x200D) return false;
+  const std::size_t after = i + here.length;
+  if (i == 0 || after >= text.size() || !visible_wide(decode_at(text, after))) return false;
+  // The character before: back over up to three continuation bytes to where it starts, and it must end right here.
+  std::size_t start = i - 1;
+  while (start > 0 && i - start < 4 && (static_cast<unsigned char>(text[start]) & 0xC0) == 0x80) --start;
+  const std::optional<Decoded> before = decode_at(text, start);
+  return visible_wide(before) && start + before->length == i;
+}
+
 }  // namespace
 
 std::string printable(std::string_view text) {
@@ -68,27 +107,11 @@ std::string printable(std::string_view text) {
     }
     // A UTF-8 sequence of two, three or four bytes is decoded to see whether it is one of the characters above;
     // anything else, valid or not, is kept byte for byte.
-    const std::size_t length = (byte & 0xE0) == 0xC0 ? 2 : (byte & 0xF0) == 0xE0 ? 3 : (byte & 0xF8) == 0xF0 ? 4 : 1;
-    if (length > 1 && i + length <= text.size()) {
-      std::uint32_t code_point = byte & (length == 2 ? 0x1F : length == 3 ? 0x0F : 0x07);
-      bool valid = true;
-      for (std::size_t k = 1; k < length; ++k) {
-        const auto next = static_cast<unsigned char>(text[i + k]);
-        if ((next & 0xC0) != 0x80) valid = false;
-        code_point = (code_point << 6) | (next & 0x3F);
-      }
-      // The joiners (U+200C, U+200D) belong inside emoji sequences and Persian or Indic spelling, between two
-      // characters that are not ASCII; beside an ASCII character, or at either end, they can only hide something.
-      // A byte below 0x80 is a whole ASCII character, and the last byte of any longer one is 0x80 or above.
-      const bool joiner = code_point == 0x200C || code_point == 0x200D;
-      const bool joins_wide_characters = joiner && i > 0 && i + length < text.size() &&
-                                         static_cast<unsigned char>(text[i - 1]) >= 0x80 &&
-                                         static_cast<unsigned char>(text[i + length]) >= 0x80;
-      if (valid && is_wide_control(code_point) && !joins_wide_characters) {
-        escape_code_point(out, code_point);
-        i += length - 1;
-        continue;
-      }
+    const std::optional<Decoded> here = decode_at(text, i);
+    if (here && is_wide_control(here->code_point) && !joins_visible_characters(text, i, *here)) {
+      escape_code_point(out, here->code_point);
+      i += here->length - 1;
+      continue;
     }
     out += text[i];
   }

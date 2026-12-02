@@ -71,6 +71,17 @@ TEST(Printable, KeepsJoinersInsideEmojiAndNonLatinScripts) {
   EXPECT_EQ(printable("\xD9\x85" "\xE2\x80\x8B" "\xD9\x85"), "\xD9\x85\\u{200b}\xD9\x85");  // the space: always
 }
 
+// A joiner is kept only between two visible characters: never in a run of joiners, beside another invisible or
+// steering character, or beside a broken byte, where it could only hide something.
+TEST(Printable, EscapesJoinersThatCouldHideSomething) {
+  const std::string e = "\xC3\xA9";  // é
+  EXPECT_EQ(printable(e + "\xE2\x80\x8D\xE2\x80\x8D" + e), e + "\\u{200d}\\u{200d}" + e);
+  EXPECT_EQ(printable(e + "\xE2\x80\x8D\xE2\x80\xAE" + e), e + "\\u{200d}\\u{202e}" + e);
+  EXPECT_EQ(printable(e + "\xE2\x80\x8B\xE2\x80\x8C" + e), e + "\\u{200b}\\u{200c}" + e);
+  EXPECT_EQ(printable("\xA9\xE2\x80\x8D" + e), "\xA9\\u{200d}" + e);  // after a stray continuation byte
+  EXPECT_EQ(printable(e + "\xE2\x80\x8D\xC3"), e + "\\u{200d}\xC3");  // before a cut-off character
+}
+
 TEST(Printable, EscapesTagCharacters) {
   EXPECT_EQ(printable("a\xF3\xA0\x80\x80" "b"), "a\\u{e0000}b");  // U+E0000
   EXPECT_EQ(printable("a\xF3\xA0\x81\x81" "b"), "a\\u{e0041}b");  // tag latin capital A

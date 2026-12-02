@@ -554,6 +554,17 @@ void Database::clear_last_error() {
   Statement(db_, "DELETE FROM last_error").run();
 }
 
+void Database::forget_earlier_failed_runs(std::int64_t run_id) {
+  // Looked for first, without the write lock, so the usual case (none) writes nothing.
+  std::vector<std::int64_t> ids;
+  Statement rows(db_,
+                 "SELECT id FROM runs WHERE id < ? AND kind = 'sort' AND state = 'finished' AND NOT EXISTS "
+                 "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state <> 'failed') ORDER BY id");
+  rows.bind(1, run_id);
+  while (rows.next_row()) ids.push_back(rows.number(0));
+  for (const std::int64_t id : ids) forget_run(id);
+}
+
 Database::StatusRecord Database::status(const std::string& failure_words) {
   if (sqlite3_exec(db_, "BEGIN", nullptr, nullptr, nullptr) != SQLITE_OK) {
     throw DatabaseError(std::string("database read failed: ") + sqlite3_errmsg(db_));
