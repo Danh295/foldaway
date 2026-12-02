@@ -152,6 +152,19 @@ TEST_F(FixTest, StatusShowsAFixRunAsTheLastRun) {
   EXPECT_TRUE(contains(status.out, "moved 1 file")) << status.out;
 }
 
+TEST_F(FixTest, AHardLinkToAFileFoldawayMovedIsNotTakenForThatMove) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  fs::create_hard_link(pdfs() / "a.pdf", downloads() / "link.pdf");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "link.pdf").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_TRUE(contains(fix.out, "is in the Source folder")) << fix.out;
+  EXPECT_FALSE(contains(fix.out, "moved by Run")) << fix.out;
+  EXPECT_EQ(rows("SELECT fixes_move_id FROM moves WHERE run_id = 2").at(0).at("fixes_move_id"), "");
+}
+
 TEST_F(FixTest, AFileWithNoExtensionIsMovedWithNoQuestion) {
   touch(downloads() / "README", "read me");
 
