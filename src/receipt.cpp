@@ -106,8 +106,13 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   out << "Run " << run.id << ", " << run.kind << ", " << local_time(run.started_at) << ": moved "
       << count(moved, "file", "files");
   if (left > 0) out << ", left " << count(left, "item", "items") << " alone";
-  // Still going (log reads while a Run works) or stopped part way; recovery (ticket 10) tells which.
-  if (!finished) out << " (not finished: still going, or stopped part way)";
+  // Interrupted: recovery found it stopped part way. Running: still going (log reads while a Run works), or stopped
+  // and not yet seen by recovery, which the next command that changes files runs.
+  if (run.state == "interrupted") {
+    out << " (interrupted)";
+  } else if (!finished) {
+    out << " (not finished: still going, or stopped part way)";
+  }
   out << "\n";
   if (run.undid) out << "  Undid Run " << *run.undid << "\n";
 
@@ -137,7 +142,8 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
         << " planned but not recorded as moved\n";
   }
   if (!skips.empty()) {
-    out << (finished ? "  Left alone:\n" : "  Left alone so far:\n");
+    // An interrupted Run is settled: nothing more will be added to what it left alone.
+    out << (run.state == "running" ? "  Left alone so far:\n" : "  Left alone:\n");
     for (const SkipCount& s : skips) {
       out << "    " << printable(s.reason) << ": " << s.count << " (";
       for (std::size_t i = 0; i < s.examples.size(); ++i) out << (i ? ", " : "") << printable(s.examples[i]);

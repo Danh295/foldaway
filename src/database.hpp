@@ -74,6 +74,14 @@ class Database {
   // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
   std::vector<RunRecord> runs_newest_first();
 
+  // Recovery (ticket 10). The planned Moves of sort and fix Runs, oldest first; a stopped undo's reverse Moves are
+  // left out (ticket 11 settles them, as that also has to mark the Move it reverses undone).
+  std::vector<UnfinishedMove> unfinished_moves();
+  // Marks interrupted every running Run with no planned Move left, and returns their ids, oldest first. Called
+  // under the Lock, after the Moves are settled, so it never catches a Run still at work, and a stop during
+  // recovery leaves the Run running for the next recovery to finish.
+  std::vector<std::int64_t> interrupt_settled_runs(Time at);
+
   // Saves the last error a Run met (such as a Source folder it may not read), replacing any earlier one, so
   // `status` can show it with its time.
   void record_last_error(const std::string& message, Time at);

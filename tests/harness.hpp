@@ -1,6 +1,7 @@
 #pragma once
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <optional>
 #include <string>
@@ -61,10 +62,21 @@ class Sandbox {
     settle_seconds_ = seconds;
   }
 
+  // Faults for the program's test-build Filesystem (ticket 10), which counts rename attempts from 1 (a Move whose
+  // name is free makes one; each "name (N)" tried makes another; undo makes one per file). The program is killed
+  // (SIGKILL, so the exit status is 137) just before or just after the Nth rename attempt; alter_before_rename
+  // appends "!" to the file being renamed just before the Nth attempt, after the Mover's last check. They hold for
+  // every later run() until clear_faults().
+  void stop_before_rename(int n) { faults_["FOLDAWAY_TEST_STOP_BEFORE_RENAME"] = std::to_string(n); }
+  void stop_after_rename(int n) { faults_["FOLDAWAY_TEST_STOP_AFTER_RENAME"] = std::to_string(n); }
+  void alter_before_rename(int n) { faults_["FOLDAWAY_TEST_ALTER_BEFORE_RENAME"] = std::to_string(n); }
+  void clear_faults() { faults_.clear(); }
+
  private:
   std::filesystem::path root_;
   std::filesystem::path removed_;  // what the destructor removes: root_, or the temp folder holding it
   int settle_seconds_ = 0;
+  std::map<std::string, std::string> faults_;  // environment variables for the program's test-build Filesystem
 };
 
 }  // namespace harness

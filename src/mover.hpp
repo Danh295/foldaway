@@ -78,6 +78,27 @@ struct RunOutcome {
   std::size_t moved_count() const;
 };
 
+// What recovery found for one Move that was still planned when its Run stopped.
+struct RecoveredMove {
+  enum class Found {
+    not_moved,     // at its original path, unchanged: marked failed (interrupted); the next scan plans it again
+    moved,         // at its recorded destination, unchanged: marked done
+    needs_review,  // anything else: marked needs review, and nothing is touched
+  };
+  std::int64_t run_id = 0;
+  std::filesystem::path original;
+  std::filesystem::path destination;
+  Found found = Found::needs_review;
+  std::string detail;  // for needs review, what was found
+};
+
+struct RecoveryOutcome {
+  std::vector<RecoveredMove> moves;            // oldest first
+  std::vector<std::int64_t> runs_interrupted;  // Runs now marked interrupted, oldest first
+  bool any_needs_review() const;
+  bool empty() const { return moves.empty() && runs_interrupted.empty(); }
+};
+
 // The Mover: the only module that changes files. It carries out a Plan with the intent-record protocol (ADR 0001):
 // all Moves are saved as planned in one transaction, then for each one it checks the file and both folders again,
 // makes any missing destination folder, renames the file without ever replacing anything (a taken name gives
@@ -99,6 +120,14 @@ class Mover {
   // original Move becomes undone in the same write that marks its reverse done. The caller holds the Lock and has
   // checked that run_id is not itself an undo Run.
   UndoOutcome undo(std::int64_t run_id);
+
+  // Recovery (ADR 0001): settles the Moves of Runs that stopped part way, comparing each planned Move's recorded
+  // identity with the file at its original path and at its recorded destination. Only one unchanged copy, at the
+  // original path, makes it failed (interrupted); only one, at the destination, makes it done; anything else makes
+  // it needs review. It only looks: no file is ever changed. Then each stopped Run with nothing left planned is
+  // marked interrupted. The caller holds the Lock, so no Run is still at work. Throws DatabaseError if the record
+  // cannot be written; what was settled before stays settled, and the rest is settled next time.
+  RecoveryOutcome recover();
 
  private:
   // How much the check before a rename looks at: everything, or (between "name (N)" attempts) all but the dates.

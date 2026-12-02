@@ -32,7 +32,9 @@ database and lock file under `~/Library/Application Support/Foldaway/` are `Sand
 `Sandbox::lock_path()`; HOME is the only way the program is told them). Tests read the database with
 `tests/db_reader.hpp`. The harness also sets `FOLDAWAY_TEST_SETTLE_SECONDS=0` so the
 readiness check's 3-second wait is skipped; `Sandbox::set_settle_seconds` restores a real wait for one test. The
-program reads that variable only when built with the CMake option `FOLDAWAY_TEST_HOOKS`. It is on by default, except
+crash-point tests use `Sandbox::stop_before_rename`, `stop_after_rename` and `alter_before_rename`, which steer the
+fault-injecting Filesystem (`src/fault_filesystem.hpp`) that `run` and `undo` use in a test build. The
+program reads these variables only when built with the CMake option `FOLDAWAY_TEST_HOOKS`. It is on by default, except
 for an optimised build type (`Release`, as Homebrew uses, `RelWithDebInfo`, `MinSizeRel`), where it defaults to off.
 An optimised configuration never gets the hooks, even with the option on, and the tests are built only with them.
 Sanitizers cover our code, not fetched dependencies. After editing a file within the same second as a build, `touch` it

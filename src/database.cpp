@@ -437,6 +437,48 @@ void Database::forget_run(std::int64_t run_id) {
   transaction.commit();
 }
 
+std::vector<UnfinishedMove> Database::unfinished_moves() {
+  Statement rows(db_,
+                 "SELECT id, run_id, original_path, destination_path, disk, inode, size_bytes, modified_seconds, "
+                 "modified_nanoseconds FROM moves WHERE state = 'planned' AND reverses_move_id IS NULL ORDER BY id");
+  std::vector<UnfinishedMove> found;
+  while (rows.next_row()) {
+    UnfinishedMove m;
+    m.id = rows.number(0);
+    m.run_id = rows.number(1);
+    m.original = rows.text(2);
+    m.destination = rows.text(3);
+    m.identity.disk = static_cast<std::uint64_t>(rows.number(4));
+    m.identity.inode = static_cast<std::uint64_t>(rows.number(5));
+    m.identity.size_bytes = static_cast<std::uint64_t>(rows.number(6));
+    m.identity.modified_seconds = rows.number(7);
+    m.identity.modified_nanoseconds = rows.number(8);
+    found.push_back(std::move(m));
+  }
+  return found;
+}
+
+std::vector<std::int64_t> Database::interrupt_settled_runs(Time at) {
+  // Looked for first, without the write lock, so recovery with nothing to settle writes nothing (a database that
+  // cannot be written then fails where the Run first writes, as before). The Lock keeps any Run from starting
+  // meanwhile.
+  std::vector<std::int64_t> ids;
+  Statement rows(db_,
+                 "SELECT id FROM runs WHERE state = 'running' AND NOT EXISTS "
+                 "(SELECT 1 FROM moves WHERE moves.run_id = runs.id AND moves.state = 'planned') ORDER BY id");
+  while (rows.next_row()) ids.push_back(rows.number(0));
+  if (ids.empty()) return ids;
+  Transaction transaction(db_);
+  Statement mark(db_, "UPDATE runs SET state = 'interrupted', finished_at = ? WHERE id = ? AND state = 'running'");
+  for (const std::int64_t id : ids) {
+    mark.reset();
+    mark.bind(1, microseconds(at)).bind(2, id).run();
+    expect_one_change(db_, "marking a Run interrupted");
+  }
+  transaction.commit();
+  return ids;
+}
+
 void Database::record_last_error(const std::string& message, Time at) {
   Statement(db_, "INSERT OR REPLACE INTO last_error (id, message, at) VALUES (1, ?, ?)")
       .bind(1, message)

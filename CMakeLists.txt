@@ -8,8 +8,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 # Test hooks let the test harness steer the program: shorten the readiness wait through FOLDAWAY_TEST_SETTLE_SECONDS,
-# and write the notification to the file FOLDAWAY_TEST_NOTIFY_FILE instead of showing a banner. They are on for development and test builds and off by default for an optimised
-# build such as Homebrew's Release, so the shipped program never reads them. The tests need them.
+# write the notification to the file FOLDAWAY_TEST_NOTIFY_FILE instead of showing a banner, and swap in the
+# fault-injecting Filesystem (src/fault_filesystem.hpp) that stops the program at a chosen rename for the crash-point
+# tests. They are on for development and test builds and off by default for an optimised build such as Homebrew's
+# Release, so the shipped program never reads them. The tests need them.
 string(TOLOWER "${CMAKE_BUILD_TYPE}" foldaway_build_type)
 set(foldaway_optimised_build OFF)
 if(foldaway_build_type MATCHES "^(release|relwithdebinfo|minsizerel)$")
@@ -42,7 +44,8 @@ add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/ru
                           src/printable.cpp src/run_safety.cpp
                           src/receipt.cpp
                           src/notify.cpp
-                          src/mover_undo.cpp src/undo_command.cpp src/command_setup.cpp)
+                          src/mover_undo.cpp src/undo_command.cpp src/command_setup.cpp
+                          src/mover_recovery.cpp src/fault_filesystem.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # SQLite is reached only from src/database.cpp (the Database module).

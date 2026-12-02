@@ -8,6 +8,7 @@
 #include "clock.hpp"
 #include "command_setup.hpp"
 #include "database.hpp"
+#include "fault_filesystem.hpp"
 #include "filesystem.hpp"
 #include "mover.hpp"
 #include "paths.hpp"
@@ -95,8 +96,14 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
   if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
   if (!database) return nothing_to_undo();
 
-  RealFilesystem filesystem;
+  const std::unique_ptr<Filesystem> disk = command_filesystem();
+  Filesystem& filesystem = *disk;
   SystemClock clock;
+  // A Run that stopped part way is settled first, so a file it did move can be put back.
+  bool recovered_needs_review = false;
+  if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
+  // From here on, a Move recovery flagged as needing review makes the exit status 1, as one of undo's own would.
+  const auto status_after_recovery = [&](int s) { return recovered_needs_review ? 1 : s; };
   UndoOutcome outcome;
   try {
     std::int64_t target = 0;
@@ -110,7 +117,7 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
       target = *run;
     } else {
       const std::optional<std::int64_t> latest = database->latest_undoable_run();
-      if (!latest) return nothing_to_undo();
+      if (!latest) return status_after_recovery(nothing_to_undo());
       target = *latest;
     }
     const Planner planner(filesystem, clock);
@@ -123,7 +130,7 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
 
   if (outcome.moves.empty() && outcome.unsettled.empty()) {
     out << "Nothing left to undo in Run " << outcome.undoing << ": its files are already put back.\n";
-    return 0;
+    return status_after_recovery(0);
   }
   const std::size_t left = report(outcome, home, out);
   if (outcome.run_id && outcome.database_error.empty()) {
@@ -133,7 +140,7 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
     err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
         << ". The files listed above as put back did move; the rest were not touched.\n";
   }
-  return left > 0 || !outcome.database_error.empty() ? 1 : 0;
+  return status_after_recovery(left > 0 || !outcome.database_error.empty() ? 1 : 0);
 }
 
 }  // namespace foldaway

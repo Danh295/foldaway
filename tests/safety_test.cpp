@@ -187,7 +187,12 @@ TEST(RunSafety, ADatabaseFromBeforeTheLastErrorGainsItsTable) {
   harness::execute(sandbox.database_path(), R"sql(
 CREATE TABLE runs (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, state TEXT NOT NULL, started_at INTEGER NOT NULL,
                    finished_at INTEGER);
-CREATE TABLE moves (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id));
+CREATE TABLE moves (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES runs(id),
+                    original_path TEXT NOT NULL, destination_path TEXT NOT NULL, rule_name TEXT NOT NULL,
+                    rule_frozen TEXT NOT NULL, disk INTEGER NOT NULL, inode INTEGER NOT NULL,
+                    size_bytes INTEGER NOT NULL, modified_seconds INTEGER NOT NULL,
+                    modified_nanoseconds INTEGER NOT NULL, state TEXT NOT NULL, reason TEXT,
+                    planned_at INTEGER NOT NULL, done_at INTEGER, failed_at INTEGER);
 INSERT INTO runs (kind, state, started_at, finished_at) VALUES ('sort', 'finished', 1, 2);
 PRAGMA user_version = 1;
 )sql");

@@ -30,6 +30,7 @@
 #include "run_safety.hpp"
 #include "receipt.hpp"
 #include "command_setup.hpp"
+#include "fault_filesystem.hpp"
 #include "undo_command.hpp"
 #include "version.hpp"
 
@@ -233,11 +234,16 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
     if (!loaded) return 1;
   }
 
-  RealFilesystem filesystem;
+  const std::unique_ptr<Filesystem> disk = command_filesystem();
+  Filesystem& filesystem = *disk;
   SystemClock clock;
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   std::unique_ptr<Database> database;
   if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
+  // Any Run that stopped part way is settled before this one plans anything, so a file it left where it was is
+  // planned again below, and one it moved is not.
+  bool recovered_needs_review = false;
+  if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
   Planner planner(filesystem, clock, settle_wait());
   planner.reserve_folder(data_folder(home));
   const Plan plan = planner.plan(loaded->file);
@@ -302,7 +308,10 @@ int real_run(const std::filesystem::path& home, bool scheduled, std::ostream& ou
   // waiting on the banner must not turn another Run away.
   lock.reset();
   if (moved > 0) notify_moved(moved, outcome.database_error.empty());
-  return last_error_saved ? run_exit_status(plan, outcome, scheduled) : 1;
+  if (!last_error_saved) return 1;
+  // A manual Run exits 1 when recovery flagged a Move as needing review, as for one of its own Moves.
+  if (recovered_needs_review && !scheduled) return 1;
+  return run_exit_status(plan, outcome, scheduled);
 }
 
 // `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one

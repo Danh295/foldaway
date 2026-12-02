@@ -283,15 +283,36 @@ TEST_F(UndoTest, WithNoDatabaseThereIsNothingToUndoAndNothingIsCreated) {
   EXPECT_FALSE(fs::exists(sandbox.data_folder()));
 }
 
-TEST_F(UndoTest, AnInterruptedRunIsUndoneAndAMoveNeverRecordedAsDoneIsLeftAlone) {
+TEST_F(UndoTest, AnInterruptedRunIsRecoveredFirstThenUndoneWhole) {
   touch(downloads() / "a.pdf");
   touch(downloads() / "b.pdf");
   ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
   // As if the program stopped after moving b.pdf but before recording it: the Run is still running and b's Move is
-  // only planned. Recovery (ticket 10) would settle it; undo must not guess.
+  // only planned. Recovery (ticket 10), run first by undo, finds b.pdf at its destination unchanged and marks it done.
   harness::execute(sandbox.database_path(),
                    "UPDATE runs SET state = 'running', finished_at = NULL;"
                    "UPDATE moves SET state = 'planned', done_at = NULL WHERE original_path LIKE '%b.pdf';");
+
+  auto undo = sandbox.run({"undo"});
+
+  EXPECT_EQ(undo.exit_status, 0) << undo.out << undo.err;
+  EXPECT_TRUE(contains(undo.out, "Run 1 stopped part way; settled it now:\n  b.pdf: found moved to "
+                                 "~/Sorted/PDFs/b.pdf\n"))
+      << undo.out;
+  EXPECT_TRUE(fs::exists(downloads() / "a.pdf"));
+  EXPECT_TRUE(fs::exists(downloads() / "b.pdf"));
+  EXPECT_TRUE(contains(undo.out, "Put back 2 files from Run 1.\n")) << undo.out;
+}
+
+TEST_F(UndoTest, AMoveRecoveryCannotExplainIsLeftAloneByUndo) {
+  touch(downloads() / "a.pdf");
+  touch(downloads() / "b.pdf");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  // As above, but b.pdf changed after it moved: recovery cannot tell, so it needs review and undo leaves it.
+  harness::execute(sandbox.database_path(),
+                   "UPDATE runs SET state = 'running', finished_at = NULL;"
+                   "UPDATE moves SET state = 'planned', done_at = NULL WHERE original_path LIKE '%b.pdf';");
+  std::ofstream(pdfs() / "b.pdf", std::ios::app) << "edited";
 
   auto undo = sandbox.run({"undo"});
 
@@ -299,9 +320,7 @@ TEST_F(UndoTest, AnInterruptedRunIsUndoneAndAMoveNeverRecordedAsDoneIsLeftAlone)
   EXPECT_TRUE(fs::exists(downloads() / "a.pdf"));
   EXPECT_TRUE(fs::exists(pdfs() / "b.pdf"));
   EXPECT_FALSE(fs::exists(downloads() / "b.pdf"));
-  EXPECT_TRUE(contains(undo.out, "b.pdf: left alone, its move was never recorded as finished; it may be at "
-                                 "~/Downloads/b.pdf or ~/Sorted/PDFs/b.pdf\n"))
-      << undo.out;
+  EXPECT_TRUE(contains(undo.out, "b.pdf: left alone, its move needs review")) << undo.out;
   EXPECT_TRUE(contains(undo.out, "Put back 1 file from Run 1; 1 left where it is.\n")) << undo.out;
 }
 

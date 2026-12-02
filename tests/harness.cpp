@@ -81,17 +81,18 @@ Result Sandbox::run(const std::vector<std::string>& args) const {
   argv.push_back(nullptr);
 
   // The child gets a copy of our environment with HOME replaced by the sandbox, the readiness wait set
-  // (see set_settle_seconds) and the notification sent to a file (see notification_path), built before fork.
+  // (see set_settle_seconds), the notification sent to a file (see notification_path) and any faults (see
+  // stop_before_rename), built before fork.
   std::vector<std::string> env_storage;
   for (char** e = environ; *e; ++e) {
     if (std::string_view(*e).starts_with("HOME=")) continue;
-    if (std::string_view(*e).starts_with("FOLDAWAY_TEST_SETTLE_SECONDS=")) continue;
-    if (std::string_view(*e).starts_with("FOLDAWAY_TEST_NOTIFY_FILE=")) continue;
+    if (std::string_view(*e).starts_with("FOLDAWAY_TEST_")) continue;  // only the ones set below reach the program
     env_storage.emplace_back(*e);
   }
   env_storage.push_back("HOME=" + root_.string());
   env_storage.push_back("FOLDAWAY_TEST_SETTLE_SECONDS=" + std::to_string(settle_seconds_));
   env_storage.push_back("FOLDAWAY_TEST_NOTIFY_FILE=" + notification_path().string());
+  for (const auto& [name, value] : faults_) env_storage.push_back(name + "=" + value);
   std::vector<char*> envp;
   for (auto& s : env_storage) envp.push_back(s.data());
   envp.push_back(nullptr);
