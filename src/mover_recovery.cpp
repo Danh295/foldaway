@@ -1,4 +1,4 @@
-// Recovery (ticket 10): the Mover settling the Moves of a Run that stopped part way, by where the files really are
+// Recovery (tickets 10 and 11): the Mover settling the Moves of a Run (sort or undo) that stopped part way, by where the files really are
 // (ADR 0001). It only looks at the disk; every decision it cannot make for certain is left to a person.
 #include <algorithm>
 
@@ -28,7 +28,12 @@ RecoveryOutcome Mover::recover() {
       database_.mark_failed(m.id, "interrupted", clock_.now());
     } else if (at_destination && !at_original) {
       found.found = RecoveredMove::Found::moved;
-      database_.mark_done(m.id, clock_.now());
+      // A stopped undo's reverse Move that did happen: the Move it reverses becomes undone in the same write.
+      if (m.reverses) {
+        database_.mark_reversed(m.id, *m.reverses, clock_.now());
+      } else {
+        database_.mark_done(m.id, clock_.now());
+      }
     } else {
       // Both (one file under two names) or neither (gone, changed, or replaced): never guess.
       found.found = RecoveredMove::Found::needs_review;

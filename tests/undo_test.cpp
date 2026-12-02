@@ -329,14 +329,15 @@ TEST_F(UndoTest, AnUnsettledEarlierUndoIsNeverRetriedAndDoesNotBlockBareUndoFrom
   ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // Run 1 moves a.pdf
   touch(downloads() / "b.pdf");
   ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // Run 2 moves b.pdf
-  // As if an undo of Run 2 stopped after saving its intent: Run 3's reverse Move of b.pdf is still planned, so b.pdf
-  // may already be back. Recovery (ticket 11) settles it; undo must not try it again.
+  // As if an undo of Run 2 met an unexpected rename error: Run 3's reverse Move of b.pdf needs review, so b.pdf may
+  // already be back. Recovery leaves it for a person (a still-planned one it settles, ticket 11); undo must not try
+  // it again.
   harness::execute(sandbox.database_path(),
-                   "INSERT INTO runs (id, kind, state, started_at) VALUES (3, 'undo', 'running', 0);"
+                   "INSERT INTO runs (id, kind, state, started_at) VALUES (3, 'undo', 'finished', 0);"
                    "INSERT INTO moves (run_id, original_path, destination_path, rule_name, rule_frozen, disk, inode, "
                    "size_bytes, modified_seconds, modified_nanoseconds, state, planned_at, reverses_move_id) "
                    "SELECT 3, destination_path, original_path, rule_name, rule_frozen, disk, inode, size_bytes, "
-                   "modified_seconds, modified_nanoseconds, 'planned', 0, id FROM moves WHERE run_id = 2;");
+                   "modified_seconds, modified_nanoseconds, 'needs_review', 0, id FROM moves WHERE run_id = 2;");
 
   auto named = sandbox.run({"undo", "--run", "2"});
   EXPECT_NE(named.exit_status, 0);

@@ -259,38 +259,89 @@ TEST(Recovery, ARunThatStoppedAfterItsLastMoveIsMarkedInterrupted) {
   EXPECT_EQ(stopped.run_state(), "interrupted");
 }
 
-TEST(Recovery, AStoppedUndoIsLeftForItsOwnRecovery) {
-  // Settling a reverse Move must also mark the Move it reverses undone; ticket 11 does that. Until then a stopped
-  // undo is never touched: its reverse Move stays planned and its Run running, so undo keeps the file out.
-  Stopped stopped;
-  touch(stopped.original());
-  stopped.start({"report.pdf"});
-  stopped.rename();
+// A stopped undo (ticket 11): a finished sort Run that moved report.pdf, then an undo Run whose reverse Move was
+// saved as planned and never settled, as if the program stopped part way through the undo.
+struct StoppedUndo : Stopped {
   std::int64_t undo_run = 0;
   std::vector<std::int64_t> reverse_ids;
-  {
-    foldaway::Database database(stopped.sandbox.database_path());
-    database.mark_done(stopped.move_ids[0], stopped.clock.now());
-    database.finish_run(stopped.run_id, stopped.clock.now(), {});
-    const auto identity = stopped.disk.file_state(stopped.destination());
-    undo_run = database.start_run(foldaway::RunKind::undo, stopped.clock.now(),
-                                  {{stopped.destination(), stopped.original(), "PDFs", "frozen", *identity,
-                                    stopped.move_ids[0]}},
+
+  StoppedUndo() {
+    touch(original());
+    start({"report.pdf"});
+    rename();
+    foldaway::Database database(sandbox.database_path());
+    database.mark_done(move_ids[0], clock.now());
+    database.finish_run(run_id, clock.now(), {});
+    const auto identity = disk.file_state(destination());
+    undo_run = database.start_run(foldaway::RunKind::undo, clock.now(),
+                                  {{destination(), original(), "PDFs", "frozen", *identity, move_ids[0]}},
                                   reverse_ids);
   }
+  // Puts the file back as undo's rename would, without recording it.
+  void rename_back() { fs::rename(destination(), original()); }
+  std::string reverse_state() const {
+    return harness::query(sandbox.database_path(),
+                          "SELECT state FROM moves WHERE id = " + std::to_string(reverse_ids.at(0)))
+        .at(0)
+        .at("state");
+  }
+  std::string undo_run_state() const {
+    return harness::query(sandbox.database_path(), "SELECT state FROM runs WHERE id = " + std::to_string(undo_run))
+        .at(0)
+        .at("state");
+  }
+};
+
+TEST(Recovery, AStoppedUndoWhoseFileIsStillWhereTheRunPutItIsInterruptedAndTheMoveStaysUndoable) {
+  StoppedUndo stopped;
 
   const auto outcome = stopped.recover();
 
-  EXPECT_TRUE(outcome.moves.empty());
-  EXPECT_TRUE(outcome.runs_interrupted.empty());
-  const auto rows = harness::query(stopped.sandbox.database_path(),
-                                   "SELECT state FROM runs WHERE id = " + std::to_string(undo_run));
-  EXPECT_EQ(rows.at(0).at("state"), "running");
-  EXPECT_EQ(harness::query(stopped.sandbox.database_path(),
-                           "SELECT state FROM moves WHERE id = " + std::to_string(reverse_ids.at(0)))
-                .at(0)
-                .at("state"),
-            "planned");
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].found, Found::not_moved);
+  EXPECT_EQ(outcome.moves[0].run_id, stopped.undo_run);
+  EXPECT_EQ(stopped.reverse_state(), "failed");
+  EXPECT_EQ(stopped.move_state(0), "done");  // still where the sort Run put it, so it can be undone again
+  EXPECT_EQ(stopped.undo_run_state(), "interrupted");
+  EXPECT_TRUE(fs::exists(stopped.destination()));
+  foldaway::Database database(stopped.sandbox.database_path());
+  EXPECT_EQ(database.latest_undoable_run(), stopped.run_id);
+  EXPECT_EQ(database.undoable_moves(stopped.run_id).done.size(), 1u);
+}
+
+TEST(Recovery, AStoppedUndoWhoseFileIsBackIsDoneAndTheMoveItReversesUndone) {
+  StoppedUndo stopped;
+  stopped.rename_back();
+
+  const auto outcome = stopped.recover();
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].found, Found::moved);
+  EXPECT_EQ(stopped.reverse_state(), "done");
+  EXPECT_EQ(stopped.move_state(0), "undone");
+  EXPECT_EQ(stopped.undo_run_state(), "interrupted");
+  EXPECT_TRUE(fs::exists(stopped.original()));
+  foldaway::Database database(stopped.sandbox.database_path());
+  EXPECT_FALSE(database.latest_undoable_run().has_value());
+}
+
+TEST(Recovery, AStoppedUndoWhoseFileChangedNeedsReviewAndIsNotTouched) {
+  StoppedUndo stopped;
+  std::ofstream(stopped.destination(), std::ios::app) << "more";
+
+  const auto outcome = stopped.recover();
+
+  ASSERT_EQ(outcome.moves.size(), 1u);
+  EXPECT_EQ(outcome.moves[0].found, Found::needs_review);
+  EXPECT_EQ(stopped.reverse_state(), "needs_review");
+  EXPECT_EQ(stopped.move_state(0), "done");
+  EXPECT_EQ(stopped.undo_run_state(), "interrupted");
+  EXPECT_EQ(read(stopped.destination()), "xmore");
+  EXPECT_FALSE(fs::exists(stopped.original()));
+  // Until a person resolves it, undo keeps the file out.
+  foldaway::Database database(stopped.sandbox.database_path());
+  EXPECT_FALSE(database.latest_undoable_run().has_value());
+  EXPECT_EQ(database.undoable_moves(stopped.run_id).unsettled.size(), 1u);
 }
 
 // Crash points, through the real program. A Move into a folder makes its rename the only change counted: the
@@ -486,4 +537,142 @@ TEST(CrashPoint, ADryRunDoesNotRecover) {
 
   EXPECT_EQ(dry.exit_status, 0) << dry.out << dry.err;
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT state FROM moves").at(0).at("state"), "planned");
+}
+
+// Crash points for undo (ticket 11). The sort Run goes first with no faults; the fault then counts undo's renames
+// from 1, as each run of the program counts its own.
+
+TEST(CrashPoint, UndoStoppedAfterItsIntentIsSavedIsSettledAndTheNextUndoPutsTheFileBack) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf", "hello");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 128 + 9);
+  ASSERT_EQ(harness::query(sandbox.database_path(), "SELECT state FROM moves WHERE id = 2").at(0).at("state"),
+            "planned");
+
+  sandbox.clear_faults();
+  const auto again = sandbox.run({"undo"});
+
+  EXPECT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "Run 2 stopped part way")) << again.out;
+  EXPECT_EQ(read(sandbox.downloads() / "report.pdf"), "hello");
+  EXPECT_FALSE(fs::exists(sandbox.root() / "Sorted" / "report.pdf"));
+  const auto moves = harness::query(sandbox.database_path(), "SELECT run_id, state, reason FROM moves ORDER BY id");
+  ASSERT_EQ(moves.size(), 3u);
+  EXPECT_EQ(moves[0].at("state"), "undone");
+  EXPECT_EQ(moves[1].at("state"), "failed");
+  EXPECT_EQ(moves[1].at("reason"), "interrupted");
+  EXPECT_EQ(moves[2].at("run_id"), "3");
+  EXPECT_EQ(moves[2].at("state"), "done");
+  const auto runs = harness::query(sandbox.database_path(), "SELECT state FROM runs ORDER BY id");
+  EXPECT_EQ(runs.at(1).at("state"), "interrupted");
+  EXPECT_EQ(runs.at(2).at("state"), "finished");
+}
+
+TEST(CrashPoint, UndoStoppedAfterTheReverseRenameIsSettledAsPutBack) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf", "hello");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.stop_after_rename(1);
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 128 + 9);
+  ASSERT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
+
+  sandbox.clear_faults();
+  const auto again = sandbox.run({"undo"});
+
+  EXPECT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "Run 2 stopped part way")) << again.out;
+  EXPECT_TRUE(contains(again.out, "Nothing to undo")) << again.out;
+  EXPECT_EQ(read(sandbox.downloads() / "report.pdf"), "hello");
+  const auto moves = harness::query(sandbox.database_path(), "SELECT state FROM moves ORDER BY id");
+  ASSERT_EQ(moves.size(), 2u);
+  EXPECT_EQ(moves[0].at("state"), "undone");
+  EXPECT_EQ(moves[1].at("state"), "done");
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT state FROM runs WHERE id = 2").at(0).at("state"),
+            "interrupted");
+  // The undo Run is no longer shown as still going, and the sort Run shows its file as put back.
+  const auto log = sandbox.run({"log"});
+  EXPECT_FALSE(contains(log.out, "still going")) << log.out;
+  EXPECT_TRUE(contains(log.out, "put back by Run 2")) << log.out;
+  const auto by_number = sandbox.run({"undo", "--run", "1"});
+  EXPECT_TRUE(contains(by_number.out, "Nothing left to undo in Run 1")) << by_number.out;
+}
+
+TEST(CrashPoint, UndoStoppedAfterItsFirstFileIsDoneIsSettledAndTheRestCanBeUndone) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "a.pdf", "a");
+  touch(sandbox.downloads() / "b.pdf", "b");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.stop_before_rename(2);
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 128 + 9);
+  const auto before =
+      harness::query(sandbox.database_path(), "SELECT state FROM moves WHERE run_id = 2 ORDER BY id");
+  ASSERT_EQ(before.size(), 2u);
+  ASSERT_EQ(before[0].at("state"), "done");
+  ASSERT_EQ(before[1].at("state"), "planned");
+
+  sandbox.clear_faults();
+  const auto log_before = sandbox.run({"log"});
+  EXPECT_TRUE(contains(log_before.out, "still going")) << log_before.out;  // log changes nothing, so settles nothing
+  const auto again = sandbox.run({"undo"});
+
+  EXPECT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_EQ(read(sandbox.downloads() / "a.pdf"), "a");
+  EXPECT_EQ(read(sandbox.downloads() / "b.pdf"), "b");
+  const auto originals = harness::query(sandbox.database_path(), "SELECT state FROM moves WHERE run_id = 1");
+  ASSERT_EQ(originals.size(), 2u);
+  EXPECT_EQ(originals[0].at("state"), "undone");
+  EXPECT_EQ(originals[1].at("state"), "undone");
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT state FROM runs WHERE id = 2").at(0).at("state"),
+            "interrupted");
+  const auto log = sandbox.run({"log"});
+  EXPECT_FALSE(contains(log.out, "still going")) << log.out;
+}
+
+TEST(CrashPoint, AStoppedUndoIsSettledByARunToo) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf", "hello");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 128 + 9);
+
+  sandbox.clear_faults();
+  const auto again = sandbox.run({"run"});
+
+  EXPECT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "Run 2 stopped part way")) << again.out;
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT state FROM runs WHERE id = 2").at(0).at("state"),
+            "interrupted");
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "report.pdf"));
+}
+
+TEST(CrashPoint, UndoAlteredThenStoppedNeedsReviewAndKeepsTheFileOutOfUndo) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf", "hello");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  sandbox.alter_before_rename(1);
+  sandbox.stop_before_rename(1);
+  ASSERT_EQ(sandbox.run({"undo"}).exit_status, 128 + 9);
+
+  sandbox.clear_faults();
+  const auto again = sandbox.run({"undo"});
+
+  EXPECT_EQ(again.exit_status, 1) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "needs review")) << again.out;
+  EXPECT_TRUE(contains(again.out, "Nothing to undo")) << again.out;
+  EXPECT_EQ(read(sandbox.root() / "Sorted" / "report.pdf"), "hello!");
+  EXPECT_FALSE(fs::exists(sandbox.downloads() / "report.pdf"));
+  const auto moves = harness::query(sandbox.database_path(), "SELECT state FROM moves ORDER BY id");
+  ASSERT_EQ(moves.size(), 2u);
+  EXPECT_EQ(moves[0].at("state"), "done");
+  EXPECT_EQ(moves[1].at("state"), "needs_review");
+  const auto by_number = sandbox.run({"undo", "--run", "1"});
+  EXPECT_EQ(by_number.exit_status, 1) << by_number.out << by_number.err;
+  EXPECT_TRUE(contains(by_number.out, "an earlier undo of it stopped or needs review")) << by_number.out;
 }

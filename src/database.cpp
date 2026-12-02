@@ -440,7 +440,7 @@ void Database::forget_run(std::int64_t run_id) {
 std::vector<UnfinishedMove> Database::unfinished_moves() {
   Statement rows(db_,
                  "SELECT id, run_id, original_path, destination_path, disk, inode, size_bytes, modified_seconds, "
-                 "modified_nanoseconds FROM moves WHERE state = 'planned' AND reverses_move_id IS NULL ORDER BY id");
+                 "modified_nanoseconds, reverses_move_id FROM moves WHERE state = 'planned' ORDER BY id");
   std::vector<UnfinishedMove> found;
   while (rows.next_row()) {
     UnfinishedMove m;
@@ -453,6 +453,7 @@ std::vector<UnfinishedMove> Database::unfinished_moves() {
     m.identity.size_bytes = static_cast<std::uint64_t>(rows.number(6));
     m.identity.modified_seconds = rows.number(7);
     m.identity.modified_nanoseconds = rows.number(8);
+    if (!rows.text(9).empty()) m.reverses = rows.number(9);
     found.push_back(std::move(m));
   }
   return found;

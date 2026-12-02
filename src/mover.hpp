@@ -81,8 +81,10 @@ struct RunOutcome {
 // What recovery found for one Move that was still planned when its Run stopped.
 struct RecoveredMove {
   enum class Found {
-    not_moved,     // at its original path, unchanged: marked failed (interrupted); the next scan plans it again
-    moved,         // at its recorded destination, unchanged: marked done
+    // At its original path, unchanged: marked failed (interrupted). For a sort Run the next scan plans it again; for
+    // an undo the Move it was reversing stays done, so a later undo can put the file back.
+    not_moved,
+    moved,         // at its recorded destination, unchanged: marked done (for an undo, the reversed Move undone)
     needs_review,  // anything else: marked needs review, and nothing is touched
   };
   std::int64_t run_id = 0;
@@ -121,7 +123,7 @@ class Mover {
   // checked that run_id is not itself an undo Run.
   UndoOutcome undo(std::int64_t run_id);
 
-  // Recovery (ADR 0001): settles the Moves of Runs that stopped part way, comparing each planned Move's recorded
+  // Recovery (ADR 0001): settles the Moves of Runs (sort or undo) that stopped part way, comparing each planned Move's recorded
   // identity with the file at its original path and at its recorded destination. Only one unchanged copy, at the
   // original path, makes it failed (interrupted); only one, at the destination, makes it done; anything else makes
   // it needs review. It only looks: no file is ever changed. Then each stopped Run with nothing left planned is

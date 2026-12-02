@@ -52,13 +52,14 @@ struct UnsettledMove {
   Why why = Why::never_finished;
 };
 
-// A sort Run's Move still planned when recovery runs: its Run stopped before recording whether the file moved.
+// A Move still planned when recovery runs: its Run stopped before recording whether the file moved.
 struct UnfinishedMove {
   std::int64_t id = 0;
   std::int64_t run_id = 0;
   std::filesystem::path original;
   std::filesystem::path destination;  // the last path the Mover recorded before a rename attempt
   FileState identity;
+  std::optional<std::int64_t> reverses;  // for an undo Run's Move: the done Move it was moving back
 };
 
 struct UndoableMoves {
