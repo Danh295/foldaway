@@ -1,5 +1,5 @@
-// Recovery (tickets 10 and 11): the Mover settling the Moves of a Run (sort or undo) that stopped part way, by where the files really are
-// (ADR 0001). It only looks at the disk; every decision it cannot make for certain is left to a person.
+// Recovery (tickets 10 and 11): the Mover settling the Moves of a Run (sort or undo) that stopped part way, by where
+// the files really are (ADR 0001). It only looks at the disk; every decision it cannot make for certain is left to a person.
 #include <algorithm>
 
 #include "mover.hpp"

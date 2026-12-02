@@ -279,6 +279,18 @@ TEST_F(ReviewTest, AMoveRecoveryFlagsHoldsItsFileInTheSameRun) {
   EXPECT_FALSE(fs::exists(sorted() / "report (2).pdf"));
 }
 
+TEST_F(ReviewTest, TheDryRunStillPrintsThePlanWhenTheDatabaseCannotBeRead) {
+  touch(downloads() / "report.pdf");
+  fs::create_directories(sandbox.data_folder());
+  harness::execute(sandbox.database_path(), "PRAGMA user_version = 99");  // made by a newer foldaway
+
+  const auto dry = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(dry.exit_status, 0) << dry.out << dry.err;
+  EXPECT_TRUE(contains(dry.out, "1 file would move")) << dry.out;
+  EXPECT_TRUE(contains(dry.err, "may show them moving")) << dry.err;
+}
+
 TEST_F(ReviewTest, TheDryRunWithNoDatabaseMakesNone) {
   touch(downloads() / "report.pdf");
 

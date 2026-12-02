@@ -49,7 +49,9 @@ int review_resolve_command(const std::filesystem::path& home, std::int64_t move_
       if (move->reversed_state == "done") {
         out << "The move it was putting back (Run " << *move->reversed_run << ") is undoable again: \"foldaway "
             << "undo --run " << *move->reversed_run << "\" puts the file back if it is still at "
-            << display_path(move->original, home) << ", unchanged.\n";
+            << display_path(move->original, home) << ", unchanged. If the file is already back, the record still "
+            << "lists it as moved by Run " << *move->reversed_run << ", and undo says it is no longer where it was "
+            << "moved.\n";
       } else {
         out << "The move it was putting back (Run " << *move->reversed_run << ") is " << move->reversed_state
             << ", so undo is not changed by this.\n";

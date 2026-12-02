@@ -126,10 +126,10 @@ class Mover {
   // checked that run_id is not itself an undo Run.
   UndoOutcome undo(std::int64_t run_id);
 
-  // Recovery (ADR 0001): settles the Moves of Runs (sort or undo) that stopped part way, comparing each planned Move's recorded
-  // identity with the file at its original path and at its recorded destination. Only one unchanged copy, at the
-  // original path, makes it failed (interrupted); only one, at the destination, makes it done; anything else makes
-  // it needs review. It only looks: no file is ever changed. Then each stopped Run with nothing left planned is
+  // Recovery (ADR 0001): settles the Moves of Runs (sort or undo) that stopped part way, comparing each planned
+  // Move's recorded identity with the file at its original path and at its recorded destination. Only one unchanged
+  // copy, at the original path, makes it failed (interrupted); only one, at the destination, makes it done (for an
+  // undo's Move, through mark_reversed); anything else makes it needs review. It only looks: no file is ever changed. Then each stopped Run with nothing left planned is
   // marked interrupted. The caller holds the Lock, so no Run is still at work. Throws DatabaseError if the record
   // cannot be written; what was settled before stays settled, and the rest is settled next time.
   RecoveryOutcome recover();
