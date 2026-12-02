@@ -28,7 +28,8 @@ class Database {
   // Throws DatabaseError if it cannot be opened or was made by a newer foldaway.
   explicit Database(const std::filesystem::path& path);
   // Opens the database at path only if it is already there, for commands that only read: never creates the file
-  // or its folder. Returns nothing if there is no database yet; otherwise as the constructor.
+  // or its folder. Returns nothing if there is no database yet; otherwise as the constructor, which brings an older
+  // schema up to date.
   static std::unique_ptr<Database> open_existing(const std::filesystem::path& path);
   ~Database();
   Database(const Database&) = delete;

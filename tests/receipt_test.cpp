@@ -11,6 +11,7 @@
 
 #include "db_reader.hpp"
 #include "harness.hpp"
+#include "notify.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -341,4 +342,11 @@ TEST(Notification, AFailedNotificationNeverFailsTheRun) {
   EXPECT_EQ(run.exit_status, 0) << run.err;
   EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "PDFs" / "report.pdf"));
   EXPECT_EQ(run.err, "");
+}
+
+// When saving the record fails part way, the Moves recorded so far are kept (log shows the Run as not finished), so
+// the banner says the record is incomplete, never that nothing was saved.
+TEST(Notification, AFailedSaveSaysTheRecordIsIncomplete) {
+  EXPECT_EQ(foldaway::moved_notification_text(3, false), "Moved 3 files, but the record of the Run could not be fully saved.");
+  EXPECT_EQ(foldaway::moved_notification_text(1, true), "Moved 1 file. Run \"foldaway log\" to see it.");
 }

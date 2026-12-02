@@ -5,7 +5,7 @@
 namespace foldaway {
 
 // The notification's words after a Run that moved files: the count only, never a file name. It points to `log` only
-// when the Receipt was saved.
+// when the Receipt was saved; otherwise it says the record is incomplete (the Moves recorded so far are kept).
 std::string moved_notification_text(std::size_t moved, bool receipt_saved);
 
 // Shows a macOS banner saying how many files a Run moved, through osascript. Best effort: any failure (no osascript,

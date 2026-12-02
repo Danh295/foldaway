@@ -289,7 +289,8 @@ int real_run(const std::filesystem::path& home, std::ostream& out, std::ostream&
   return source_problems || !outcome.database_error.empty() ? 1 : 0;
 }
 
-// `log [--full]`: every Receipt, newest first. Reads only, and makes no database when there is none yet.
+// `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
+// write it can make is bringing an older database's schema up to date, as every command that opens it does.
 int log(const std::filesystem::path& home, bool full, std::ostream& out, std::ostream& err) {
   std::vector<RunRecord> runs;
   try {
