@@ -32,4 +32,11 @@ struct IdleVerdict {
 // used when it was unknown.
 IdleVerdict idle_verdict(const FileDates& dates, std::int64_t idle_hours, std::chrono::system_clock::time_point now);
 
+// Whether a file is in the Backlog for a Backlog cutoff (ticket 13): added before the cutoff and already idle at it,
+// by idle_verdict at the cutoff. Only dates at or before the cutoff count, as a later change or open says nothing
+// about whether the file was idle then (and must not free an old file). A modified date after the cutoff is taken
+// as the added date, the earliest the file can have been changed; a missing added date falls back to the modified
+// date.
+bool in_backlog(const FileDates& dates, std::int64_t idle_hours, std::chrono::system_clock::time_point cutoff);
+
 }  // namespace foldaway

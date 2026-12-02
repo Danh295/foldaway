@@ -191,6 +191,47 @@ TEST(Start, NoSavesACutoffSoTheBacklogIsNeverMovedButNewArrivalsAre) {
   EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "PDFs" / "new.pdf"));
 }
 
+// The default idle time, 24 hours.
+const char* kPdfRulesDefaultIdle = R"(
+[[rule]]
+name = "PDFs"
+destination = "~/Sorted/PDFs"
+extensions = ["pdf"]
+)";
+
+TEST(Start, NoLeavesAFileDownloadedMinutesBeforeOutOfTheBacklog) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRulesDefaultIdle);
+  touch(sandbox.downloads() / "old.pdf");
+  touch(sandbox.downloads() / "recent.pdf", system_clock::now() - std::chrono::minutes(5));
+
+  const auto result = sandbox.run_with_answers({"start"}, "n\n");
+  ASSERT_EQ(result.exit_status, 0) << result.err;
+  const auto run = sandbox.run({"run"});
+
+  EXPECT_EQ(run.exit_status, 0) << run.err;
+  EXPECT_TRUE(contains(run.out, "old.pdf: left alone, in the Backlog")) << run.out;
+  EXPECT_TRUE(contains(run.out, "recent.pdf: left alone, not idle yet")) << run.out;
+}
+
+TEST(Backlog, AFileNotYetIdleAtTheCutoffMovesOnceIdleWhileTheBacklogStays) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRulesDefaultIdle);
+  // As if setup was answered No two days ago: recent.pdf had arrived an hour before (not idle then), old.pdf long
+  // before (idle then).
+  const auto cutoff = system_clock::now() - std::chrono::hours(48);
+  save_cutoff(sandbox, cutoff);
+  touch(sandbox.downloads() / "old.pdf", cutoff - std::chrono::hours(100));
+  touch(sandbox.downloads() / "recent.pdf", cutoff - std::chrono::hours(1));
+
+  const auto run = sandbox.run({"run"});
+
+  EXPECT_EQ(run.exit_status, 0) << run.err;
+  EXPECT_TRUE(fs::exists(sandbox.downloads() / "old.pdf"));
+  EXPECT_TRUE(contains(run.out, "old.pdf: left alone, in the Backlog")) << run.out;
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "PDFs" / "recent.pdf"));
+}
+
 TEST(Start, NoAnswerIsNo) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kPdfRules);

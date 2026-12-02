@@ -155,9 +155,9 @@ class Planner {
   // "." parts dropped), so another spelling of the Source folder does not slip past it.
   void hold_for_review(const std::filesystem::path& path, std::string detail);
 
-  // The Backlog cutoff: a file a Rule matches that was added before cutoff (by its added date alone, so opening or
-  // changing it later does not free it; the modified date when no added date is known) is left alone as "in the
-  // Backlog", before the idle check. A file added at or after it is a new arrival and unaffected.
+  // The Backlog cutoff: a file a Rule matches that was added before cutoff and already idle at it, by that Rule's
+  // idle time (see in_backlog: opening or changing it later does not free it), is left alone as "in the Backlog",
+  // before the idle check. A file not yet idle at the cutoff, or added at or after it, is tidied as usual.
   void leave_backlog_before(std::chrono::system_clock::time_point cutoff) { backlog_cutoff_ = cutoff; }
 
   Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;

@@ -218,7 +218,7 @@ bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& 
     decision.skip = SkipReason::unreadable_file;
     return false;
   }
-  if (backlog_cutoff_ && dates->added.value_or(dates->modified) < *backlog_cutoff_) {
+  if (backlog_cutoff_ && in_backlog(*dates, idle_hours_for(rule, rules), *backlog_cutoff_)) {
     decision.skip = SkipReason::backlog;
     decision.detail = "left alone for good at setup; \"foldaway run --backlog\" changes that";
     return false;

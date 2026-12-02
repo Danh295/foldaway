@@ -8,7 +8,7 @@
 
 - [x] Creates the default rules file if none exists and never replaces an existing one.
 - [x] Prints a dry-run summary, then asks one y/N: tidy the Backlog (idle files already there) or leave them alone for good.
-- [x] No saves a cutoff time in the database; files added before the cutoff are never moved and new arrivals are unaffected. `run --backlog` asks again; Yes clears the cutoff.
+- [x] No saves a cutoff time in the database; files already idle at the cutoff are never moved; files not yet idle then are tidied once idle, and new arrivals are unaffected (user decision, 2026-12-02). `run --backlog` asks again; Yes clears the cutoff.
 - [x] Ends by printing `brew services start foldaway` (foldaway never edits launchd) and says a Downloads permission prompt will appear once.
 - [x] Without a terminal it prints a clean error; `run` itself never prompts.
 - [x] Tests cover Yes, No, a later `run --backlog`, and the no-terminal error.

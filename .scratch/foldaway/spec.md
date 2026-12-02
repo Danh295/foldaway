@@ -92,7 +92,7 @@ Foldaway is a macOS command-line tool. Rules in a small TOML file say which file
 
 ### Setup, Backlog and the timer
 
-44. As a user, I want `foldaway start` to show a dry-run summary and ask once whether to tidy the Backlog (idle files already there) or leave them alone for good, so that first use is safe. Answering No saves a cutoff time in the database; files added before the cutoff are never moved, and new arrivals are unaffected.
+44. As a user, I want `foldaway start` to show a dry-run summary and ask once whether to tidy the Backlog (idle files already there) or leave them alone for good, so that first use is safe. Answering No saves a cutoff time in the database; files that were already idle at the cutoff (added before it, and idle then by their matching Rule's idle time, counting only dates at or before the cutoff) are never moved. Files not yet idle at the cutoff are tidied once idle, and new arrivals are unaffected.
 45. As a user, I want `run --backlog` to ask that question again later; Yes clears the cutoff.
 46. As a Mac user, I want to install it with `brew install` and start it with `brew services start foldaway`, running `foldaway run --scheduled` every 30 minutes, so that it keeps working after I log in. The service uses the `opt/` path so upgrades keep the same path.
 47. As a user, I want one lock to allow one file-changing command at a time, with scheduled runs skipping quietly when it is taken and other commands refusing with a message, so that two Runs never collide.
