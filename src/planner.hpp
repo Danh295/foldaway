@@ -55,8 +55,8 @@ enum class SkipReason {
   // The file is at a path of a Move whose outcome is unknown (needs review, not yet resolved): it may be that very
   // file, so nothing is done with it until a person looks (`review resolve`). detail says how to resolve it.
   needs_review,
-  // The file was added before the Backlog cutoff: at setup the user chose to leave the files already there alone for
-  // good (ticket 13). detail says how to change that choice.
+  // The file was already idle at the Backlog cutoff: at setup the user chose to leave the idle files already there
+  // alone for good (ticket 13). No detail; `status` says how to change that choice.
   backlog,
 };
 

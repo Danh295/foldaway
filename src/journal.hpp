@@ -13,7 +13,7 @@ namespace foldaway {
 // The Journal's words (GLOSSARY.md): a Run is one pass that changes files, and each of its Moves is one file's
 // relocation. The Database stores them; the Mover writes them as it works.
 
-enum class RunKind { sort, undo };  // fix Runs come with their ticket
+enum class RunKind { sort, undo, fix };
 
 // A Move's state. needs_review: the outcome cannot be told (an unexpected rename error, or recovery could not tell),
 // so nothing more is done until a person looks; a person can then mark it resolved (a mark beside the state, which
@@ -28,12 +28,20 @@ struct PlannedMove {
   std::string rule_frozen;  // the Rule as it was, see frozen_rule()
   FileState identity;       // size, modified time, disk and inode when the Plan saw the file settled
   std::optional<std::int64_t> reverses;  // for an undo Run's Move: the done Move it moves back
+  // For a fix Run's Move (story 43): where undo puts the file, which is where foldaway first found it, when that is
+  // not original (the file was where an earlier Move put it). original stays where the file really was before the
+  // fix, which recovery compares.
+  std::optional<std::filesystem::path> put_back;
+  // For such a fix Move: the done Move it replaces (the one that put the file where fix found it). Undoing the fix
+  // marks that Move undone too.
+  std::optional<std::int64_t> fixes;
 };
 
 // A done Move as an undo reads it back: where the file went, where it came from, and the identity it had then.
 struct DoneMove {
   std::int64_t id = 0;
-  std::filesystem::path original;
+  std::filesystem::path original;     // where the file was just before this Move
+  std::filesystem::path put_back;     // where undo puts it: original, or a fix Move's put-back path
   std::filesystem::path destination;
   std::string rule_name;
   std::string rule_frozen;
@@ -106,6 +114,16 @@ struct MoveRecord {
   std::string reason;  // for a failed Move, why: the Skip reason's words, then any detail in brackets
   std::optional<std::int64_t> put_back_by;  // for an undone Move: the undo Run that moved it back
   bool resolved = false;  // for a needs-review Move: a person marked it resolved (`review resolve`)
+};
+
+// A done Move of a sort or fix Run, as `fix` reads it back to tell whether foldaway moved a file.
+struct MoveOfFile {
+  std::int64_t id = 0;
+  std::int64_t run_id = 0;
+  std::filesystem::path original;
+  std::filesystem::path put_back;  // where undo would put it: original, or a fix Move's put-back path
+  std::filesystem::path destination;
+  std::string rule_name;
 };
 
 // A Run as read back from the Journal, with its Moves (in the order they were planned) and its Skip counts.

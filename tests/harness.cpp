@@ -9,7 +9,6 @@
 #include <unistd.h>
 
 #include <array>
-#include <csignal>
 #include <fstream>
 #include <cerrno>
 #include <cstdlib>
@@ -75,18 +74,29 @@ void Sandbox::write_rules(const std::string& text) const {
   std::ofstream(rules_path(), std::ios::binary) << text;
 }
 
-Result Sandbox::run(const std::vector<std::string>& args) const { return run_process(args, std::nullopt); }
+Result Sandbox::run(const std::vector<std::string>& args) const { return run_process(args, nullptr); }
 
 Result Sandbox::run_with_answers(const std::vector<std::string>& args, const std::string& answers) const {
-  return run_process(args, answers);
+  return run_process(args, &answers);
 }
 
-Result Sandbox::run_process(const std::vector<std::string>& args, const std::optional<std::string>& answers) const {
-  int out_pipe[2], err_pipe[2], in_pipe[2] = {-1, -1};
-  if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) throw std::system_error(errno, std::generic_category(), "pipe");
-  if (answers && pipe(in_pipe) != 0) throw std::system_error(errno, std::generic_category(), "pipe");
-  const int null_in = answers ? -1 : open("/dev/null", O_RDONLY);
-  if (!answers && null_in < 0) throw std::system_error(errno, std::generic_category(), "open /dev/null");
+Result Sandbox::run_process(const std::vector<std::string>& args, const std::string* answers) const {
+  int out_pipe[2], err_pipe[2], in_pipe[2];
+  if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(in_pipe) != 0) {
+    throw std::system_error(errno, std::generic_category(), "pipe");
+  }
+  // Answers are short, well under a pipe's buffer, so they are written in full before the program starts and the
+  // pipe closed: the program reads them, then the end of input, and never waits on the test.
+  if (answers) {
+    std::string_view rest(*answers);
+    while (!rest.empty()) {
+      const ssize_t n = write(in_pipe[1], rest.data(), rest.size());
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) throw std::system_error(errno, std::generic_category(), "write answers");
+      rest.remove_prefix(static_cast<std::size_t>(n));
+    }
+  }
+  close(in_pipe[1]);
 
   std::vector<std::string> storage{FOLDAWAY_BIN};
   storage.insert(storage.end(), args.begin(), args.end());
@@ -107,6 +117,7 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::opt
   env_storage.push_back("FOLDAWAY_TEST_SETTLE_SECONDS=" + std::to_string(settle_seconds_));
   env_storage.push_back("FOLDAWAY_TEST_NOTIFY_FILE=" + notification_path().string());
   for (const auto& [name, value] : faults_) env_storage.push_back(name + "=" + value);
+  if (answers) env_storage.push_back("FOLDAWAY_TEST_ASSUME_TERMINAL=1");
   // The stand-in for launchctl, so the real service on this machine never changes what a test sees.
   // Kept outside the root, so tests that compare the home folder's contents never see it.
   const fs::path launchctl = tools_ / "fake-launchctl";
@@ -118,7 +129,6 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::opt
     fs::remove(launchctl, ignored);
   }
   env_storage.push_back("FOLDAWAY_TEST_LAUNCHCTL=" + launchctl.string());
-  if (answers) env_storage.push_back("FOLDAWAY_TEST_ASSUME_TERMINAL=1");
   std::vector<char*> envp;
   for (auto& s : env_storage) envp.push_back(s.data());
   envp.push_back(nullptr);
@@ -128,35 +138,21 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::opt
   pid_t pid = fork();
   if (pid < 0) throw std::system_error(errno, std::generic_category(), "fork");
   if (pid == 0) {
-    dup2(answers ? in_pipe[0] : null_in, STDIN_FILENO);
+    // Without answers, standard input is /dev/null, so the program never reads the terminal the tests run in.
+    const int in = answers ? in_pipe[0] : open("/dev/null", O_RDONLY);
+    if (in < 0) _exit(125);
+    dup2(in, STDIN_FILENO);
     dup2(out_pipe[1], STDOUT_FILENO);
     dup2(err_pipe[1], STDERR_FILENO);
-    for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], in_pipe[0], in_pipe[1], null_in}) {
-      if (fd >= 0) close(fd);
-    }
+    for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], in_pipe[0]}) close(fd);
+    if (in != in_pipe[0]) close(in);
     if (chdir(root_.c_str()) != 0) _exit(126);
-    signal(SIGPIPE, SIG_DFL);  // an ignored signal stays ignored across exec; the program gets the usual one
     execve(FOLDAWAY_BIN, argv.data(), envp.data());
     _exit(127);
   }
   close(out_pipe[1]);
   close(err_pipe[1]);
-  if (null_in >= 0) close(null_in);
-  if (answers) {
-    // All the answers are written and the pipe closed before any output is read: they are a few bytes, well within
-    // a pipe's buffer, so this never waits on the program, which then reads them and meets end of input.
-    close(in_pipe[0]);
-    // A program that exits without reading must give this write an error, not stop the tests with SIGPIPE.
-    signal(SIGPIPE, SIG_IGN);
-    std::string_view rest(*answers);
-    while (!rest.empty()) {
-      const ssize_t n = write(in_pipe[1], rest.data(), rest.size());
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) break;  // the program stopped reading (it exited): what it did not read is not an answer
-      rest.remove_prefix(static_cast<std::size_t>(n));
-    }
-    close(in_pipe[1]);
-  }
+  close(in_pipe[0]);
 
   Result result;
   std::array<pollfd, 2> fds{{{out_pipe[0], POLLIN, 0}, {err_pipe[0], POLLIN, 0}}};

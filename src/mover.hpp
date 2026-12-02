@@ -80,6 +80,28 @@ struct RunOutcome {
   std::size_t moved_count() const;
 };
 
+// One file `fix` moves where the user said (ticket 14).
+struct FixRequest {
+  std::filesystem::path source;  // where the file is now
+  FileState identity;            // what the file was when the user was asked; it must still be exactly this
+  std::filesystem::path folder;  // where the user said it goes; made if missing
+  // Where undo puts it back, when that is not source: where foldaway first found a file it moved (story 43).
+  std::optional<std::filesystem::path> put_back;
+  // The done Move that put the file where it is now, which this fix replaces: none for a file still in a Source folder.
+  std::optional<std::int64_t> fixes;
+};
+
+struct FixOutcome {
+  std::optional<std::int64_t> run_id;  // empty when the file was left alone: such a pass leaves no Run
+  std::filesystem::path destination;   // where the file went (done), or where it was going
+  bool done = false;
+  bool needs_review = false;  // as MoveOutcome::needs_review
+  std::optional<SkipReason> skip;
+  std::string detail;
+  std::int64_t move_id = 0;
+  std::string database_error;  // as RunOutcome::database_error
+};
+
 // What recovery found for one Move that was still planned when its Run stopped.
 struct RecoveredMove {
   enum class Found {
@@ -133,6 +155,12 @@ class Mover {
   // marked interrupted. The caller holds the Lock, so no Run is still at work. Throws DatabaseError if the record
   // cannot be written; what was settled before stays settled, and the rest is settled next time.
   RecoveryOutcome recover();
+
+  // fix (ticket 14): a new Run of kind fix with one Move, through the same protocol (saved as planned first, the file
+  // checked again, missing folders made, renamed without ever replacing anything, "name (2)" when taken). The Move's
+  // original path is where the file is now, which recovery compares; request.put_back is where undo puts it. The
+  // caller holds the Lock and has checked the folder (Planner::destination_problem).
+  FixOutcome fix(const FixRequest& request);
 
  private:
   // How much the check before a rename looks at: everything, or (between "name (N)" attempts) all but the dates.

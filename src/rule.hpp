@@ -22,6 +22,17 @@ struct Rule {
   std::optional<std::int64_t> idle_hours;    // this Rule's own idle time; empty = use the rules file's idle_hours
   int line = 0;                              // line of the [[rule]] in the rules file
   int destination_line = 0;                  // line of its destination, for problems found later
+  std::optional<std::int64_t> learned_id;    // set for a Learned rule (from the database), never for the rules file's
+};
+
+// A Learned rule as the database keeps it (GLOSSARY.md): files with this extension go to this folder, unless a
+// hand-written Rule matches first. It has no idle time of its own: the rules file's top-level one applies.
+struct LearnedRule {
+  std::int64_t id = 0;
+  std::string extension;  // lowercase, no dot
+  std::filesystem::path destination;
+  bool enabled = true;
+  std::int64_t created_by_run = 0;  // the fix Run that added it
 };
 
 // What the RuleEngine is told about one file. No path and no disk access: values only. Dates are not here: whether

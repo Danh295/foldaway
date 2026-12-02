@@ -63,7 +63,8 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   std::vector<PlannedMove> planned;
   for (const Decision* d : moving) {
     planned.push_back({d->source, d->destination, d->rule_name,
-                       frozen_rule(*d->rule, idle_hours_for(*d->rule, rules)), *d->settled_as, std::nullopt});
+                       frozen_rule(*d->rule, idle_hours_for(*d->rule, rules)), *d->settled_as, std::nullopt, std::nullopt,
+                       std::nullopt});
   }
   std::vector<std::int64_t> move_ids;
   const std::int64_t run_id = database_.start_run(RunKind::sort, clock_.now(), planned, move_ids);

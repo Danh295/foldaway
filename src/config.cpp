@@ -326,6 +326,15 @@ std::string frozen_rule(const Rule& rule, std::int64_t idle_hours) {
   return text.str();
 }
 
+std::string frozen_fix(const std::filesystem::path& folder) {
+  toml::table table;
+  table.insert("fix", true);
+  table.insert("destination", folder.string());
+  std::ostringstream text;
+  text << table;
+  return text.str();
+}
+
 bool ensure_default_rules_file(const std::filesystem::path& path) {
   std::filesystem::create_directories(path.parent_path());
   // O_EXCL: if the file is already there (valid or not), this fails and nothing is overwritten.

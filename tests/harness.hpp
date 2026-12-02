@@ -51,12 +51,13 @@ class Sandbox {
   void write_rules(const std::string& text) const;
 
   // Runs the foldaway program as a separate process with the sandbox root as its working directory
-  // and as its HOME. Its standard input is empty and not a terminal (/dev/null), so a command that would ask a
-  // question refuses instead of waiting, and no test can hang on input.
+  // and as its HOME. Its standard input is /dev/null, which is not a terminal, so a command that asks a question
+  // refuses instead of waiting for an answer.
   Result run(const std::vector<std::string>& args) const;
-  // As run, but the program is told to treat its standard input as a terminal (FOLDAWAY_TEST_ASSUME_TERMINAL, read
-  // only by a build with test hooks), and answers is all it can read there, then end of input. Each answer is
-  // usually a line, such as "y\n".
+
+  // As run, but the program's standard input is a pipe holding the answers (closed after them, so a missing answer
+  // reads as the end of input, never a wait), and the program treats it as a terminal through
+  // FOLDAWAY_TEST_ASSUME_TERMINAL, a test-build hook, so it asks its questions. Each answer is one line.
   Result run_with_answers(const std::vector<std::string>& args, const std::string& answers) const;
 
   // The readiness check's wait for the program, through FOLDAWAY_TEST_SETTLE_SECONDS. 0 by default so tests do not
@@ -83,15 +84,14 @@ class Sandbox {
   void set_service_exit(std::optional<int> code) { service_exit_ = code; }
 
  private:
-  // answers empty: stdin is /dev/null; otherwise a pipe holding them, with the program told it is a terminal.
-  Result run_process(const std::vector<std::string>& args, const std::optional<std::string>& answers) const;
-
   std::filesystem::path root_;
   std::filesystem::path removed_;  // what the destructor removes: root_, or the temp folder holding it
   int settle_seconds_ = 0;
   std::map<std::string, std::string> faults_;  // environment variables for the program's test-build Filesystem
   std::optional<int> service_exit_ = 113;
   std::filesystem::path tools_;  // a temp folder of its own for the launchctl stand-in, removed with the Sandbox
+
+  Result run_process(const std::vector<std::string>& args, const std::string* answers) const;
 };
 
 }  // namespace harness

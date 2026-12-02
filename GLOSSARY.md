@@ -69,7 +69,7 @@ A file no rule matches. It is left where it is and listed.
 _Avoid_: Unmatched file, orphan
 
 **Backlog**:
-The files already in a Source folder, and idle, when setup first runs. You choose once to tidy them or leave them alone for good.
+The files already in a Source folder, and idle, when setup first runs. You choose once to tidy them or leave them alone for good. Answering No saves the Backlog cutoff time; whether a file was idle then is worked out on each Run from its matching Rule's current idle time, so editing `idle_hours` after setup moves the Backlog's boundary.
 _Avoid_: Existing files, legacy files
 
 **Skip reason**:

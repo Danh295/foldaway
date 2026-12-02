@@ -1,6 +1,7 @@
 #include "status_command.hpp"
 
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
 
@@ -96,9 +97,11 @@ void print_needs_review(const Database::StatusRecord& status, const std::filesys
 
 int status_command(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   Database::StatusRecord status;
+  std::optional<Database::Time> backlog_cutoff;
   try {
     if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
       status = database->status(describe(SkipReason::move_failed));
+      backlog_cutoff = database->backlog_cutoff();
     }
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
@@ -108,6 +111,11 @@ int status_command(const std::filesystem::path& home, std::ostream& out, std::os
   print_last_run(status, home, out);
   print_last_error(status, out);
   print_needs_review(status, home, out);
+  // Only when setup's Backlog question was answered No: files that were idle then are never moved.
+  if (backlog_cutoff) {
+    out << "Backlog: left alone for good since " << local_time(*backlog_cutoff)
+        << "; \"foldaway run --backlog\" asks again\n";
+  }
   return 0;
 }
 

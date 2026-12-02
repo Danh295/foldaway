@@ -365,6 +365,58 @@ TEST(Backlog, APlainRunNeverAsks) {
   EXPECT_TRUE(fs::exists(sandbox.downloads() / "old.pdf"));
 }
 
+TEST(Backlog, FixStillMovesABacklogFileBecauseAPersonChoseIt) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  save_cutoff(sandbox, system_clock::now() - std::chrono::hours(24));
+  touch(sandbox.downloads() / "old.pdf");
+
+  const auto fix = sandbox.run_with_answers({"fix", (sandbox.downloads() / "old.pdf").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Docs" / "old.pdf")) << fix.out;
+  EXPECT_FALSE(fs::exists(sandbox.downloads() / "old.pdf"));
+  EXPECT_EQ(cutoff_rows(sandbox).size(), 1u);  // fixing one file does not change the choice for the rest
+}
+
+TEST(Backlog, TheReceiptCountsTheBacklogLeftAlone) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  const auto cutoff = system_clock::now() - std::chrono::hours(24);
+  save_cutoff(sandbox, cutoff);
+  touch(sandbox.downloads() / "old.pdf");
+  touch(sandbox.downloads() / "new.pdf", cutoff + std::chrono::hours(1));
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+
+  const auto log = sandbox.run({"log"});
+
+  EXPECT_EQ(log.exit_status, 0) << log.err;
+  EXPECT_TRUE(contains(log.out, "in the Backlog: 1 (old.pdf)")) << log.out;
+}
+
+TEST(Backlog, StatusSaysTheBacklogIsLeftAloneAndHowToChangeIt) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  save_cutoff(sandbox, system_clock::now() - std::chrono::hours(24));
+
+  const auto status = sandbox.run({"status"});
+
+  EXPECT_EQ(status.exit_status, 0) << status.err;
+  EXPECT_TRUE(contains(status.out, "Backlog: left alone for good since ")) << status.out;
+  EXPECT_TRUE(contains(status.out, "\"foldaway run --backlog\"")) << status.out;
+}
+
+TEST(Backlog, StatusSaysNothingAboutTheBacklogWithoutACutoff) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+
+  const auto status = sandbox.run({"status"});
+
+  EXPECT_EQ(status.exit_status, 0) << status.err;
+  EXPECT_FALSE(contains(status.out, "Backlog")) << status.out;
+}
+
 TEST(Backlog, BacklogCannotBeCombinedWithADryRunOrTheTimer) {
   harness::Sandbox sandbox;
   sandbox.write_rules(kPdfRules);

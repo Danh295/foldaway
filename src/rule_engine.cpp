@@ -14,13 +14,16 @@ std::string lowercase(std::string text) {
   return text;
 }
 
-// The text after the last dot, lowercased; empty when there is none. A dot at the very start of the name begins a
-// hidden file's name (".bashrc"), so it is not an extension.
+}  // namespace
+
+// A dot at the very start of the name begins a hidden file's name (".bashrc"), so it is not an extension.
 std::string extension_of(const std::string& name) {
   const auto dot = name.rfind('.');
   if (dot == std::string::npos || dot == 0) return {};
   return lowercase(name.substr(dot + 1));
 }
+
+namespace {
 
 bool extension_matches(const Rule& rule, const FileDetails& file) {
   if (rule.extensions.empty()) return true;

@@ -219,8 +219,8 @@ bool Planner::check_idle(Decision& decision, const Rule& rule, const RulesFile& 
     return false;
   }
   if (backlog_cutoff_ && in_backlog(*dates, idle_hours_for(rule, rules), *backlog_cutoff_)) {
+    // No detail: a Receipt would repeat it after every example name. `status` says how to change the choice.
     decision.skip = SkipReason::backlog;
-    decision.detail = "left alone for good at setup; \"foldaway run --backlog\" changes that";
     return false;
   }
   IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(rule, rules), now);
