@@ -1,3 +1,16 @@
+// The test harness. Tests run the real `foldaway` binary as a separate process.
+//
+// - A Sandbox gives each test a fresh temp folder with an empty Downloads folder. The program runs with that folder as
+//   its working directory and HOME, so `~/Downloads` is the sandbox's Downloads, the rules file is rules_path(), and
+//   the database and lock file under `~/Library/Application Support/Foldaway/` are database_path() and lock_path().
+//   HOME is the only way the program is told them. Read the database with `tests/db_reader.hpp`.
+// - Test hooks (read only in FOLDAWAY_TEST_HOOKS builds): the harness sets FOLDAWAY_TEST_SETTLE_SECONDS=0 so the
+//   readiness check's 3-second wait is skipped; set_settle_seconds() restores a real wait for one test.
+// - Crash points: stop_before_rename(), stop_after_rename() and alter_before_rename() steer the fault-injecting
+//   Filesystem (`src/fault_filesystem.hpp`) that `run`, `undo` and `fix` use; clear_faults() turns them off.
+// - Prompts: run() gives the program /dev/null as standard input (not a terminal), so a command that asks (`start`,
+//   `run --backlog`, `fix`) refuses instead of waiting and no test hangs. run_with_answers() pipes answer lines in
+//   and sets FOLDAWAY_TEST_ASSUME_TERMINAL=1, so `input_is_terminal()` (`src/prompt.hpp`) treats the pipe as a terminal.
 #pragma once
 #include <chrono>
 #include <filesystem>
