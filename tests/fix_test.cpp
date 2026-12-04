@@ -519,3 +519,59 @@ TEST_F(FixTest, TwoFixesAtOnceAddOnlyOneLearnedRuleForTheSameExtensionAndFolder)
   ASSERT_EQ(learned.size(), 1u);
   EXPECT_EQ(learned[0].at("enabled"), "1");
 }
+
+TEST_F(FixTest, ALearnedRuleNameHoldingAControlCharacterIsEscapedOnceEverywhereItIsPrinted) {
+  // The extension is part of a Learned rule's name, and the disk controls it: here it holds a tab.
+  const std::string extension = "x\ty";
+  touch(downloads() / ("a." + extension));
+  touch(downloads() / ("c." + extension));
+  const auto raw_tab = [](const harness::Result& r) { return contains(r.out + r.err, "\t"); };
+  const auto twice = [](const harness::Result& r) { return contains(r.out + r.err, "\\\\t"); };
+  std::vector<std::pair<std::string, harness::Result>> outputs;
+
+  outputs.emplace_back("fix", sandbox.run_with_answers({"fix", (downloads() / ("a." + extension)).string()},
+                                                       "~/Docs\ny\n"));
+  EXPECT_TRUE(contains(outputs.back().second.out, "Added Learned rule 1 (.x\\ty -> ~/Docs)"))
+      << outputs.back().second.out;
+  outputs.emplace_back("fix again", sandbox.run_with_answers({"fix", (downloads() / ("c." + extension)).string()},
+                                                             "~/Other\ny\n"));
+  EXPECT_TRUE(contains(outputs.back().second.out, "Turned off Learned rule 1 (.x\\ty -> ~/Docs)"))
+      << outputs.back().second.out;
+  outputs.emplace_back("rules learned on", sandbox.run({"rules", "learned", "on", "1"}));
+  EXPECT_TRUE(contains(outputs.back().second.out, "Learned rule 1 (.x\\ty -> ~/Docs) is now on"))
+      << outputs.back().second.out;
+  outputs.emplace_back("rules learned", sandbox.run({"rules", "learned"}));
+  EXPECT_TRUE(contains(outputs.back().second.out, ".x\\ty -> ~/Docs")) << outputs.back().second.out;
+
+  touch(downloads() / ("b." + extension));
+  outputs.emplace_back("dry run", sandbox.run({"run", "--dry-run"}));
+  EXPECT_TRUE(contains(outputs.back().second.out, "(Rule \"Learned rule 1 (.x\\ty)\")")) << outputs.back().second.out;
+  outputs.emplace_back("run", sandbox.run({"run"}));
+  EXPECT_TRUE(contains(outputs.back().second.out, "(Rule \"Learned rule 1 (.x\\ty)\")")) << outputs.back().second.out;
+  outputs.emplace_back("log", sandbox.run({"log"}));
+  EXPECT_TRUE(contains(outputs.back().second.out, "Rule \"Learned rule 1 (.x\\ty)\", 1 file"))
+      << outputs.back().second.out;
+  outputs.emplace_back("why", sandbox.run({"why", (docs() / ("b." + extension)).string()}));
+  EXPECT_TRUE(contains(outputs.back().second.out, "(Rule \"Learned rule 1 (.x\\ty)\")")) << outputs.back().second.out;
+  outputs.emplace_back("fix of a Learned rule's move",
+                       sandbox.run_with_answers({"fix", (docs() / ("b." + extension)).string()}, ""));
+  EXPECT_TRUE(contains(outputs.back().second.out, "(Rule \"Learned rule 1 (.x\\ty)\")")) << outputs.back().second.out;
+
+  // A Learned rule whose folder cannot be used is explained by why.
+  fs::rename(docs(), sandbox.root() / "Docs moved");
+  std::ofstream(docs()) << "a file, not a folder";
+  touch(downloads() / ("d." + extension));
+  outputs.emplace_back("why, folder unusable", sandbox.run({"why", (downloads() / ("d." + extension)).string()}));
+  EXPECT_TRUE(contains(outputs.back().second.out, "Learned rule 1 (.x\\ty -> ~/Docs) cannot use its folder"))
+      << outputs.back().second.out;
+
+  for (const auto& [command, result] : outputs) {
+    EXPECT_FALSE(raw_tab(result)) << command << ": " << result.out << result.err;
+    EXPECT_FALSE(twice(result)) << command << ": " << result.out << result.err;
+  }
+  // Undo of the fix Run that added it says it stays.
+  const auto undo = sandbox.run({"undo", "--run", "1"});
+  EXPECT_TRUE(contains(undo.out, "Learned rule 1 (.x\\ty -> ~/Docs) stays")) << undo.out << undo.err;
+  EXPECT_FALSE(raw_tab(undo)) << undo.out << undo.err;
+  EXPECT_FALSE(twice(undo)) << undo.out << undo.err;
+}
