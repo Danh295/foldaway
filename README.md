@@ -13,6 +13,7 @@ that moves files leaves a **Receipt**, `undo` puts a Run's files back, and `fix`
 - [Commands](#commands)
 - [Run it on a timer](#run-it-on-a-timer)
 - [The Downloads permission](#the-downloads-permission)
+- [Files](#files)
 - [Build from source](#build-from-source)
 - [License](#license)
 
@@ -25,7 +26,8 @@ that moves files leaves a **Receipt**, `undo` puts a Run's files back, and `fix`
 - **Same disk only.** A move that would cross to another disk is skipped and the reason is shown. It never copies and
   deletes.
 - **Skips unfinished downloads.** Names ending in `.crdownload`, `.download`, `.part`, `.partial` or `.tmp` are left
-  alone, and so is a file whose size or modified time changes while it is being checked.
+  alone (including Safari's `.download` folder), and so is a file whose size or modified time changes while it is
+  being checked.
 - **Says "needs review" instead of guessing.** If foldaway stopped mid-move and cannot tell what happened, it leaves
   the file alone and lists the move in `foldaway status` until you look.
 - **Only files directly inside a Source folder** are considered. Folders, links and apps are left alone.
@@ -130,21 +132,21 @@ Source folder: /Users/you/Downloads
 The examples below were made in a test folder with the rules file above, changed to `idle_hours = 0` so that freshly
 made files move at once.
 
-| Command                      | What it does                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------------- |
-| `foldaway start`             | First-time setup (above).                                                    |
-| `foldaway run`               | Tidy now. Never asks a question.                                             |
-| `foldaway run --dry-run`     | Show what would happen. Changes nothing and records nothing.                 |
-| `foldaway run --backlog`     | Ask the Backlog question again.                                              |
-| `foldaway log [--full]`      | List Receipts, newest first.                                                 |
-| `foldaway undo [--run N]`    | Put back the files of the last Run that moved files, or of Run N.            |
-| `foldaway fix <file>`        | Move one file where it should have gone, and maybe learn from it.            |
-| `foldaway why <file>`        | Which Rule moved a file, or why it was left alone.                           |
-| `foldaway status`            | The timer, the last Run, the last error, and moves that need review.         |
-| `foldaway unsorted`          | List files no Rule matches.                                                  |
-| `foldaway rules check`       | Check the rules file.                                                        |
-| `foldaway rules learned`     | List Learned rules; `rules learned off <id>` / `on <id>` switches one.       |
-| `foldaway review resolve <id>` | Mark a needs-review move resolved. Touches no file.                        |
+| Command                        | What it does                                                           |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| `foldaway start`               | First-time setup (above).                                              |
+| `foldaway run`                 | Tidy now. Never asks a question.                                       |
+| `foldaway run --dry-run`       | Show what would happen. Changes nothing and records nothing.           |
+| `foldaway run --backlog`       | Ask the Backlog question again.                                        |
+| `foldaway log [--full]`        | List Receipts, newest first.                                           |
+| `foldaway undo [--run N]`      | Put back the files of the last Run that moved files, or of Run N.      |
+| `foldaway fix <file>`          | Move one file where it should have gone, and maybe learn from it.      |
+| `foldaway why <file>`          | Which Rule moved a file, or why it was left alone.                     |
+| `foldaway status`              | The timer, the last Run, the last error, and moves that need review.   |
+| `foldaway unsorted`            | List files no Rule matches.                                            |
+| `foldaway rules check`         | Check the rules file.                                                  |
+| `foldaway rules learned`       | List Learned rules; `rules learned off <id>` / `on <id>` switches one. |
+| `foldaway review resolve <id>` | Mark a needs-review move resolved. Touches no file.                    |
 
 ### `run` and `run --dry-run`
 
@@ -275,8 +277,8 @@ Needs review: none
 ```
 
 With the timer running, the first line reads `Timer: loaded (the Homebrew service sh.brew.foldaway runs foldaway every
-30 minutes)`. If a move needs review, it is listed here with its number; once you have looked,
-`foldaway review resolve <id>` closes it without touching any file.
+30 minutes)`. If a move needs review, `status` (and the Receipt in `log`) lists it with the exact
+`foldaway review resolve <id>` command; once you have looked, that command closes it without touching any file.
 
 ## Run it on a timer
 
