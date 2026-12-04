@@ -47,6 +47,25 @@ bool same_file(const std::optional<FileState>& a, const FileState& b) {
   return a && a->disk == b.disk && a->inode == b.inode;
 }
 
+// The file's name as the disk keeps it. A Mac disk that ignores letter case (and how an accent is written) opens
+// "Report.pdf" for "REPORT.PDF", so the name typed may differ from the file's own; fix uses the disk's name for the
+// file's new name, its record and every message. The name typed if no entry in the folder is this file by another
+// spelling.
+std::string name_on_disk(const Filesystem& filesystem, const std::filesystem::path& path, const FileState& state) {
+  const std::string typed = path.filename().string();
+  const FolderListing listing = filesystem.list_folder(path.parent_path());
+  for (const FolderEntry& entry : listing.entries) {
+    if (entry.name == typed) return typed;
+  }
+  const std::string key = fold_name(typed);
+  for (const FolderEntry& entry : listing.entries) {
+    if (fold_name(entry.name) == key && same_file(filesystem.file_state(path.parent_path() / entry.name), state)) {
+      return entry.name;
+    }
+  }
+  return typed;
+}
+
 Found classify(const Filesystem& filesystem, Database* database, const RulesFile& rules,
                const std::filesystem::path& path, const FileState& state) {
   if (database) {
@@ -147,16 +166,17 @@ bool refuse_if_held(const Filesystem& filesystem, Database* database, const File
 int fix_command(const std::filesystem::path& home, const RulesFile& rules, const std::string& file, std::istream& in,
                 std::ostream& out, std::ostream& err) {
   std::error_code error;
-  const std::filesystem::path path = std::filesystem::absolute(file, error).lexically_normal();
-  const std::string name = path.filename().string();
+  const std::filesystem::path as_typed = std::filesystem::absolute(file, error).lexically_normal();
   const std::unique_ptr<Filesystem> disk = command_filesystem();
   Filesystem& filesystem = *disk;
   SystemClock clock;
-  const std::optional<FileState> state = filesystem.file_state(path);
-  if (error || name.empty() || !state) {
-    err << "There is no file at " << display_path(path, home) << ". \"foldaway fix\" takes one file.\n";
+  const std::optional<FileState> state = filesystem.file_state(as_typed);
+  if (error || as_typed.filename().empty() || !state) {
+    err << "There is no file at " << display_path(as_typed, home) << ". \"foldaway fix\" takes one file.\n";
     return 1;
   }
+  const std::filesystem::path path = as_typed.parent_path() / name_on_disk(filesystem, as_typed, *state);
+  const std::string name = path.filename().string();
 
   // First look, before any question: recovery settles any Run that stopped part way (it may have moved this very
   // file), then the file is placed. The Lock is let go while the user answers, so a timer Run is not turned away

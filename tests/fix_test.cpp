@@ -33,6 +33,13 @@ std::string read(const fs::path& p) {
   return text.str();
 }
 
+// The names inside a folder exactly as the disk keeps them (fs::exists ignores letter case on a Mac disk).
+std::vector<std::string> names_in(const fs::path& folder) {
+  std::vector<std::string> names;
+  for (const auto& entry : fs::directory_iterator(folder)) names.push_back(entry.path().filename().string());
+  return names;
+}
+
 const char* kPdfRules = R"(
 [[rule]]
 name = "PDFs"
@@ -449,4 +456,39 @@ TEST_F(FixTest, ANewLearnedRuleForAnExtensionTurnsOffTheOlderOne) {
   EXPECT_EQ(learned[0].at("enabled"), "0");
   EXPECT_EQ(learned[1].at("enabled"), "1");
   EXPECT_TRUE(contains(fix.out, "Learned rule 1")) << "says it turned the older one off: " << fix.out;
+}
+
+
+TEST_F(FixTest, TheMovedFileKeepsItsNameAsOnDiskNotTheLetterCaseTheUserTyped) {
+  touch(downloads() / "Report.xyz", "mine");
+  if (!fs::exists(downloads() / "REPORT.XYZ")) GTEST_SKIP() << "this disk tells letter case apart";
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "REPORT.XYZ").string()}, "~/Docs\nn\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(names_in(docs()), std::vector<std::string>{"Report.xyz"});
+  EXPECT_TRUE(contains(fix.out, "Report.xyz is in the Source folder")) << fix.out;
+  EXPECT_TRUE(contains(fix.out, "Moved ~/Downloads/Report.xyz -> ~/Docs/Report.xyz")) << fix.out;
+  EXPECT_FALSE(contains(fix.out, "REPORT")) << fix.out;
+  const auto moves = rows("SELECT * FROM moves");
+  ASSERT_EQ(moves.size(), 1u);
+  EXPECT_EQ(moves[0].at("original_path"), (downloads() / "Report.xyz").string());
+  EXPECT_EQ(moves[0].at("destination_path"), (docs() / "Report.xyz").string());
+}
+
+TEST_F(FixTest, AFileFoldawayMovedTypedInOtherLetterCaseKeepsItsNameAsOnDisk) {
+  touch(downloads() / "Report.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  if (!fs::exists(pdfs() / "report.PDF")) GTEST_SKIP() << "this disk tells letter case apart";
+
+  const auto fix = sandbox.run_with_answers({"fix", (pdfs() / "report.PDF").string()}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(names_in(docs()), std::vector<std::string>{"Report.pdf"});
+  EXPECT_TRUE(contains(fix.out, "Report.pdf was moved by Run 1")) << fix.out;
+  EXPECT_TRUE(contains(fix.out, "Moved ~/Sorted/PDFs/Report.pdf -> ~/Docs/Report.pdf")) << fix.out;
+  const auto moves = rows("SELECT * FROM moves WHERE run_id = 2");
+  ASSERT_EQ(moves.size(), 1u);
+  EXPECT_EQ(moves[0].at("original_path"), (pdfs() / "Report.pdf").string());
+  EXPECT_EQ(moves[0].at("destination_path"), (docs() / "Report.pdf").string());
 }
