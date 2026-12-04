@@ -149,6 +149,8 @@ Running Sandbox::start_process(const std::vector<std::string>& args, bool answer
   // The stand-in for launchctl, so the real service on this machine never changes what a test sees.
   // Kept outside the root, so tests that compare the home folder's contents never see it.
   const fs::path launchctl = tools_ / "fake-launchctl";
+  std::error_code no_earlier_arguments;  // launchctl_arguments() then reports only this run's
+  fs::remove(tools_ / "launchctl-arguments", no_earlier_arguments);
   if (service_exit_) {
     std::ofstream(launchctl, std::ios::binary | std::ios::trunc)
         << "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" << (tools_ / "launchctl-arguments").string() << "'\nexit "

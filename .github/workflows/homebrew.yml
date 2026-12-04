@@ -81,6 +81,7 @@ jobs:
           plist="$RUNNER_TEMP/foldaway-service.plist"
           brew ruby -e "puts Formula['$formula'].service.to_plist" > "$plist"
           plutil -lint "$plist"
+          cmp "$installed" "$plist" || { echo "::error::the plist install wrote differs from what brew services loads"; exit 1; }
           cat "$plist"
           plutil -extract Label raw "$plist" | grep -qx sh.brew.foldaway
           plutil -extract StartInterval raw "$plist" | grep -qx 1800
