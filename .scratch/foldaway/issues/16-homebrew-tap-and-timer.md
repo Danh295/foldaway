@@ -25,6 +25,8 @@ What is in main:
 - `status` with a denied permission under a loaded service: tested through a new test-build hook, `FOLDAWAY_TEST_DENY_FOLDER` (the folder answers EPERM); the real grant change is the wizard's stage 8.
 - No rules file: user decision (it contradicted ticket 12's decision): split the cases. A timer run with no rules file **and** no data folder (start never ran) makes nothing on disk and exits 0; once the data folder exists, a missing or broken rules file is saved as the last error, as ticket 12 decided. Plain `run` unchanged. `status` works out a missing rules file from the disk each time and says it once.
 
+Orchestrator check: a Release build has 0 `FOLDAWAY_TEST` strings and fetches no GoogleTest; a plain (unsanitized, unoptimised) configure still fetches GoogleTest and builds the tests.
+
 Other user decisions: keep the service log for v0.1; no minimum macOS version until something fails.
 
 Left for the user: push main so the Homebrew CI job runs (fix anything `brew audit --strict` reports); make `Danh295/foldaway` public (Homebrew can't download a private repo's tarball); tag v0.1.0 and create the tap repo per RELEASING.md; run the wizard on a second Mac (install, `brew services start`/`stop`, a file sorted by the timer, `tccutil reset SystemPolicyDownloadsFolder` and `status`, System Settings, upgrade keeps the grant, uninstall) and paste the results here.
