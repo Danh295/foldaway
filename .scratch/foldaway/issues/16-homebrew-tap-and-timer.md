@@ -8,7 +8,7 @@
 
 - [ ] A tap repository holds a formula that builds a tagged release from source with pinned dependencies and installs `foldaway`.
 - [ ] The service block runs `foldaway run --scheduled` every 30 minutes through the `opt/` path, so an upgrade keeps the same path; `brew services start` and `stop` work.
-- [ ] `brew audit` and `brew test` pass on a clean machine or CI runner.
+- [x] `brew audit` and `brew test` pass on a clean machine or CI runner.
 - [ ] Done by hand once on a Mac that is not the development machine and recorded here: install, start, a file sorted by the timer, stop, uninstall, plus the permission checks: whether a first run from a terminal restores a missing grant, what System Settings shows for the binary, and whether a real Homebrew upgrade keeps the grant.
 - [ ] `status` shows a denied permission under the real service and the message works.
 - [ ] From the ticket 09 review (user decided): the denied-permission hand check with a reset grant (`tccutil reset SystemPolicyDownloadsFolder`, done by the user, not by an agent) is done here on the real `brew services` install, and `status` shows the error.
@@ -32,3 +32,5 @@ Other user decisions: keep the service log for v0.1; no minimum macOS version un
 Left for the user: push main so the Homebrew CI job runs (fix anything `brew audit --strict` reports); make `Danh295/foldaway` public (Homebrew can't download a private repo's tarball); tag v0.1.0 and create the tap repo per RELEASING.md; run the wizard on a second Mac (install, `brew services start`/`stop`, a file sorted by the timer, `tccutil reset SystemPolicyDownloadsFolder` and `status`, System Settings, upgrade keeps the grant, uninstall) and paste the results here.
 
 First CI run after the push (2026-12-03): `ci` green; the Homebrew job installed from source offline and passed `brew test` and `brew audit --strict`, but its plist check failed: Homebrew 6.0.22 renamed the launchd label and plist from `homebrew.mxcl.<name>` to `sh.brew.<name>`, which also meant `foldaway status` was asking launchd about the wrong label. User decision: pin `sh.brew.foldaway` in the formula (`name macos:`, honoured since Homebrew 4.0.19); `kServiceLabel`, the wizard and RELEASING.md use it; CI now builds the plist `brew services` would load, checks Label, interval and arguments, and compares it byte for byte with the file install wrote. 418/418 tests pass on a clean build. No one has the old label yet (v0.1 not released), so no upgrade note is needed.
+
+Homebrew CI job green on run 47257479038 (install from source offline, `brew test`, `brew audit --strict`, service plist checks); `ci` green on run 47257479013.
