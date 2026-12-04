@@ -59,7 +59,7 @@ class Foldaway < Formula
   # permission tied to the path survive `brew upgrade`). A scheduled run never asks a question; it prints only when
   # something went wrong, and `foldaway status` shows the last error, so the log is for a person debugging.
   # The launchd label is pinned to Homebrew's current default, because `foldaway status` asks launchd for it by name
-  # (kServiceLabel in src/service_check.hpp); an older Homebrew would otherwise call it homebrew.mxcl.foldaway.
+  # (kServiceLabel in src/service_check.hpp); Homebrew before 6.0.22 would otherwise use its older default name.
   service do
     name macos: "sh.brew.foldaway"
     run [opt_bin/"foldaway", "run", "--scheduled"]
