@@ -7,7 +7,9 @@
 // - Test hooks (read only in FOLDAWAY_TEST_HOOKS builds): the harness sets FOLDAWAY_TEST_SETTLE_SECONDS=0 so the
 //   readiness check's 3-second wait is skipped; set_settle_seconds() restores a real wait for one test.
 // - Crash points: stop_before_rename(), stop_after_rename() and alter_before_rename() steer the fault-injecting
-//   Filesystem (`src/fault_filesystem.hpp`) that `run`, `undo` and `fix` use; clear_faults() turns them off.
+//   Filesystem (`src/fault_filesystem.hpp`) that `run`, `undo` and `fix` use; deny_folder_access() makes it answer
+//   EPERM for one folder, as macOS does for a reset privacy grant (chmod cannot make EPERM); clear_faults() turns
+//   them all off.
 // - Prompts: run() gives the program /dev/null as standard input (not a terminal), so a command that asks (`start`,
 //   `run --backlog`, `fix`) refuses instead of waiting and no test hangs. run_with_answers() pipes answer lines in
 //   and sets FOLDAWAY_TEST_ASSUME_TERMINAL=1, so `input_is_terminal()` (`src/prompt.hpp`) treats the pipe as a terminal.
@@ -125,6 +127,11 @@ class Sandbox {
   void stop_before_rename(int n) { faults_["FOLDAWAY_TEST_STOP_BEFORE_RENAME"] = std::to_string(n); }
   void stop_after_rename(int n) { faults_["FOLDAWAY_TEST_STOP_AFTER_RENAME"] = std::to_string(n); }
   void alter_before_rename(int n) { faults_["FOLDAWAY_TEST_ALTER_BEFORE_RENAME"] = std::to_string(n); }
+  // Listing this exact folder fails with EPERM, as macOS answers for a folder whose privacy grant (such as Downloads)
+  // was reset or denied, which chmod cannot make (ticket 16).
+  void deny_folder_access(const std::filesystem::path& folder) {
+    faults_["FOLDAWAY_TEST_DENY_FOLDER"] = folder.string();
+  }
   void clear_faults() { faults_.clear(); }
 
   // What `status` learns about the background service (ticket 12). The program runs a stand-in for launchctl

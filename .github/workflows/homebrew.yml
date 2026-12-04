@@ -1,0 +1,79 @@
+name: homebrew
+
+# Builds, tests and audits packaging/homebrew/foldaway.rb the way `brew install` would, from this commit's source,
+# on a throwaway runner. The formula's url points at a tagged release that may not exist yet, so the job swaps in a
+# tarball of this commit (made like GitHub's tag tarball) and its sha256. Nothing is published or pushed.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packaging/homebrew/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "src/**"
+      - ".github/workflows/homebrew.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packaging/homebrew/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "src/**"
+      - ".github/workflows/homebrew.yml"
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ENV_HINTS: "1"
+
+jobs:
+  formula:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - name: Formula resources match the pins in cmake/Dependencies.cmake
+        run: |
+          for pin in cbd58a3696887b34c70949aef21a71735a0c2ad5 30172438cee64926dc41fdd9c11fb3ba5b2ba9de \
+                     sqlite-amalgamation-3540100.zip \
+                     0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9; do
+            grep -qF "$pin" cmake/Dependencies.cmake || { echo "::error::$pin is not in Dependencies.cmake"; exit 1; }
+            grep -qF "$pin" packaging/homebrew/foldaway.rb || { echo "::error::$pin is not in the formula"; exit 1; }
+          done
+
+      - name: Put the formula in a throwaway tap, pointed at this commit
+        run: |
+          formula=packaging/homebrew/foldaway.rb
+          # Only the release's own url and sha256 sit at two spaces' indent; the resources' are at four.
+          # The tarball keeps the name the formula's url ends in (v0.1.0.tar.gz), so Homebrew reads the same version.
+          release=https://github.com/Danh295/foldaway/archive/refs/tags
+          name=$(sed -nE "s|^  url \"$release/(v[^\"]+)\"$|\\1|p" "$formula")
+          test -n "$name" || { echo "::error::cannot find the release url in $formula"; exit 1; }
+          version=${name%.tar.gz}
+          git archive --format=tar.gz --prefix="foldaway-${version#v}/" -o "$RUNNER_TEMP/$name" HEAD
+          sha=$(shasum -a 256 "$RUNNER_TEMP/$name" | cut -d' ' -f1)
+          brew tap-new --no-git local/foldaway-ci
+          tap="$(brew --repository)/Library/Taps/local/homebrew-foldaway-ci"
+          sed -E -e "s|^  url \"$release/$name\"$|  url \"file://$RUNNER_TEMP/$name\"|" \
+                 -e "s|^  sha256 \"[0-9a-f]{64}\"$|  sha256 \"$sha\"|" \
+                 "$formula" > "$tap/Formula/foldaway.rb"
+          grep -qF "file://$RUNNER_TEMP/$name" "$tap/Formula/foldaway.rb"
+          grep -qF "sha256 \"$sha\"" "$tap/Formula/foldaway.rb"
+
+      - name: brew install (from source, no network during the build)
+        run: brew install --build-from-source --verbose local/foldaway-ci/foldaway
+
+      - name: brew test
+        run: brew test --verbose local/foldaway-ci/foldaway
+
+      - name: brew audit
+        run: brew audit --strict --formula local/foldaway-ci/foldaway
+
+      - name: The service runs the opt/ path every 30 minutes
+        run: |
+          plist="$(brew --prefix)/opt/foldaway/homebrew.mxcl.foldaway.plist"
+          cat "$plist"
+          plutil -extract StartInterval raw "$plist" | grep -qx 1800
+          plutil -extract ProgramArguments.0 raw "$plist" | grep -qx "$(brew --prefix)/opt/foldaway/bin/foldaway"
+          plutil -extract ProgramArguments.1 raw "$plist" | grep -qx run
+          plutil -extract ProgramArguments.2 raw "$plist" | grep -qx -- --scheduled

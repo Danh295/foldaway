@@ -13,6 +13,7 @@ namespace foldaway {
 //   FOLDAWAY_TEST_STOP_AFTER_RENAME=N    the program is killed just after the Nth rename attempt
 //   FOLDAWAY_TEST_ALTER_BEFORE_RENAME=N  "!" is appended to the file just before the Nth rename attempt (before a
 //                                        stop at the same attempt)
+//   FOLDAWAY_TEST_DENY_FOLDER=PATH       listing exactly this folder fails with EPERM, as for a missing macOS grant
 // A shipped build never reads these variables.
 std::unique_ptr<Filesystem> command_filesystem();
 
