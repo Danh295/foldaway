@@ -1,5 +1,6 @@
 #include "status_command.hpp"
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <ostream>
@@ -43,6 +44,16 @@ void print_service(std::ostream& out) {
           << " is loaded (\"brew services list\" may say).\n";
       break;
   }
+}
+
+// Worked out from the disk each time, not from the record: before setup a timer Run saves nothing, so this is the
+// only place the reason nothing happens can show.
+void print_rules_file(const std::filesystem::path& home, std::ostream& out) {
+  const std::filesystem::path path = rules_file_path(home);
+  std::error_code error;
+  if (std::filesystem::symlink_status(path, error).type() != std::filesystem::file_type::not_found) return;
+  out << "Rules: no rules file yet at " << display_path(path, home)
+      << ", so nothing is tidied. Run \"foldaway start\" to set up.\n";
 }
 
 void print_last_run(const Database::StatusRecord& status, const std::filesystem::path& home, std::ostream& out) {
@@ -108,6 +119,7 @@ int status_command(const std::filesystem::path& home, std::ostream& out, std::os
     return 1;
   }
   print_service(out);
+  print_rules_file(home, out);
   print_last_run(status, home, out);
   print_last_error(status, out);
   print_needs_review(status, home, out);

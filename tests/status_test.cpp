@@ -268,13 +268,42 @@ TEST(Status, AScheduledRunWithABrokenRulesFileSavesWhyAsTheLastError) {
   EXPECT_TRUE(contains(result.out, "problem found")) << result.out;
 }
 
-TEST(Status, AScheduledRunWithNoRulesFileSavesWhyAsTheLastError) {
+// Ticket 16 (user decision): after setup, the timer's run saves a missing rules file as the last error.
+TEST(Status, AScheduledRunWhoseRulesFileWentMissingAfterSetupSavesWhyAsTheLastError) {
   harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // makes the database
+  fs::remove(sandbox.rules_path());
 
-  sandbox.run({"run", "--scheduled"});
+  ASSERT_EQ(sandbox.run({"run", "--scheduled"}).exit_status, 0);
   const auto result = sandbox.run({"status"});
 
-  EXPECT_TRUE(contains(result.out, "No rules file yet at ")) << result.out;
+  EXPECT_TRUE(contains(result.out, "Last error, ")) << result.out;
+  EXPECT_TRUE(contains(result.out, "  No rules file yet at ")) << result.out;
+}
+
+// Ticket 16 (user decision): before setup the timer's run records nothing, so `status` works out from the disk that
+// there is no rules file, and makes nothing either.
+TEST(Status, BeforeSetupSaysThereIsNoRulesFileWithoutARecord) {
+  harness::Sandbox sandbox;
+  ASSERT_EQ(sandbox.run({"run", "--scheduled"}).exit_status, 0);
+
+  const auto result = sandbox.run({"status"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_TRUE(contains(result.out, "Rules: no rules file yet at ~/.config/foldaway/rules.toml")) << result.out;
+  EXPECT_TRUE(contains(result.out, "foldaway start")) << result.out;
+  EXPECT_TRUE(contains(result.out, "Last error: none")) << result.out;
+  EXPECT_FALSE(fs::exists(sandbox.data_folder()));
+}
+
+TEST(Status, SaysNothingAboutTheRulesFileWhenThereIsOne) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+
+  const auto result = sandbox.run({"status"});
+
+  EXPECT_FALSE(contains(result.out, "Rules:")) << result.out;
 }
 
 TEST(Status, AManualRunWithNoRulesFileStillMakesNothing) {

@@ -10,6 +10,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <string>
 
 #include "database.hpp"
@@ -431,13 +432,52 @@ TEST(Scheduled, AScheduledRunWithABrokenRulesFileSavesItAsTheLastErrorAndExitsZe
   EXPECT_NE(sandbox.run({"run"}).exit_status, 0);
 }
 
-TEST(Scheduled, AScheduledRunWithNoRulesFileSavesItAsTheLastErrorAndExitsZero) {
+// Ticket 16 (user decision): once foldaway has a data folder, a rules file that has gone missing is saved as the last
+// error, as ticket 12 decided for a broken one.
+TEST(Scheduled, AScheduledRunWhoseRulesFileWentMissingAfterSetupSavesItAsTheLastErrorAndExitsZero) {
   harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);  // makes the data folder and the database
+  fs::remove(sandbox.rules_path());
 
   auto result = sandbox.run({"run", "--scheduled"});
 
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
+}
+
+// Every path under a folder, with its kind, so a test can tell that nothing at all was made or changed under it.
+std::set<std::string> everything_under(const fs::path& folder) {
+  std::set<std::string> found;
+  for (const auto& entry : fs::recursive_directory_iterator(folder)) {
+    found.insert(entry.path().string() + (entry.is_directory() ? "/" : ""));
+  }
+  return found;
+}
+
+// Ticket 16 (from the ticket 08 review, user decision): before setup ever ran there is nothing to record into, so a
+// timer started before `foldaway start` makes nothing at all (no data folder, lock file or database). `status`
+// still says why nothing happens, from the disk.
+TEST(Scheduled, AScheduledRunBeforeSetupWithNoRulesFileMakesNothingAndExitsZero) {
+  harness::Sandbox sandbox;
+  const std::set<std::string> before = everything_under(sandbox.root());
+
+  auto result = sandbox.run({"run", "--scheduled"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_EQ(everything_under(sandbox.root()), before);
+  EXPECT_FALSE(fs::exists(sandbox.data_folder()));
+}
+
+TEST(Scheduled, AManualRunBeforeSetupWithNoRulesFileStillRefusesAndMakesNothing) {
+  harness::Sandbox sandbox;
+  const std::set<std::string> before = everything_under(sandbox.root());
+
+  auto result = sandbox.run({"run"});
+
+  EXPECT_NE(result.exit_status, 0);
+  EXPECT_TRUE(contains(result.err, "No rules file yet at ")) << result.err;
+  EXPECT_EQ(everything_under(sandbox.root()), before);
 }
 
 TEST(RunSafety, ASourceFolderThatCanBeListedButNotSearchedIsUnreadableNotFullOfBrokenFiles) {
