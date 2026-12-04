@@ -10,7 +10,7 @@
 - [x] Moves are grouped so 200 files stay short, with "+N more"; `--full` lists everything.
 - [x] After a Run that moved files, a best-effort count-only notification is shown; `log` is the source of truth and nothing depends on the banner being seen.
 - [x] The Receipt names the rule behind each group and prints the exact `undo` command.
-- [ ] Tests check Receipt wording and grouping at 8 and 200 files; the banner is checked by hand once and recorded.
+- [x] Tests check Receipt wording and grouping at 8 and 200 files; the banner is checked by hand once and recorded.
 
 ## Outcome (2026-12-01)
 
