@@ -35,7 +35,7 @@ that moves files leaves a **Receipt**, `undo` puts a Run's files back, and `fix`
 <!-- TODO(homebrew): install lines go here once the tap is published -->
 
 Installing with Homebrew is coming with v0.1.0. Until then, [build from source](#build-from-source) and put
-`build/foldaway` somewhere on your `PATH`.
+`build-release/foldaway` somewhere on your `PATH`.
 
 ## First-time setup: `foldaway start`
 
@@ -85,6 +85,11 @@ extensions = ["pdf"]
 name = "PDFs"
 destination = "~/Downloads/PDFs"
 extensions = ["pdf"]
+
+[[rule]]
+name = "Images"
+destination = "~/Downloads/Images"
+extensions = ["jpg", "jpeg", "png", "gif", "heic", "webp"]
 ```
 
 | Field            | Meaning                                                                        |
@@ -113,6 +118,9 @@ Source folder: /Users/you/Downloads
 ```
 
 ## Commands
+
+The examples below were made in a test folder with the rules file above, changed to `idle_hours = 0` so that freshly
+made files move at once.
 
 | Command                      | What it does                                                                 |
 | ---------------------------- | ---------------------------------------------------------------------------- |
@@ -147,7 +155,7 @@ Source folder ~/Downloads
 3 files would move; 3 items left alone.
 ```
 
-`foldaway run` plans again from scratch and prints the same list, then where to find the Receipt:
+`foldaway run` looks at the folder again rather than reusing the dry run, prints the same kind of list, then where to find the Receipt:
 
 ```
 $ foldaway run
@@ -166,7 +174,7 @@ big Run stays short; `log --full` lists every file with its old and new path.
 
 ```
 $ foldaway log
-Run 1, sort, 2026-12-03 22:58: moved 3 files, left 3 items alone
+Run 1, sort, 2026-12-03 23:03: moved 3 files, left 3 items alone
   Rule "PDFs", 1 file to ~/Downloads/PDFs:
     lecture-notes.pdf
   Rule "Invoices", 1 file to ~/Documents/Invoices:
@@ -187,13 +195,15 @@ After a Run that moved files, foldaway also tries to show a macOS notification w
 
 `undo` puts back the files of the most recent Run that moved files; `undo --run N` picks one. The undo is recorded as a
 Run of its own. A file that changed since it was moved, or whose old name is now taken, is left where it is and
-reported; the rest still go back. Running `undo` again reaches the Run before.
+reported; the rest still go back. Running `undo` again reaches the Run before. Right after Run 1 above:
 
 ```
 $ foldaway undo
-  ~/Documents/Notes/todo.txt -> ~/Downloads/todo.txt
-Put back 1 file from Run 4.
-Recorded as Run 5: "foldaway log" shows it.
+  ~/Downloads/PDFs/lecture-notes.pdf -> ~/Downloads/lecture-notes.pdf
+  ~/Documents/Invoices/march-invoice.pdf -> ~/Downloads/march-invoice.pdf
+  ~/Downloads/Images/photo.png -> ~/Downloads/photo.png
+Put back 3 files from Run 1.
+Recorded as Run 2: "foldaway log" shows it.
 ```
 
 ### `fix` and Learned rules
@@ -210,7 +220,7 @@ Where should it go? Type a folder starting with / or ~/ (nothing cancels): ~/Doc
 From now on, move .txt files to ~/Documents/Notes? [y/N] y
 Moved ~/Downloads/todo.txt -> ~/Documents/Notes/todo.txt
 Added Learned rule 1 (.txt -> ~/Documents/Notes): from now on, idle .txt files that no Rule in your rules file matches go there. "foldaway rules learned" lists Learned rules.
-Receipt saved: "foldaway log" shows it; "foldaway undo --run 4" puts it back where foldaway first found it.
+Receipt saved: "foldaway log" shows it; "foldaway undo --run 2" puts it back where foldaway first found it.
 ```
 
 If your rules file already covers the extension, `fix` moves the file and tells you to edit the rules file instead:
@@ -224,7 +234,7 @@ Learned rules live in foldaway's database, never in your rules file. They come a
 
 ```
 $ foldaway rules learned
-1  on   .txt -> ~/Documents/Notes  (added by Run 4)
+1  on   .txt -> ~/Documents/Notes  (added by Run 2)
 Learned rules come after the Rules in your rules file and use its top-level idle_hours. Turn one off with "foldaway rules learned off <id>".
 $ foldaway rules learned off 1
 Learned rule 1 (.txt -> ~/Documents/Notes) is now off.
@@ -240,7 +250,7 @@ nothing.
 ```
 $ foldaway why lecture-notes.pdf
 Moved by foldaway:
-  Run 1, 2026-12-03 22:58: ~/Downloads/lecture-notes.pdf -> ~/Downloads/PDFs/lecture-notes.pdf (Rule "PDFs")
+  Run 1, 2026-12-03 23:03: ~/Downloads/lecture-notes.pdf -> ~/Downloads/PDFs/lecture-notes.pdf (Rule "PDFs")
 $ foldaway why todo.txt
 Now in Source folder ~/Downloads:
   todo.txt: left alone, no matching rule
@@ -251,7 +261,7 @@ Now in Source folder ~/Downloads:
 ```
 $ foldaway status
 Timer: not loaded, so nothing is tidied unless you run "foldaway run". Start it with "brew services start foldaway".
-Last Run: Run 6, undo, 2026-12-03 22:58, moved 2 files
+Last Run: Run 3, fix, 2026-12-03 23:03, moved 1 file
 Last error: none
 Needs review: none
 ```
@@ -270,8 +280,11 @@ brew services start foldaway   # start the timer
 brew services stop foldaway    # stop it
 ```
 
-A timer run prints nothing unless something went wrong, and `foldaway status` shows the last error either way. Its
-output goes to `$(brew --prefix)/var/log/foldaway.log`.
+If a timer run hits a problem, `foldaway status` shows it as the last error. Its output goes to
+`$(brew --prefix)/var/log/foldaway.log`.
+
+Built from source, there is no timer yet: `start` and `status` still mention `brew services`, but until Homebrew
+install arrives, run `foldaway run` yourself when you want to tidy.
 
 ## The Downloads permission
 
@@ -285,8 +298,8 @@ Last error, 2026-12-03 22:58:
   Source folder ~/Downloads cannot be read: Operation not permitted. macOS has not given foldaway access to it. Try running "foldaway run" once in a terminal, or grant access in System Settings > Privacy & Security
 ```
 
-To fix it, run `foldaway run` once in a terminal, or grant access in System Settings > Privacy & Security. The next Run
-that can read the folder clears the error.
+As `status` says, try running `foldaway run` once in a terminal, or grant access in System Settings > Privacy &
+Security. The next Run that can read the folder clears the error.
 
 ## Files
 
@@ -301,12 +314,12 @@ configure.
 ```
 git clone https://github.com/Danh295/foldaway.git
 cd foldaway
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j 8
-./build/foldaway --version
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j 8
+./build-release/foldaway --version
 ```
 
-To work on foldaway, build without optimisation and with sanitizers, then run the tests. The tests run the real
+To work on foldaway, build in a separate folder without optimisation and with sanitizers, then run the tests. The tests run the real
 `foldaway` binary in a throwaway home folder, so they never touch your files.
 
 ```
