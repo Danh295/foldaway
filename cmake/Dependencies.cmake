@@ -1,4 +1,7 @@
 # Every dependency is fetched at an exact, pinned revision. Update a pin on purpose, never by accident.
+# A build with no network (Homebrew's) passes FETCHCONTENT_SOURCE_DIR_<NAME> (CLI11, TOMLPLUSPLUS,
+# SQLITE_AMALGAMATION) pointing at the same sources unpacked beforehand; see packaging/homebrew/foldaway.rb. When you
+# change a pin here, change the matching resource there too (packaging/homebrew/RELEASING.md).
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
 
@@ -30,7 +33,12 @@ set(CLI11_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CLI11_PRECOMPILED OFF CACHE BOOL "" FORCE)
 set(CLI11_INSTALL OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(CLI11 tomlplusplus googletest sqlite_amalgamation)
+FetchContent_MakeAvailable(CLI11 tomlplusplus sqlite_amalgamation)
+# GoogleTest only where the tests are built (never in an optimised build such as Homebrew's), so a release build needs
+# nothing but the three above.
+if(FOLDAWAY_TEST_HOOKS AND NOT foldaway_optimised_build)
+  FetchContent_MakeAvailable(googletest)
+endif()
 
 # SQLite is compiled from the bundled source so every Mac and CI runner gets the same version and options.
 add_library(sqlite3 STATIC ${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c)
