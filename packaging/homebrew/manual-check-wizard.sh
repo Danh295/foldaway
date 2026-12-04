@@ -72,7 +72,7 @@ open_url() {
     elif command -v xdg-open    >/dev/null 2>&1; then xdg-open "$url"
     elif command -v open        >/dev/null 2>&1; then open "$url"
     else false; fi
-  } >/dev/null 2>&1 || warn "couldn't open a browser, so visit it manually: $url"
+  } >/dev/null 2>&1
 }
 
 # pause "msg" waits for the human to confirm they've done the manual part.
@@ -214,8 +214,8 @@ CHECK_FOLDER="$HOME/Downloads/foldaway-timer-check"
 RULES="$HOME/.config/foldaway/rules.toml"
 SETTINGS_URL="x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
 
-# shows "$ command", runs it, saves its output (both streams) to $RESULTS_DIR/NAME.txt and shows it. Returns the
-# command's own exit status, which is also saved as NAME_EXIT.
+# shows "$ command", runs it, saves its output (both streams) to $RESULTS_DIR/NAME.txt and shows it. Its exit status
+# is saved as NAME_EXIT and a failure is shown, but never stops the wizard: the report is still written.
 shows() {
   local name="$1"; shift
   local status=0
@@ -223,13 +223,37 @@ shows() {
   "$@" > "$RESULTS_DIR/$name.txt" 2>&1 || status=$?
   sed 's/^/    /' "$RESULTS_DIR/$name.txt"
   write_env "${name}_EXIT" "$status" > /dev/null
-  return "$status"
+  if (( status != 0 )); then warn "that exited with status $status"; fi
+  return 0
+}
+
+# The check Rule sits between these two lines of the rules file, so it is added once and removed by name.
+RULE_BEGIN="# foldaway hand check: begin (the wizard removes this Rule)"
+RULE_END="# foldaway hand check: end"
+
+add_check_rule() {
+  if grep -qxF "$RULE_BEGIN" "$RULES" 2>/dev/null; then return 0; fi
+  if [[ -s "$RULES" && "$(tail -c1 "$RULES")" != "" ]]; then printf '\n' >> "$RULES"; fi
+  printf '%s\n[[rule]]\nname = "Hand check"\n' "$RULE_BEGIN" >> "$RULES"
+  printf 'destination = "~/Downloads/foldaway-timer-check"\n' >> "$RULES"
+  printf 'name_glob = "foldaway-timer-check*"\nidle_hours = 0\n%s\n' "$RULE_END" >> "$RULES"
+}
+
+# Takes the check Rule out again, leaving the rest of the rules file as it is. Also run when the wizard exits for any
+# reason (Ctrl-C included), so the Rule never stays behind.
+remove_check_rule() {
+  if ! grep -qxF "$RULE_BEGIN" "$RULES" 2>/dev/null; then return 0; fi
+  local tmp; tmp=$(mktemp)
+  awk -v b="$RULE_BEGIN" -v e="$RULE_END" '$0 == b {skip = 1} !skip {print} $0 == e {skip = 0}' "$RULES" > "$tmp"
+  cat "$tmp" > "$RULES"
+  rm -f "$tmp"
+  note "Took the check Rule out of your rules file."
 }
 
 # Runs a command that may ask questions in the terminal (such as `foldaway start`), with no capture.
 interactive() {
   printf '  %s$ %s%s\n' "$DIM" "$*" "$RESET"
-  "$@" || warn "it exited with status $?"
+  "$@"
 }
 
 # Asks a question and keeps the answer: ask, then write_env.
@@ -296,6 +320,7 @@ run_wizard() {
 
 TOTAL_STAGES=12
 mkdir -p "$RESULTS_DIR"
+trap remove_check_rule EXIT
 # Answers from an earlier run, so the report still has the stages skipped this time. write_env single-quotes values.
 if [[ -f "$ENV_FILE" ]]; then
   # shellcheck disable=SC1090
@@ -319,7 +344,11 @@ answer RELEASE_TAG "Release tag the formula points at (e.g. v0.1.0):"
 # ── 2 ─────────────────────────────────────────────────────────────────────
 stage "This Mac"
 write_env MAC "macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)), $(uname -m)"
-write_env BREW_VERSION "$(brew --version 2>/dev/null | head -n1 | sed 's/^Homebrew //' || echo 'not installed')"
+if command -v brew > /dev/null 2>&1; then
+  write_env BREW_VERSION "$(brew --version | head -n1 | sed 's/^Homebrew //')"
+else
+  write_env BREW_VERSION "not installed"
+fi
 say "The ticket asks for a Mac that is not the development machine, with no earlier foldaway on it."
 if command -v foldaway > /dev/null 2>&1; then
   warn "foldaway is already on this Mac at $(command -v foldaway). Uninstall it first for a clean check."
@@ -329,7 +358,7 @@ answer IS_DEV_MAC "Is this the development machine? (yes/no):"
 # ── 3 ─────────────────────────────────────────────────────────────────────
 stage "Install from the tap"
 if now_or_later; then
-  shows install brew install "$TAP_FORMULA" || warn "brew install failed: the output is above"
+  shows install brew install "$TAP_FORMULA"
   write_env INSTALLED_VERSION "$(foldaway --version 2>&1 || echo 'did not run')"
   pause
 fi
@@ -337,8 +366,8 @@ fi
 # ── 4 ─────────────────────────────────────────────────────────────────────
 stage "brew test and brew audit on a clean Mac"
 if now_or_later; then
-  shows brew_test brew test "$TAP_FORMULA" || warn "brew test failed"
-  shows brew_audit brew audit --strict "$TAP_FORMULA" || warn "brew audit found problems"
+  shows brew_test brew test "$TAP_FORMULA"
+  shows brew_audit brew audit --strict "$TAP_FORMULA"
   pause
 fi
 
@@ -350,7 +379,7 @@ if now_or_later; then
   interactive foldaway start
   say "Starting the service runs foldaway once at once, then every 30 minutes."
   say "Watch the screen: macOS may ask whether \"foldaway\" may access files in your Downloads folder."
-  shows services_start brew services start foldaway || warn "brew services start failed"
+  shows services_start brew services start foldaway
   sleep 5
   shows services_list brew services list
   answer SERVICE_LISTED "What does 'brew services list' show for foldaway (status, user, file)?"
@@ -371,12 +400,12 @@ fi
 # ── 7 ─────────────────────────────────────────────────────────────────────
 stage "A file sorted by the timer"
 if now_or_later; then
-  say "A check Rule with no idle time is added to your rules file for this stage and taken out at the end:"
+  say "A check Rule with no idle time is added to your rules file for stages 7-10 and taken out at the end:"
   note "files named foldaway-timer-check* go to ~/Downloads/foldaway-timer-check/ as soon as they are seen."
-  cp "$RULES" "$RESULTS_DIR/rules.toml.before"
-  printf '\n[[rule]]\nname = "Hand check"\ndestination = "~/Downloads/foldaway-timer-check"\n' >> "$RULES"
-  printf 'name_glob = "foldaway-timer-check*"\nidle_hours = 0\n' >> "$RULES"
-  shows rules_check foldaway rules check || warn "the rules file did not check out"
+  # `rules check` makes the default rules file if setup (stage 5) was skipped.
+  if [[ ! -f "$RULES" ]]; then shows rules_create foldaway rules check; fi
+  add_check_rule
+  shows rules_check foldaway rules check
   printf 'made by the foldaway hand check\n' > "$CHECK_FILE"
   say "Made $CHECK_FILE. Waiting for the timer's next run (at most 31 minutes; nothing to do meanwhile)."
   if minutes=$(wait_for_move 31); then
@@ -403,9 +432,9 @@ if now_or_later; then
   warn "tccutil reset SystemPolicyDownloadsFolder resets Downloads access for EVERY app on this Mac;"
   warn "each one asks again the next time it opens your Downloads folder."
   if confirm "Reset the Downloads grant now?"; then
-    shows tcc_reset tccutil reset SystemPolicyDownloadsFolder || warn "tccutil failed"
+    shows tcc_reset tccutil reset SystemPolicyDownloadsFolder
     printf 'made by the foldaway hand check\n' > "$CHECK_FILE"
-    shows kickstart_denied launchctl kickstart -k "$SERVICE" || warn "launchctl kickstart failed"
+    shows kickstart_denied launchctl kickstart -k "$SERVICE"
     sleep 10
     answer RESET_PROMPT "Did a Downloads prompt appear this time? (words and choice, or 'none'):"
     shows status_denied foldaway status
@@ -421,7 +450,7 @@ if now_or_later; then
   interactive foldaway run
   say "Now a fresh check file, and the service runs again (the terminal run may have sorted the last one):"
   printf 'made by the foldaway hand check\n' > "$CHECK_FILE"
-  shows kickstart_after_terminal launchctl kickstart -k "$SERVICE" || warn "launchctl kickstart failed"
+  shows kickstart_after_terminal launchctl kickstart -k "$SERVICE"
   sleep 10
   shows status_after_terminal foldaway status
   answer TERMINAL_RESTORES "Is the last error gone and the check file sorted by the service? (yes/no + notes):"
@@ -430,7 +459,7 @@ if now_or_later; then
     say "Disk Access: $(brew --prefix)/opt/foldaway/bin/foldaway). Then come back here."
     open_url "$SETTINGS_URL"
     pause "Press Enter once you have changed the setting."
-    shows kickstart_after_settings launchctl kickstart -k "$SERVICE" || warn "launchctl kickstart failed"
+    shows kickstart_after_settings launchctl kickstart -k "$SERVICE"
     sleep 10
     answer WHAT_RESTORED "What did you change, and did that restore it? (or 'nothing worked'):"
   fi
@@ -442,10 +471,10 @@ stage "Does a real Homebrew upgrade keep the grant?"
 say "This needs a newer release in the tap than the one installed (skip now and re-run later if there is none)."
 if now_or_later; then
   before=$(foldaway --version 2>&1 || true)
-  shows upgrade brew upgrade foldaway || warn "brew upgrade failed"
+  shows upgrade brew upgrade foldaway
   write_env UPGRADE_FROM_TO "$before -> $(foldaway --version 2>&1 || true)"
   printf 'made by the foldaway hand check\n' > "$CHECK_FILE"
-  shows kickstart_after_upgrade launchctl kickstart -k "$SERVICE" || warn "launchctl kickstart failed"
+  shows kickstart_after_upgrade launchctl kickstart -k "$SERVICE"
   sleep 10
   shows status_after_upgrade foldaway status
   answer UPGRADE_KEEPS "Was the check file sorted with no new prompt and no last error? (yes/no + notes):"
@@ -454,7 +483,7 @@ fi
 # ── 11 ────────────────────────────────────────────────────────────────────
 stage "Stop the timer"
 if now_or_later; then
-  shows services_stop brew services stop foldaway || warn "brew services stop failed"
+  shows services_stop brew services stop foldaway
   shows status_stopped foldaway status
   answer STOP_STATUS "Does status now say the timer is not loaded? (yes/no):"
 fi
@@ -462,13 +491,10 @@ fi
 # ── 12 ────────────────────────────────────────────────────────────────────
 stage "Uninstall"
 if now_or_later; then
-  if [[ -f "$RESULTS_DIR/rules.toml.before" ]]; then
-    cp "$RESULTS_DIR/rules.toml.before" "$RULES"
-    note "Put your rules file back as it was before the check Rule."
-  fi
+  remove_check_rule
   rm -f "$CHECK_FILE"
   if confirm "Uninstall foldaway with brew uninstall now?"; then
-    shows uninstall brew uninstall foldaway || warn "brew uninstall failed"
+    shows uninstall brew uninstall foldaway
     leftovers=$(ls "$HOME/Library/LaunchAgents" 2>/dev/null | grep -i foldaway || true)
     note "Your rules file, database and ~/Downloads/foldaway-timer-check/ are yours and stay."
     if [[ -n "$leftovers" ]]; then warn "Still in ~/Library/LaunchAgents: $leftovers"; fi
