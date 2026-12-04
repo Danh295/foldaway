@@ -32,10 +32,18 @@ that moves files leaves a **Receipt**, `undo` puts a Run's files back, and `fix`
 
 ## Install
 
-<!-- TODO(homebrew): install lines go here once the tap is published -->
+With Homebrew, from v0.1.0. **The tap is not published yet**, so these lines do not work until then:
 
-Installing with Homebrew is coming with v0.1.0. Until then, [build from source](#build-from-source) and put
-`build-release/foldaway` somewhere on your `PATH`.
+```
+brew install danh295/foldaway/foldaway
+foldaway start
+brew services start foldaway
+```
+
+The first line taps `Danh295/homebrew-foldaway` and trusts only this formula, which Homebrew asks for before
+installing from a tap it does not run itself. The last line starts the [timer](#run-it-on-a-timer).
+
+Until then, [build from source](#build-from-source) and put `build-release/foldaway` somewhere on your `PATH`.
 
 ## First-time setup: `foldaway start`
 
@@ -280,11 +288,12 @@ brew services start foldaway   # start the timer
 brew services stop foldaway    # stop it
 ```
 
-If a timer run hits a problem, `foldaway status` shows it as the last error. Its output goes to
-`$(brew --prefix)/var/log/foldaway.log`.
+A timer run prints the Receipt when it moves files and the problem when one happens, into
+`$(brew --prefix)/var/log/foldaway.log`, so that file is a plain history of what the timer did. `foldaway status` also
+shows the last problem.
 
-Built from source, there is no timer yet: `start` and `status` still mention `brew services`, but until Homebrew
-install arrives, run `foldaway run` yourself when you want to tidy.
+A build from source has no timer: `start` and `status` still mention `brew services`, which only works for the
+Homebrew install. Run `foldaway run` yourself when you want to tidy.
 
 ## The Downloads permission
 
