@@ -142,6 +142,15 @@ const Rule* rule_covering(const RulesFile& rules, const std::string& extension) 
   return nullptr;
 }
 
+// The enabled Learned rule that already sends this extension to this folder, if any. Throws DatabaseError.
+std::optional<LearnedRule> enabled_rule_sending(Database& database, const std::string& extension,
+                                                const std::filesystem::path& folder) {
+  for (const LearnedRule& rule : database.learned_rules()) {
+    if (rule.enabled && rule.extension == extension && rule.destination == folder) return rule;
+  }
+  return std::nullopt;
+}
+
 // The needs-review Move (not yet resolved) holding this very file, if any: recovery could not tell what became of
 // it, so nothing is done with the file until a person looks (ticket 11).
 std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, Database* database, const FileState& state) {
@@ -240,11 +249,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   if (!extension.empty()) {
     std::optional<LearnedRule> same;
     try {
-      if (database) {
-        for (const LearnedRule& rule : database->learned_rules()) {
-          if (rule.enabled && rule.extension == extension && rule.destination == *folder) same = rule;
-        }
-      }
+      if (database) same = enabled_rule_sending(*database, extension, *folder);
     } catch (const DatabaseError& e) {
       err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
       return 1;
@@ -326,13 +331,18 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   bool learned_ok = true;
   if (learn) {
     try {
-      std::vector<LearnedRule> off;
-      const std::int64_t id = database->add_learned_rule(extension, *folder, *outcome.run_id, clock.now(), off);
-      const LearnedRule added{id, extension, *folder, true, *outcome.run_id};
-      out << "Added " << describe_learned_rule(added, home) << ": from now on, idle ." << printable(extension)
-          << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
-             "rules.\n";
-      print_switched_off(off, home, out);
+      // Looked at again under the Lock: another fix may have added the same rule while the user answered.
+      if (const std::optional<LearnedRule> same = enabled_rule_sending(*database, extension, *folder)) {
+        out << describe_learned_rule(*same, home) << " already sends ." << printable(extension) << " files there.\n";
+      } else {
+        std::vector<LearnedRule> off;
+        const std::int64_t id = database->add_learned_rule(extension, *folder, *outcome.run_id, clock.now(), off);
+        const LearnedRule added{id, extension, *folder, true, *outcome.run_id};
+        out << "Added " << describe_learned_rule(added, home) << ": from now on, idle ." << printable(extension)
+            << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
+               "rules.\n";
+        print_switched_off(off, home, out);
+      }
     } catch (const DatabaseError& e) {
       err << "foldaway: the Learned rule could not be saved: " << printable(e.what()) << ". The file did move.\n";
       learned_ok = false;

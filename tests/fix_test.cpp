@@ -492,3 +492,30 @@ TEST_F(FixTest, AFileFoldawayMovedTypedInOtherLetterCaseKeepsItsNameAsOnDisk) {
   EXPECT_EQ(moves[0].at("original_path"), (pdfs() / "Report.pdf").string());
   EXPECT_EQ(moves[0].at("destination_path"), (docs() / "Report.pdf").string());
 }
+
+TEST_F(FixTest, TwoFixesAtOnceAddOnlyOneLearnedRuleForTheSameExtensionAndFolder) {
+  touch(downloads() / "a.xyz", "a");
+  touch(downloads() / "b.xyz", "b");
+
+  // The first fix waits at its "from now on" question (it holds no Lock while the user answers) ...
+  harness::Running first = sandbox.start_answering({"fix", (downloads() / "a.xyz").string()});
+  first.wait_for_output("Where should it go?");
+  first.answer("~/Docs");
+  first.wait_for_output("From now on, move .xyz files to ~/Docs?");
+  // ... while a second fix adds the same Learned rule.
+  const auto second = sandbox.run_with_answers({"fix", (downloads() / "b.xyz").string()}, "~/Docs\ny\n");
+  ASSERT_EQ(second.exit_status, 0) << second.out << second.err;
+  ASSERT_TRUE(contains(second.out, "Added Learned rule 1 (.xyz -> ~/Docs)")) << second.out;
+  first.answer("y");
+  const auto result = first.finish();
+
+  EXPECT_EQ(result.exit_status, 0) << result.out << result.err;
+  EXPECT_EQ(read(docs() / "a.xyz"), "a");
+  EXPECT_EQ(read(docs() / "b.xyz"), "b");
+  EXPECT_TRUE(contains(result.out, "Learned rule 1 (.xyz -> ~/Docs) already sends .xyz files there.")) << result.out;
+  EXPECT_FALSE(contains(result.out, "Added")) << result.out;
+  EXPECT_FALSE(contains(result.out, "Turned off")) << result.out;
+  const auto learned = rows("SELECT * FROM learned_rules");
+  ASSERT_EQ(learned.size(), 1u);
+  EXPECT_EQ(learned[0].at("enabled"), "1");
+}
