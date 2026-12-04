@@ -2,9 +2,10 @@
 
 namespace foldaway {
 
-// The label `brew services` gives foldaway's launchd job (the formula's service block), which runs
-// `foldaway run --scheduled` every 30 minutes.
-inline constexpr const char* kServiceLabel = "homebrew.mxcl.foldaway";
+// The label `brew services` gives foldaway's launchd job, which runs `foldaway run --scheduled` every 30 minutes. The
+// formula's service block pins it (`name macos:`), so it stays the same whichever Homebrew installed foldaway; change
+// both together.
+inline constexpr const char* kServiceLabel = "sh.brew.foldaway";
 
 enum class ServiceState {
   loaded,      // launchd knows the job: the timer is set
@@ -13,7 +14,7 @@ enum class ServiceState {
 };
 
 // Asks launchd, best effort and read only, whether the background service is loaded, by running
-// `launchctl print gui/<uid>/homebrew.mxcl.foldaway` and looking only at its exit status (0: loaded, 113: no such
+// `launchctl print gui/<uid>/sh.brew.foldaway` and looking only at its exit status (0: loaded, 113: no such
 // job). Never changes launchd. Waits a few seconds at most.
 ServiceState service_state();
 

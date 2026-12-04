@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <ctime>
@@ -94,6 +95,18 @@ TEST(Status, SaysWhenTheServiceIsLoaded) {
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_TRUE(contains(result.out, "Timer: loaded")) << result.out;
   EXPECT_FALSE(contains(result.out, "brew services start")) << result.out;
+}
+
+// The formula pins the service's launchd label to sh.brew.foldaway (ticket 16): `status` must ask launchd for that
+// job, and name it.
+TEST(Status, AsksLaunchdForTheJobTheFormulaNames) {
+  harness::Sandbox sandbox;
+  sandbox.set_service_exit(0);
+
+  const auto result = sandbox.run({"status"});
+
+  EXPECT_EQ(sandbox.launchctl_arguments(), "print\ngui/" + std::to_string(getuid()) + "/sh.brew.foldaway\n");
+  EXPECT_TRUE(contains(result.out, "the Homebrew service sh.brew.foldaway runs foldaway")) << result.out;
 }
 
 TEST(Status, SaysWhenItCannotTellWhetherTheServiceIsLoaded) {
