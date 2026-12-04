@@ -4,11 +4,13 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
 #include <string_view>
+#include <utility>
 #endif
 
 namespace foldaway {
@@ -33,13 +35,19 @@ std::optional<int> attempt_from(const char* variable) {
 }
 
 // The real disk, with faults around its rename: the program stops (as if it crashed or was killed) or the file is
-// changed, at a chosen rename attempt. Everything else passes straight through.
+// changed, at a chosen rename attempt; and one folder may be denied as a missing macOS grant denies it. Everything
+// else passes straight through.
 class FaultFilesystem final : public Filesystem {
  public:
-  FaultFilesystem(std::optional<int> stop_before, std::optional<int> stop_after, std::optional<int> alter_before)
-      : stop_before_(stop_before), stop_after_(stop_after), alter_before_(alter_before) {}
+  FaultFilesystem(std::optional<int> stop_before, std::optional<int> stop_after, std::optional<int> alter_before,
+                  std::optional<std::filesystem::path> denied)
+      : stop_before_(stop_before), stop_after_(stop_after), alter_before_(alter_before), denied_(std::move(denied)) {}
 
-  FolderListing list_folder(const std::filesystem::path& folder) const override { return real_.list_folder(folder); }
+  // The denied folder answers as macOS does when its privacy grant was reset or refused: EPERM, nothing listed.
+  FolderListing list_folder(const std::filesystem::path& folder) const override {
+    if (denied_ && folder == *denied_) return {{}, std::error_code(EPERM, std::generic_category())};
+    return real_.list_folder(folder);
+  }
   bool exists(const std::filesystem::path& path) const override { return real_.exists(path); }
   std::optional<std::uint64_t> disk_of(const std::filesystem::path& path) const override {
     return real_.disk_of(path);
@@ -84,15 +92,23 @@ class FaultFilesystem final : public Filesystem {
   std::optional<int> stop_before_;
   std::optional<int> stop_after_;
   std::optional<int> alter_before_;
+  std::optional<std::filesystem::path> denied_;
   int renames_ = 0;
 };
+
+// The folder named by FOLDAWAY_TEST_DENY_FOLDER, or nothing.
+std::optional<std::filesystem::path> denied_folder() {
+  const char* text = std::getenv("FOLDAWAY_TEST_DENY_FOLDER");
+  if (!text || !*text) return std::nullopt;
+  return std::filesystem::path(text);
+}
 
 }  // namespace
 
 std::unique_ptr<Filesystem> command_filesystem() {
   return std::make_unique<FaultFilesystem>(attempt_from("FOLDAWAY_TEST_STOP_BEFORE_RENAME"),
                                            attempt_from("FOLDAWAY_TEST_STOP_AFTER_RENAME"),
-                                           attempt_from("FOLDAWAY_TEST_ALTER_BEFORE_RENAME"));
+                                           attempt_from("FOLDAWAY_TEST_ALTER_BEFORE_RENAME"), denied_folder());
 }
 
 #endif

@@ -143,6 +143,44 @@ TEST(Status, AfterADeniedSourceFolderShowsTheErrorWithItsTime) {
   EXPECT_TRUE(contains(result.out, "Last Run: none yet")) << result.out;
 }
 
+// Ticket 16: the whole path under the timer, as near the real service as a test gets. macOS answers EPERM for a
+// reset or denied grant, which chmod cannot make, so the test-build Filesystem gives that answer for Downloads.
+TEST(Status, ATimerRunThatMacOSDeniesShowsTheErrorAndWhatToTryUnderTheLoadedService) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf");
+  sandbox.set_service_exit(0);  // the Homebrew service is loaded
+  sandbox.deny_folder_access(sandbox.downloads());
+
+  const auto run = sandbox.run({"run", "--scheduled"});
+  const auto result = sandbox.run({"status"});
+
+  EXPECT_EQ(run.exit_status, 0) << run.err;  // it is in the record, where `status` shows it
+  EXPECT_TRUE(fs::exists(sandbox.downloads() / "report.pdf"));
+  EXPECT_TRUE(contains(result.out, "Timer: loaded")) << result.out;
+  EXPECT_TRUE(contains(result.out, "Last error, ")) << result.out;
+  EXPECT_TRUE(contains(result.out, "  Source folder ~/Downloads cannot be read: Operation not permitted. macOS has "
+                                   "not given foldaway access to it. Try running \"foldaway run\" once in a "
+                                   "terminal, or grant access in System Settings > Privacy & Security\n"))
+      << result.out;
+}
+
+TEST(Status, ATimerRunAfterTheGrantIsBackClearsTheDeniedPermission) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf");
+  sandbox.deny_folder_access(sandbox.downloads());
+  ASSERT_EQ(sandbox.run({"run", "--scheduled"}).exit_status, 0);
+  ASSERT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
+  sandbox.clear_faults();
+
+  ASSERT_EQ(sandbox.run({"run", "--scheduled"}).exit_status, 0);
+  const auto result = sandbox.run({"status"});
+
+  EXPECT_FALSE(fs::exists(sandbox.downloads() / "report.pdf"));
+  EXPECT_TRUE(contains(result.out, "Last error: none")) << result.out;
+}
+
 TEST(Status, ADeniedPermissionSaysWhatToTry) {
   // EPERM (a reset or denied macOS grant) cannot be made with chmod, so the record is written as `run` writes it.
   harness::Sandbox sandbox;

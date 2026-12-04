@@ -89,6 +89,11 @@ class Sandbox {
   void stop_before_rename(int n) { faults_["FOLDAWAY_TEST_STOP_BEFORE_RENAME"] = std::to_string(n); }
   void stop_after_rename(int n) { faults_["FOLDAWAY_TEST_STOP_AFTER_RENAME"] = std::to_string(n); }
   void alter_before_rename(int n) { faults_["FOLDAWAY_TEST_ALTER_BEFORE_RENAME"] = std::to_string(n); }
+  // Listing this exact folder fails with EPERM, as macOS answers for a folder whose privacy grant (such as Downloads)
+  // was reset or denied, which chmod cannot make (ticket 16).
+  void deny_folder_access(const std::filesystem::path& folder) {
+    faults_["FOLDAWAY_TEST_DENY_FOLDER"] = folder.string();
+  }
   void clear_faults() { faults_.clear(); }
 
   // What `status` learns about the background service (ticket 12). The program runs a stand-in for launchctl
