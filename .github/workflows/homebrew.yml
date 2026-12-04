@@ -70,8 +70,16 @@ jobs:
         run: brew audit --strict --formula local/foldaway-ci/foldaway
 
       - name: The service runs the opt/ path every 30 minutes
+        # Homebrew names the plist (homebrew.mxcl.foldaway.plist before 6.0.22, sh.brew.foldaway.plist since), so ask it
+        # for the path install wrote, and check the plist `brew services start` would generate and load. Nothing starts.
         run: |
-          plist="$(brew --prefix)/opt/foldaway/homebrew.mxcl.foldaway.plist"
+          formula=local/foldaway-ci/foldaway
+          installed=$(brew ruby -e "puts Formula['$formula'].launchd_service_path")
+          echo "install wrote: $installed"
+          test -f "$installed" || { echo "::error::no service plist at $installed"; exit 1; }
+          plist="$RUNNER_TEMP/foldaway-service.plist"
+          brew ruby -e "puts Formula['$formula'].service.to_plist" > "$plist"
+          plutil -lint "$plist"
           cat "$plist"
           plutil -extract StartInterval raw "$plist" | grep -qx 1800
           plutil -extract ProgramArguments.0 raw "$plist" | grep -qx "$(brew --prefix)/opt/foldaway/bin/foldaway"
