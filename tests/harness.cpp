@@ -11,6 +11,7 @@
 #include <array>
 #include <csignal>
 #include <fstream>
+#include <iterator>
 #include <cerrno>
 #include <cstdlib>
 #include <stdexcept>
@@ -88,6 +89,11 @@ void Sandbox::write_rules(const std::string& text) const {
   std::ofstream(rules_path(), std::ios::binary) << text;
 }
 
+std::string Sandbox::launchctl_arguments() const {
+  std::ifstream in(tools_ / "launchctl-arguments", std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 Result Sandbox::run(const std::vector<std::string>& args) const {
   return start_process(args, false, nullptr).finish();
 }
@@ -143,8 +149,12 @@ Running Sandbox::start_process(const std::vector<std::string>& args, bool answer
   // The stand-in for launchctl, so the real service on this machine never changes what a test sees.
   // Kept outside the root, so tests that compare the home folder's contents never see it.
   const fs::path launchctl = tools_ / "fake-launchctl";
+  std::error_code no_earlier_arguments;  // launchctl_arguments() then reports only this run's
+  fs::remove(tools_ / "launchctl-arguments", no_earlier_arguments);
   if (service_exit_) {
-    std::ofstream(launchctl, std::ios::binary | std::ios::trunc) << "#!/bin/sh\nexit " << *service_exit_ << "\n";
+    std::ofstream(launchctl, std::ios::binary | std::ios::trunc)
+        << "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" << (tools_ / "launchctl-arguments").string() << "'\nexit "
+        << *service_exit_ << "\n";
     fs::permissions(launchctl, fs::perms::owner_all);
   } else {
     std::error_code ignored;

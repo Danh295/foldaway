@@ -55,7 +55,8 @@ rather than fetching something unpinned.
 
 ## The service
 
-`brew services start foldaway` loads `homebrew.mxcl.foldaway`, which runs
-`$(brew --prefix)/opt/foldaway/bin/foldaway run --scheduled` every 1800 seconds. The `opt/` path stays the same across
-upgrades. Output goes to `$(brew --prefix)/var/log/foldaway.log`; a scheduled run prints only when something went
-wrong, and `foldaway status` shows the last error either way.
+`brew services start foldaway` loads the launchd job `sh.brew.foldaway`. The formula pins that label, and
+`foldaway status` asks launchd for it by name, so change `kServiceLabel` in `src/service_check.hpp` with it. The job
+runs `$(brew --prefix)/opt/foldaway/bin/foldaway run --scheduled` every 1800 seconds. The `opt/` path stays the same
+across upgrades. Output goes to `$(brew --prefix)/var/log/foldaway.log`; a scheduled run prints only when something
+went wrong, and `foldaway status` shows the last error either way.

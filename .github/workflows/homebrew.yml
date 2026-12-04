@@ -69,10 +69,21 @@ jobs:
       - name: brew audit
         run: brew audit --strict --formula local/foldaway-ci/foldaway
 
-      - name: The service runs the opt/ path every 30 minutes
+      - name: The service runs the opt/ path every 30 minutes, as launchd job sh.brew.foldaway
+        # Ask Homebrew for the plist path install wrote, and check the plist `brew services start` would generate and
+        # load. Nothing starts. The formula pins the label, which `foldaway status` asks launchd for (kServiceLabel).
         run: |
-          plist="$(brew --prefix)/opt/foldaway/homebrew.mxcl.foldaway.plist"
+          formula=local/foldaway-ci/foldaway
+          installed=$(brew ruby -e "puts Formula['$formula'].launchd_service_path")
+          echo "install wrote: $installed"
+          test -f "$installed" || { echo "::error::no service plist at $installed"; exit 1; }
+          test "$(basename "$installed")" = sh.brew.foldaway.plist || { echo "::error::plist is not sh.brew.foldaway.plist"; exit 1; }
+          plist="$RUNNER_TEMP/foldaway-service.plist"
+          brew ruby -e "puts Formula['$formula'].service.to_plist" > "$plist"
+          plutil -lint "$plist"
+          cmp "$installed" "$plist" || { echo "::error::the plist install wrote differs from what brew services loads"; exit 1; }
           cat "$plist"
+          plutil -extract Label raw "$plist" | grep -qx sh.brew.foldaway
           plutil -extract StartInterval raw "$plist" | grep -qx 1800
           plutil -extract ProgramArguments.0 raw "$plist" | grep -qx "$(brew --prefix)/opt/foldaway/bin/foldaway"
           plutil -extract ProgramArguments.1 raw "$plist" | grep -qx run

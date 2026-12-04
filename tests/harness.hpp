@@ -138,6 +138,8 @@ class Sandbox {
   // (through FOLDAWAY_TEST_LAUNCHCTL) that exits with this code: 0 as for a loaded service, 113 (the default) as for
   // one launchd does not know. Without a code, the stand-in cannot be started at all.
   void set_service_exit(std::optional<int> code) { service_exit_ = code; }
+  // The arguments the launchctl stand-in was started with during the last run, one per line ("" if it was not).
+  std::string launchctl_arguments() const;
 
  private:
   std::filesystem::path root_;
