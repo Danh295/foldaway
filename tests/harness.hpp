@@ -7,7 +7,9 @@
 // - Test hooks (read only in FOLDAWAY_TEST_HOOKS builds): the harness sets FOLDAWAY_TEST_SETTLE_SECONDS=0 so the
 //   readiness check's 3-second wait is skipped; set_settle_seconds() restores a real wait for one test.
 // - Crash points: stop_before_rename(), stop_after_rename() and alter_before_rename() steer the fault-injecting
-//   Filesystem (`src/fault_filesystem.hpp`) that `run`, `undo` and `fix` use; clear_faults() turns them off.
+//   Filesystem (`src/fault_filesystem.hpp`) that `run`, `undo` and `fix` use; deny_folder_access() makes it answer
+//   EPERM for one folder, as macOS does for a reset privacy grant (chmod cannot make EPERM); clear_faults() turns
+//   them all off.
 // - Prompts: run() gives the program /dev/null as standard input (not a terminal), so a command that asks (`start`,
 //   `run --backlog`, `fix`) refuses instead of waiting and no test hangs. run_with_answers() pipes answer lines in
 //   and sets FOLDAWAY_TEST_ASSUME_TERMINAL=1, so `input_is_terminal()` (`src/prompt.hpp`) treats the pipe as a terminal.
