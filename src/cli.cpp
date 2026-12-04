@@ -56,6 +56,13 @@ enum class IfMissing { create_default, use_default_in_memory, refuse };
 // commands such as a dry run use the default Rules in memory and write nothing. Prints every problem and returns
 // nothing if the rules cannot be used; then, if given, problems receives the same lines as plain text (not escaped),
 // for a timer Run to save as the last error.
+// What a command that needs the rules file says when there is none.
+std::string no_rules_file_text(const std::filesystem::path& path) {
+  return "No rules file yet at " + path.string() +
+         ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what it "
+         "would move.";
+}
+
 std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissing if_missing, std::ostream& out,
                                      std::ostream& err, std::vector<std::string>* problems = nullptr) {
   const auto problem = [&](const std::string& line) {
@@ -69,9 +76,7 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
   const bool missing = std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found;
   if (missing && if_missing == IfMissing::refuse) {
     // Files are moved only by Rules the user has a file for, never by defaults they have not seen.
-    problem("No rules file yet at " + path.string() +
-            ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what it "
-            "would move.");
+    problem(no_rules_file_text(path));
     return std::nullopt;
   }
   if (missing && if_missing == IfMissing::use_default_in_memory) {
@@ -240,6 +245,12 @@ void point_to_receipt(const RunOutcome& outcome, std::ostream& out) {
       << "\" puts these files back.\n";
 }
 
+// Whether nothing at all is at this path: not a file, folder or link (even a broken one), and no error looking.
+bool nothing_at(const std::filesystem::path& path) {
+  std::error_code error;
+  return std::filesystem::symlink_status(path, error).type() == std::filesystem::file_type::not_found;
+}
+
 // `run`: carry out the Plan. Never asks a question, except that backlog (`--backlog`) asks the Backlog question
 // again first, which needs a terminal. Holds the Lock from before planning until the last Move is recorded, so two
 // file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer (never with backlog).
@@ -255,6 +266,15 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, st
   if (!scheduled) {
     loaded = load_rules(home, IfMissing::refuse, out, err);
     if (!loaded) return 1;
+  }
+  // A timer Run before setup ever ran (no rules file and no data folder) has no Rules to tidy by and no record to save
+  // that in, so it makes nothing at all and exits 0, printing why for the service's log; `status` works the reason
+  // out from the disk. Checked before the Lock, which lives in the data folder: with no data folder, no other command
+  // can be holding it. Anything else there (even a link or a path that cannot be looked at) counts as set up, so the
+  // run goes on and reports it. Once the data folder exists, a missing rules file is saved as the last error below.
+  if (scheduled && nothing_at(rules_file_path(home)) && nothing_at(data_folder(home))) {
+    err << printable(no_rules_file_text(rules_file_path(home))) << "\n";
+    return 0;
   }
 
   std::error_code error;
