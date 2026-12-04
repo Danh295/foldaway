@@ -4,7 +4,7 @@
 
 **Blocked by:** 12 `status`, 13 `start` and Backlog
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 - [ ] A tap repository holds a formula that builds a tagged release from source with pinned dependencies and installs `foldaway`.
 - [ ] The service block runs `foldaway run --scheduled` every 30 minutes through the `opt/` path, so an upgrade keeps the same path; `brew services start` and `stop` work.
@@ -12,4 +12,19 @@
 - [ ] Done by hand once on a Mac that is not the development machine and recorded here: install, start, a file sorted by the timer, stop, uninstall, plus the permission checks: whether a first run from a terminal restores a missing grant, what System Settings shows for the binary, and whether a real Homebrew upgrade keeps the grant.
 - [ ] `status` shows a denied permission under the real service and the message works.
 - [ ] From the ticket 09 review (user decided): the denied-permission hand check with a reset grant (`tccutil reset SystemPolicyDownloadsFolder`, done by the user, not by an agent) is done here on the real `brew services` install, and `status` shows the error.
-- [ ] From the ticket 08 review (user decided): `run --scheduled` with no rules file creates nothing on disk (today it creates the data folder and lock file before giving up).
+- [x] From the ticket 08 review (user decided): `run --scheduled` with no rules file creates nothing on disk (today it creates the data folder and lock file before giving up).
+
+## Outcome so far (2026-12-03): agent part done, hand checks left
+
+Built by a worker on branch `ticket-16` (10 commits), merged into local main; 417/417 tests pass with sanitizers on a clean build. `/code-review` medium ran on the first build and again on the follow-up: three important wizard bugs fixed (check Rule added twice, a missing rules file stopping stage 7, a failed command stopping the wizard before its report); nits fixed except one (the formula's placeholder sha256 can't be checked by CI on the tag itself; RELEASING.md and the wizard catch it).
+
+What is in main:
+- `packaging/homebrew/foldaway.rb`: builds the tagged tarball offline from `resource` blocks (CLI11, toml++, SQLite amalgamation, same pins as `Dependencies.cmake`) passed in through `FETCHCONTENT_SOURCE_DIR_<NAME>`; a pin without a resource fails the build instead of reaching the network. `test do` block; `service do` runs `opt_bin/"foldaway" run --scheduled`, `run_type :interval`, `interval 1800`, log at `var/log/foldaway.log`. GoogleTest is now fetched only where tests are built.
+- `.github/workflows/homebrew.yml` (push to main only): checks the pins agree, installs from source in a throwaway tap, runs `brew test` and `brew audit --strict`, checks the service plist. **Never run yet.**
+- `packaging/homebrew/RELEASING.md` (release steps) and `packaging/homebrew/manual-check-wizard.sh` (12 stages for the user's steps; writes `~/foldaway-hand-check.md` to paste here).
+- `status` with a denied permission under a loaded service: tested through a new test-build hook, `FOLDAWAY_TEST_DENY_FOLDER` (the folder answers EPERM); the real grant change is the wizard's stage 8.
+- No rules file: user decision (it contradicted ticket 12's decision): split the cases. A timer run with no rules file **and** no data folder (start never ran) makes nothing on disk and exits 0; once the data folder exists, a missing or broken rules file is saved as the last error, as ticket 12 decided. Plain `run` unchanged. `status` works out a missing rules file from the disk each time and says it once.
+
+Other user decisions: keep the service log for v0.1; no minimum macOS version until something fails.
+
+Left for the user: push main so the Homebrew CI job runs (fix anything `brew audit --strict` reports); make `Danh295/foldaway` public (Homebrew can't download a private repo's tarball); tag v0.1.0 and create the tap repo per RELEASING.md; run the wizard on a second Mac (install, `brew services start`/`stop`, a file sorted by the timer, `tccutil reset SystemPolicyDownloadsFolder` and `status`, System Settings, upgrade keeps the grant, uninstall) and paste the results here.
