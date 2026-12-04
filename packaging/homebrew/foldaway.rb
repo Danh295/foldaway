@@ -12,7 +12,7 @@ class Foldaway < Formula
   homepage "https://github.com/Danh295/foldaway"
   url "https://github.com/Danh295/foldaway/archive/refs/tags/v0.1.0.tar.gz"
   # Filled in at release time from the tagged tarball (RELEASING.md, step 4).
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  sha256 "1594d136c20f9c8ef97bd2be5e78a1e1c03c787229662d9ee6b9452b6d85c54b"
   license "MIT"
 
   depends_on "cmake" => :build
