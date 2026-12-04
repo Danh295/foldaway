@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <regex>
 
 #include "harness.hpp"
@@ -23,6 +24,22 @@ TEST(Cli, NoArgumentsPrintsHelpAndSucceeds) {
   EXPECT_NE(result.out.find("foldaway"), std::string::npos) << result.out;
   EXPECT_NE(result.out.find("--help"), std::string::npos) << result.out;
   EXPECT_NE(result.out.find("--version"), std::string::npos) << result.out;
+  EXPECT_EQ(result.err, "");
+}
+
+// The help opens with the README's headline, so the program and the README describe it the same way. The help
+// library wraps it to the terminal's usual width, so line breaks are read as spaces.
+TEST(Cli, HelpOpensWithTheHeadline) {
+  harness::Sandbox sandbox;
+
+  auto result = sandbox.run({"--help"});
+  std::string joined = result.out;
+  std::replace(joined.begin(), joined.end(), '\n', ' ');
+
+  EXPECT_EQ(result.exit_status, 0);
+  EXPECT_TRUE(joined.starts_with("foldaway tidies your Downloads once you're done with them, shows you what it "
+                                 "moved, and puts anything back. "))
+      << result.out;
   EXPECT_EQ(result.err, "");
 }
 

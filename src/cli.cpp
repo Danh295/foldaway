@@ -508,7 +508,9 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
 }  // namespace
 
 int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& err) {
-  CLI::App app{"Foldaway: sorts your files by your rules, and remembers every move.", "foldaway"};
+  CLI::App app{
+      "foldaway tidies your Downloads once you're done with them, shows you what it moved, and puts anything back.",
+      "foldaway"};
   app.set_version_flag("--version", std::string("foldaway ") + FOLDAWAY_VERSION);
 
   app.require_subcommand(0, 1);  // one command per call, so a later command's status cannot hide an earlier failure
