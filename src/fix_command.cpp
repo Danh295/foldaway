@@ -331,7 +331,9 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   bool learned_ok = true;
   if (learn) {
     try {
-      // Looked at again under the Lock: another fix may have added the same rule while the user answered.
+      // Looked at again under the Lock: another fix may have added the same rule while the user answered. (The other
+      // way round is left alone: if a rule that already sent the files here was turned off meanwhile, none is added,
+      // because the user was never asked.)
       if (const std::optional<LearnedRule> same = enabled_rule_sending(*database, extension, *folder)) {
         out << describe_learned_rule(*same, home) << " already sends ." << printable(extension) << " files there.\n";
       } else {

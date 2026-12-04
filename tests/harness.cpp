@@ -109,7 +109,14 @@ Running Sandbox::start_process(const std::vector<std::string>& args, bool answer
   // Answers given up front are short, well under a pipe's buffer, so they are written in full before the program
   // starts and the pipe is closed by finish(): the program reads them, then the end of input, and never waits on
   // the test.
-  if (answers) write_all(in_pipe[1], *answers);
+  if (answers) {
+    try {
+      write_all(in_pipe[1], *answers);
+    } catch (...) {
+      for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], in_pipe[0], in_pipe[1]}) close(fd);
+      throw;
+    }
+  }
   // The test's ends of the pipes must not leak into this or a later child (two commands at once): a child holding
   // another's answer pipe would keep it from ever seeing the end of input.
   for (int fd : {in_pipe[1], out_pipe[0], err_pipe[0]}) fcntl(fd, F_SETFD, FD_CLOEXEC);
@@ -198,7 +205,7 @@ bool Running::read_some(int timeout_ms) {
   if (ready < 0 && errno != EINTR) throw std::system_error(errno, std::generic_category(), "poll");
   if (ready <= 0) return true;
   for (size_t i = 0; i < fds.size(); ++i) {
-    if (fds[i].fd < 0 || !(fds[i].revents & (POLLIN | POLLHUP))) continue;
+    if (fds[i].fd < 0 || fds[i].revents == 0) continue;  // POLLERR or POLLNVAL too: the read below ends it
     std::array<char, 4096> buffer;
     const ssize_t n = read(fds[i].fd, buffer.data(), buffer.size());
     if (n > 0) {
