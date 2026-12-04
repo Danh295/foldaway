@@ -56,6 +56,13 @@ enum class IfMissing { create_default, use_default_in_memory, refuse };
 // commands such as a dry run use the default Rules in memory and write nothing. Prints every problem and returns
 // nothing if the rules cannot be used; then, if given, problems receives the same lines as plain text (not escaped),
 // for a timer Run to save as the last error.
+// What a command that needs the rules file says when there is none.
+std::string no_rules_file_text(const std::filesystem::path& path) {
+  return "No rules file yet at " + path.string() +
+         ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what it "
+         "would move.";
+}
+
 std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissing if_missing, std::ostream& out,
                                      std::ostream& err, std::vector<std::string>* problems = nullptr) {
   const auto problem = [&](const std::string& line) {
@@ -69,9 +76,7 @@ std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissin
   const bool missing = std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found;
   if (missing && if_missing == IfMissing::refuse) {
     // Files are moved only by Rules the user has a file for, never by defaults they have not seen.
-    problem("No rules file yet at " + path.string() +
-            ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what it "
-            "would move.");
+    problem(no_rules_file_text(path));
     return std::nullopt;
   }
   if (missing && if_missing == IfMissing::use_default_in_memory) {
@@ -268,7 +273,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, st
   // can be holding it. Anything else there (even a link or a path that cannot be looked at) counts as set up, so the
   // run goes on and reports it. Once the data folder exists, a missing rules file is saved as the last error below.
   if (scheduled && nothing_at(rules_file_path(home)) && nothing_at(data_folder(home))) {
-    load_rules(home, IfMissing::refuse, out, err);  // prints the "No rules file yet" line; makes nothing
+    err << printable(no_rules_file_text(rules_file_path(home))) << "\n";
     return 0;
   }
 

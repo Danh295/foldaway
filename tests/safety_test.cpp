@@ -467,6 +467,29 @@ TEST(Scheduled, AScheduledRunBeforeSetupWithNoRulesFileMakesNothingAndExitsZero)
   EXPECT_EQ(result.exit_status, 0) << result.err;
   EXPECT_EQ(everything_under(sandbox.root()), before);
   EXPECT_FALSE(fs::exists(sandbox.data_folder()));
+  EXPECT_TRUE(contains(result.err, "No rules file yet at ")) << result.err;  // for the service's log
+}
+
+// Either half of "before setup" alone is not enough to skip the run.
+TEST(Scheduled, AScheduledRunWithARulesFileButNoDataFolderYetTidiesAsUsual) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kPdfRules);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--scheduled"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_FALSE(fs::exists(sandbox.downloads() / "report.pdf"));
+}
+
+TEST(Scheduled, AScheduledRunWithNoRulesFileButADataFolderSavesItAsTheLastError) {
+  harness::Sandbox sandbox;
+  fs::create_directories(sandbox.data_folder());  // no database in it yet
+
+  auto result = sandbox.run({"run", "--scheduled"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_EQ(harness::query(sandbox.database_path(), "SELECT * FROM last_error").size(), 1u);
 }
 
 TEST(Scheduled, AManualRunBeforeSetupWithNoRulesFileStillRefusesAndMakesNothing) {
