@@ -55,9 +55,11 @@ class Foldaway < Formula
     bin.install "build/foldaway"
   end
 
-  # Every 30 minutes, through opt_bin (the opt/ path stays the same across upgrades, so the service and any macOS
-  # permission tied to the path survive `brew upgrade`). A scheduled run never asks a question; it prints only when
-  # something went wrong, and `foldaway status` shows the last error, so the log is for a person debugging.
+  # Every 30 minutes, through opt_bin: the opt/ path keeps the service's path the same across upgrades. Whether the
+  # macOS Downloads grant survives an upgrade is checked by hand (manual-check-wizard.sh, stage "Does a real Homebrew
+  # upgrade keep the grant?"). A scheduled run never asks a question. It prints the Receipt when it moves files and
+  # the problem when one happens, so the log is a plain history of what the timer did; `foldaway status` also shows
+  # the last error.
   # The launchd label is pinned to Homebrew's current default, because `foldaway status` asks launchd for it by name
   # (kServiceLabel in src/service_check.hpp); Homebrew before 6.0.22 would otherwise use its older default name.
   service do

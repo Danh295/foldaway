@@ -1,7 +1,8 @@
 # Releasing foldaway through the Homebrew tap
 
 The formula lives here (`packaging/homebrew/foldaway.rb`) and is copied into the tap repository
-`github.com/Danh295/homebrew-foldaway` as `Formula/foldaway.rb`. Users install with:
+`github.com/Danh295/homebrew-foldaway` as `Formula/foldaway.rb`. Users install with the fully qualified name, which taps the repository and trusts that one
+formula (Homebrew asks for trust before installing from a non-official tap):
 
 ```
 brew install danh295/foldaway/foldaway
@@ -58,5 +59,7 @@ rather than fetching something unpinned.
 `brew services start foldaway` loads the launchd job `sh.brew.foldaway`. The formula pins that label, and
 `foldaway status` asks launchd for it by name, so change `kServiceLabel` in `src/service_check.hpp` with it. The job
 runs `$(brew --prefix)/opt/foldaway/bin/foldaway run --scheduled` every 1800 seconds. The `opt/` path stays the same
-across upgrades. Output goes to `$(brew --prefix)/var/log/foldaway.log`; a scheduled run prints only when something
-went wrong, and `foldaway status` shows the last error either way.
+across upgrades; whether the macOS Downloads grant survives an upgrade is not known yet and is checked by hand
+(`manual-check-wizard.sh`, stage "Does a real Homebrew upgrade keep the grant?"). Output goes to
+`$(brew --prefix)/var/log/foldaway.log`: a scheduled run prints the Receipt when it moves files and the problem when one
+happens, so the log is a plain history of what the timer did. `foldaway status` also shows the last error.
