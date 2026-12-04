@@ -47,6 +47,25 @@ bool same_file(const std::optional<FileState>& a, const FileState& b) {
   return a && a->disk == b.disk && a->inode == b.inode;
 }
 
+// The file's name as the disk keeps it. A Mac disk that ignores letter case (and how an accent is written) opens
+// "Report.pdf" for "REPORT.PDF", so the name typed may differ from the file's own; fix uses the disk's name for the
+// file's new name, its record and every message. The name typed if no entry in the folder is this file by another
+// spelling.
+std::string name_on_disk(const Filesystem& filesystem, const std::filesystem::path& path, const FileState& state) {
+  const std::string typed = path.filename().string();
+  const FolderListing listing = filesystem.list_folder(path.parent_path());
+  for (const FolderEntry& entry : listing.entries) {
+    if (entry.name == typed) return typed;
+  }
+  const std::string key = fold_name(typed);
+  for (const FolderEntry& entry : listing.entries) {
+    if (fold_name(entry.name) == key && same_file(filesystem.file_state(path.parent_path() / entry.name), state)) {
+      return entry.name;
+    }
+  }
+  return typed;
+}
+
 Found classify(const Filesystem& filesystem, Database* database, const RulesFile& rules,
                const std::filesystem::path& path, const FileState& state) {
   if (database) {
@@ -123,6 +142,15 @@ const Rule* rule_covering(const RulesFile& rules, const std::string& extension) 
   return nullptr;
 }
 
+// The enabled Learned rule that already sends this extension to this folder, if any. Throws DatabaseError.
+std::optional<LearnedRule> enabled_rule_sending(Database& database, const std::string& extension,
+                                                const std::filesystem::path& folder) {
+  for (const LearnedRule& rule : database.learned_rules()) {
+    if (rule.enabled && rule.extension == extension && rule.destination == folder) return rule;
+  }
+  return std::nullopt;
+}
+
 // The needs-review Move (not yet resolved) holding this very file, if any: recovery could not tell what became of
 // it, so nothing is done with the file until a person looks (ticket 11).
 std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, Database* database, const FileState& state) {
@@ -147,16 +175,17 @@ bool refuse_if_held(const Filesystem& filesystem, Database* database, const File
 int fix_command(const std::filesystem::path& home, const RulesFile& rules, const std::string& file, std::istream& in,
                 std::ostream& out, std::ostream& err) {
   std::error_code error;
-  const std::filesystem::path path = std::filesystem::absolute(file, error).lexically_normal();
-  const std::string name = path.filename().string();
+  const std::filesystem::path as_typed = std::filesystem::absolute(file, error).lexically_normal();
   const std::unique_ptr<Filesystem> disk = command_filesystem();
   Filesystem& filesystem = *disk;
   SystemClock clock;
-  const std::optional<FileState> state = filesystem.file_state(path);
-  if (error || name.empty() || !state) {
-    err << "There is no file at " << display_path(path, home) << ". \"foldaway fix\" takes one file.\n";
+  const std::optional<FileState> state = filesystem.file_state(as_typed);
+  if (error || as_typed.filename().empty() || !state) {
+    err << "There is no file at " << display_path(as_typed, home) << ". \"foldaway fix\" takes one file.\n";
     return 1;
   }
+  const std::filesystem::path path = as_typed.parent_path() / name_on_disk(filesystem, as_typed, *state);
+  const std::string name = path.filename().string();
 
   // First look, before any question: recovery settles any Run that stopped part way (it may have moved this very
   // file), then the file is placed. The Lock is let go while the user answers, so a timer Run is not turned away
@@ -220,11 +249,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   if (!extension.empty()) {
     std::optional<LearnedRule> same;
     try {
-      if (database) {
-        for (const LearnedRule& rule : database->learned_rules()) {
-          if (rule.enabled && rule.extension == extension && rule.destination == *folder) same = rule;
-        }
-      }
+      if (database) same = enabled_rule_sending(*database, extension, *folder);
     } catch (const DatabaseError& e) {
       err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
       return 1;
@@ -306,13 +331,20 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   bool learned_ok = true;
   if (learn) {
     try {
-      std::vector<LearnedRule> off;
-      const std::int64_t id = database->add_learned_rule(extension, *folder, *outcome.run_id, clock.now(), off);
-      const LearnedRule added{id, extension, *folder, true, *outcome.run_id};
-      out << "Added " << describe_learned_rule(added, home) << ": from now on, idle ." << printable(extension)
-          << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
-             "rules.\n";
-      print_switched_off(off, home, out);
+      // Looked at again under the Lock: another fix may have added the same rule while the user answered. (The other
+      // way round is left alone: if a rule that already sent the files here was turned off meanwhile, none is added,
+      // because the user was never asked.)
+      if (const std::optional<LearnedRule> same = enabled_rule_sending(*database, extension, *folder)) {
+        out << describe_learned_rule(*same, home) << " already sends ." << printable(extension) << " files there.\n";
+      } else {
+        std::vector<LearnedRule> off;
+        const std::int64_t id = database->add_learned_rule(extension, *folder, *outcome.run_id, clock.now(), off);
+        const LearnedRule added{id, extension, *folder, true, *outcome.run_id};
+        out << "Added " << describe_learned_rule(added, home) << ": from now on, idle ." << printable(extension)
+            << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
+               "rules.\n";
+        print_switched_off(off, home, out);
+      }
     } catch (const DatabaseError& e) {
       err << "foldaway: the Learned rule could not be saved: " << printable(e.what()) << ". The file did move.\n";
       learned_ok = false;

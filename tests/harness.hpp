@@ -11,6 +11,8 @@
 // - Prompts: run() gives the program /dev/null as standard input (not a terminal), so a command that asks (`start`,
 //   `run --backlog`, `fix`) refuses instead of waiting and no test hangs. run_with_answers() pipes answer lines in
 //   and sets FOLDAWAY_TEST_ASSUME_TERMINAL=1, so `input_is_terminal()` (`src/prompt.hpp`) treats the pipe as a terminal.
+// - Two commands at once: start_answering() starts the program with its standard input left open and returns a
+//   Running, so a test can wait for a question, run another command meanwhile, then answer.
 #pragma once
 #include <chrono>
 #include <filesystem>
@@ -26,6 +28,36 @@ struct Result {
   int exit_status = -1;  // process exit code, or 128 + signal number if it was killed
   std::string out;
   std::string err;
+};
+
+// A program still running, started by Sandbox::start_answering. Its standard input is a pipe that stays open, so a
+// test can wait for a question, do something else (such as run a second command), and only then answer. Every wait has
+// a deadline, so a test fails instead of hanging. Destroying it before finish() kills the program.
+class Running {
+ public:
+  Running(Running&& other) noexcept;
+  Running& operator=(Running&&) = delete;
+  Running(const Running&) = delete;
+  ~Running();
+
+  // Reads what the program prints until its standard output holds text. Throws if the program ends, or 30 seconds
+  // pass, first.
+  void wait_for_output(const std::string& text);
+  // Writes one answer line to the program.
+  void answer(const std::string& line);
+  // Closes the program's standard input (a missing answer then reads as the end of input), waits for it to end and
+  // returns everything it printed.
+  Result finish();
+
+ private:
+  friend class Sandbox;
+  Running(int pid, int in, int out, int err) : pid_(pid), in_(in), out_(out), err_(err) {}
+  // Waits up to timeout_ms for output and reads what is there; false once both outputs have closed.
+  bool read_some(int timeout_ms);
+
+  int pid_ = -1;
+  int in_ = -1, out_ = -1, err_ = -1;
+  Result result_;
 };
 
 // Sets a file's modified date and, if given, its date-added (the date the file system records when a file arrives in
@@ -73,6 +105,10 @@ class Sandbox {
   // FOLDAWAY_TEST_ASSUME_TERMINAL, a test-build hook, so it asks its questions. Each answer is one line.
   Result run_with_answers(const std::vector<std::string>& args, const std::string& answers) const;
 
+  // As run_with_answers, but the program is left running with its standard input open: the test answers through the
+  // Running it returns, when it chooses.
+  Running start_answering(const std::vector<std::string>& args) const;
+
   // The readiness check's wait for the program, through FOLDAWAY_TEST_SETTLE_SECONDS. 0 by default so tests do not
   // spend seconds on each call; a test of the wait itself sets it.
   // 0 to 60: the program ignores anything else and waits its usual 3 seconds.
@@ -104,7 +140,10 @@ class Sandbox {
   std::optional<int> service_exit_ = 113;
   std::filesystem::path tools_;  // a temp folder of its own for the launchctl stand-in, removed with the Sandbox
 
-  Result run_process(const std::vector<std::string>& args, const std::string* answers) const;
+  // Starts the program; with answering, its standard input is a pipe the Running writes to and the program treats
+  // as a terminal, otherwise /dev/null.
+  // answers, if given, are written to it before the program starts.
+  Running start_process(const std::vector<std::string>& args, bool answering, const std::string* answers) const;
 };
 
 }  // namespace harness

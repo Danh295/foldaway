@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <array>
+#include <csignal>
 #include <fstream>
 #include <cerrno>
 #include <cstdlib>
@@ -27,6 +28,19 @@ timespec to_timespec(std::chrono::system_clock::time_point t) {
   const auto whole = std::chrono::floor<std::chrono::seconds>(t.time_since_epoch());
   const auto rest = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch() - whole);
   return {static_cast<time_t>(whole.count()), static_cast<long>(rest.count())};
+}
+
+// Writes all of text to a pipe. A program that has already ended gives an error (EPIPE, with SIGPIPE ignored so the
+// tests themselves are not stopped), not a crash.
+void write_all(int fd, std::string_view text) {
+  static const bool ignoring = [] { return std::signal(SIGPIPE, SIG_IGN) != SIG_ERR; }();
+  (void)ignoring;
+  while (!text.empty()) {
+    const ssize_t n = write(fd, text.data(), text.size());
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) throw std::system_error(errno, std::generic_category(), "write answers");
+    text.remove_prefix(static_cast<std::size_t>(n));
+  }
 }
 }  // namespace
 
@@ -74,30 +88,38 @@ void Sandbox::write_rules(const std::string& text) const {
   std::ofstream(rules_path(), std::ios::binary) << text;
 }
 
-Result Sandbox::run(const std::vector<std::string>& args) const { return run_process(args, nullptr); }
-
-Result Sandbox::run_with_answers(const std::vector<std::string>& args, const std::string& answers) const {
-  return run_process(args, &answers);
+Result Sandbox::run(const std::vector<std::string>& args) const {
+  return start_process(args, false, nullptr).finish();
 }
 
-Result Sandbox::run_process(const std::vector<std::string>& args, const std::string* answers) const {
+Result Sandbox::run_with_answers(const std::vector<std::string>& args, const std::string& answers) const {
+  return start_process(args, true, &answers).finish();
+}
+
+Running Sandbox::start_answering(const std::vector<std::string>& args) const {
+  return start_process(args, true, nullptr);
+}
+
+Running Sandbox::start_process(const std::vector<std::string>& args, bool answering,
+                               const std::string* answers) const {
   int out_pipe[2], err_pipe[2], in_pipe[2];
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(in_pipe) != 0) {
     throw std::system_error(errno, std::generic_category(), "pipe");
   }
-  // Answers are short, well under a pipe's buffer, so they are written in full before the program starts and the
-  // pipe closed: the program reads them, then the end of input, and never waits on the test.
+  // Answers given up front are short, well under a pipe's buffer, so they are written in full before the program
+  // starts and the pipe is closed by finish(): the program reads them, then the end of input, and never waits on
+  // the test.
   if (answers) {
-    std::string_view rest(*answers);
-    while (!rest.empty()) {
-      const ssize_t n = write(in_pipe[1], rest.data(), rest.size());
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) throw std::system_error(errno, std::generic_category(), "write answers");
-      rest.remove_prefix(static_cast<std::size_t>(n));
+    try {
+      write_all(in_pipe[1], *answers);
+    } catch (...) {
+      for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], in_pipe[0], in_pipe[1]}) close(fd);
+      throw;
     }
   }
-  close(in_pipe[1]);
-
+  // The test's ends of the pipes must not leak into this or a later child (two commands at once): a child holding
+  // another's answer pipe would keep it from ever seeing the end of input.
+  for (int fd : {in_pipe[1], out_pipe[0], err_pipe[0]}) fcntl(fd, F_SETFD, FD_CLOEXEC);
   std::vector<std::string> storage{FOLDAWAY_BIN};
   storage.insert(storage.end(), args.begin(), args.end());
   std::vector<char*> argv;
@@ -117,7 +139,7 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::str
   env_storage.push_back("FOLDAWAY_TEST_SETTLE_SECONDS=" + std::to_string(settle_seconds_));
   env_storage.push_back("FOLDAWAY_TEST_NOTIFY_FILE=" + notification_path().string());
   for (const auto& [name, value] : faults_) env_storage.push_back(name + "=" + value);
-  if (answers) env_storage.push_back("FOLDAWAY_TEST_ASSUME_TERMINAL=1");
+  if (answering) env_storage.push_back("FOLDAWAY_TEST_ASSUME_TERMINAL=1");
   // The stand-in for launchctl, so the real service on this machine never changes what a test sees.
   // Kept outside the root, so tests that compare the home folder's contents never see it.
   const fs::path launchctl = tools_ / "fake-launchctl";
@@ -139,12 +161,12 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::str
   if (pid < 0) throw std::system_error(errno, std::generic_category(), "fork");
   if (pid == 0) {
     // Without answers, standard input is /dev/null, so the program never reads the terminal the tests run in.
-    const int in = answers ? in_pipe[0] : open("/dev/null", O_RDONLY);
+    const int in = answering ? in_pipe[0] : open("/dev/null", O_RDONLY);
     if (in < 0) _exit(125);
     dup2(in, STDIN_FILENO);
     dup2(out_pipe[1], STDOUT_FILENO);
     dup2(err_pipe[1], STDERR_FILENO);
-    for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], in_pipe[0]}) close(fd);
+    for (int fd : {out_pipe[0], out_pipe[1], err_pipe[0], err_pipe[1], in_pipe[0], in_pipe[1]}) close(fd);
     if (in != in_pipe[0]) close(in);
     if (chdir(root_.c_str()) != 0) _exit(126);
     execve(FOLDAWAY_BIN, argv.data(), envp.data());
@@ -154,27 +176,76 @@ Result Sandbox::run_process(const std::vector<std::string>& args, const std::str
   close(err_pipe[1]);
   close(in_pipe[0]);
 
-  Result result;
-  std::array<pollfd, 2> fds{{{out_pipe[0], POLLIN, 0}, {err_pipe[0], POLLIN, 0}}};
-  int open_count = 2;
-  while (open_count > 0) {
-    if (poll(fds.data(), fds.size(), -1) < 0 && errno != EINTR) break;
-    for (size_t i = 0; i < fds.size(); ++i) {
-      if (fds[i].fd < 0 || !(fds[i].revents & (POLLIN | POLLHUP))) continue;
-      std::array<char, 4096> buffer;
-      ssize_t n = read(fds[i].fd, buffer.data(), buffer.size());
-      if (n > 0) {
-        (i == 0 ? result.out : result.err).append(buffer.data(), static_cast<size_t>(n));
-      } else {
-        close(fds[i].fd);
-        fds[i].fd = -1;
-        --open_count;
-      }
+  if (!answering) {
+    close(in_pipe[1]);
+    in_pipe[1] = -1;
+  }
+  return Running(pid, in_pipe[1], out_pipe[0], err_pipe[0]);
+}
+
+Running::Running(Running&& other) noexcept
+    : pid_(other.pid_), in_(other.in_), out_(other.out_), err_(other.err_), result_(std::move(other.result_)) {
+  other.pid_ = other.in_ = other.out_ = other.err_ = -1;
+}
+
+Running::~Running() {
+  if (pid_ < 0) return;
+  kill(pid_, SIGKILL);
+  for (int fd : {in_, out_, err_}) {
+    if (fd >= 0) close(fd);
+  }
+  int status = 0;
+  while (waitpid(pid_, &status, 0) < 0 && errno == EINTR) {}
+}
+
+bool Running::read_some(int timeout_ms) {
+  std::array<pollfd, 2> fds{{{out_, POLLIN, 0}, {err_, POLLIN, 0}}};
+  if (out_ < 0 && err_ < 0) return false;
+  const int ready = poll(fds.data(), fds.size(), timeout_ms);
+  if (ready < 0 && errno != EINTR) throw std::system_error(errno, std::generic_category(), "poll");
+  if (ready <= 0) return true;
+  for (size_t i = 0; i < fds.size(); ++i) {
+    if (fds[i].fd < 0 || fds[i].revents == 0) continue;  // POLLERR or POLLNVAL too: the read below ends it
+    std::array<char, 4096> buffer;
+    const ssize_t n = read(fds[i].fd, buffer.data(), buffer.size());
+    if (n > 0) {
+      (i == 0 ? result_.out : result_.err).append(buffer.data(), static_cast<size_t>(n));
+    } else if (n == 0 || errno != EINTR) {
+      close(fds[i].fd);
+      (i == 0 ? out_ : err_) = -1;
     }
   }
+  return out_ >= 0 || err_ >= 0;
+}
 
+void Running::wait_for_output(const std::string& text) {
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (result_.out.find(text) == std::string::npos) {
+    if (std::chrono::steady_clock::now() > deadline) {
+      throw std::runtime_error("the program never printed \"" + text + "\"; it printed: " + result_.out + result_.err);
+    }
+    if (!read_some(100)) {
+      throw std::runtime_error("the program ended before printing \"" + text + "\"; it printed: " + result_.out +
+                               result_.err);
+    }
+  }
+}
+
+void Running::answer(const std::string& line) {
+  if (in_ < 0) throw std::logic_error("the program's standard input is closed");
+  write_all(in_, line + "\n");
+}
+
+Result Running::finish() {
+  if (in_ >= 0) {
+    close(in_);
+    in_ = -1;
+  }
+  while (read_some(-1)) {}
   int status = 0;
-  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  while (waitpid(pid_, &status, 0) < 0 && errno == EINTR) {}
+  pid_ = -1;
+  Result result = std::move(result_);
   if (WIFEXITED(status)) result.exit_status = WEXITSTATUS(status);
   else if (WIFSIGNALED(status)) result.exit_status = 128 + WTERMSIG(status);
   return result;
