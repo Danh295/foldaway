@@ -34,7 +34,7 @@ that moves files leaves a **Receipt**, `undo` puts a Run's files back, and `fix`
 
 ## Install
 
-With Homebrew, from v0.1.0. **The tap is not published yet**, so these lines do not work until then:
+With Homebrew (v0.1.0 is the current release):
 
 ```
 brew install danh295/foldaway/foldaway
@@ -42,10 +42,12 @@ foldaway start
 brew services start foldaway
 ```
 
-The first line taps `Danh295/homebrew-foldaway` and trusts only this formula, which Homebrew asks for before
-installing from a tap it does not run itself. The last line starts the [timer](#run-it-on-a-timer).
+The first line taps [`Danh295/homebrew-foldaway`](https://github.com/Danh295/homebrew-foldaway) and trusts only this
+formula, which Homebrew asks for before installing from a tap it does not run itself. Homebrew builds foldaway from
+source, installing CMake for the build if you don't have it. The last line starts the [timer](#run-it-on-a-timer).
 
-Until then, [build from source](#build-from-source) and put `build-release/foldaway` somewhere on your `PATH`.
+To install without Homebrew, [build from source](#build-from-source) and put `build-release/foldaway` somewhere on
+your `PATH` (there is no timer then).
 
 ## First-time setup: `foldaway start`
 
