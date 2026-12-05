@@ -57,7 +57,9 @@ intent record before moving, and flag anything unexplainable as needs-review ins
 - Flow: `/grill-with-docs` -> `/to-spec` -> `/to-tickets` -> per-ticket `/implement`. Issues are tracked as local
   markdown under `.scratch/` once `/setup-matt-pocock-skills` has run.
 - Claude writes the code. When the user asks why, explain in plain words with no unexplained jargon.
-- Commits and PRs carry no attribution lines. Do not push or publish anything without asking.
+- Commits and PRs carry no attribution lines, with one exception: when the commit's author isn't Danny (a cloud session
+  commits as Claude), end the message with `Co-authored-by: Danny <79547297+Danh295@users.noreply.github.com>` so the
+  commit counts on his GitHub contributions. Never credit Claude or any AI. Do not push or publish anything without asking.
 
 ## Agent skills
 
