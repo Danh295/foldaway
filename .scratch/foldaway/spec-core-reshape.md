@@ -125,7 +125,9 @@ same text and returns the same exit status as today, and every existing test pas
   stay as they are. A real bug found along the way becomes its own ticket.
 - The order *between* stdout and stderr may shift, because reports are rendered after the work instead of printed as
   it goes (user decision, 2026-12-06). This is visible only where both streams land in one file: the Homebrew
-  service's log, which nothing reads (`status` uses the saved last error).
+  service's log, which the README offers as a plain history of what the timer did. A timer Run's Receipt lines and its
+  problem lines keep their own order but may come out in a different order relative to each other there.
+  Output cut short by a crash is not a concern: stdout to a pipe or file is already buffered and lost on a kill today.
 - The failure rule for every new module: a failure before any file is touched comes back as an error the caller must
   handle; a failure after some files moved is a field in the report, next to what did move. This replaces bool-plus-print
   helpers, "a null database means empty", and the Mover's double channel (a thrown error plus an error string).

@@ -11,5 +11,5 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Absorbed cleanups; Fur
 - [ ] The existing source-text boundary test also checks that only the Session, the Record and the Mover reach the database, and that no command module reads standard input or writes to an output stream
 - [ ] Any helper module left empty or grab-bag by tickets 19-36 is folded or deleted; small header grab-bags are split by concept
 - [ ] CLAUDE.md's module list matches the new modules
-- [ ] Every existing test passes unchanged, with sanitizers; command text, order within stdout and within stderr, and exit statuses are unchanged
+- [ ] Every existing test passes, with sanitizers, and no existing assertion is weakened (this ticket extends the boundary test); command text, order within stdout and within stderr, and exit statuses are unchanged
 - [ ] New code is added beside the old, callers are moved, and the old code is deleted in this ticket (or the ticket names which later ticket deletes it)
