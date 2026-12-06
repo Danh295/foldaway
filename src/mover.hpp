@@ -159,15 +159,10 @@ class Mover {
   // fix (ticket 14): a new Run of kind fix with one Move, through the same protocol (saved as planned first, the file
   // checked again, missing folders made, renamed without ever replacing anything, "name (2)" when taken). The Move's
   // original path is where the file is now, which recovery compares; request.put_back is where undo puts it. The
-  // caller holds the Lock and has checked the folder (Planner::destination_problem).
+  // caller holds the Lock and has checked the folder (Planner::fix_folder_problem).
   FixOutcome fix(const FixRequest& request);
 
  private:
-  // How much the check before a rename looks at: everything, or (between "name (N)" attempts) all but the dates.
-  enum class Depth { full, quick };
-  // Why the file can no longer move as planned, if anything changed since the Plan was made.
-  std::optional<SkipReason> changed_since_plan(const Decision& decision, const RulesFile& rules, Depth depth,
-                                               std::string& detail) const;
   // Carries out one Move, filling in outcome (whose decision is set).
   void move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules);
   // Moves one file back for undo, filling in outcome.

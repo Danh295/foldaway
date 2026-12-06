@@ -37,12 +37,6 @@ void take_from_record(Database& database, Planner& planner, Rules& rules, bool h
 
 }  // namespace
 
-Planner Planner::for_folder_check(const Filesystem& filesystem, const Clock& clock, const std::filesystem::path& home) {
-  Planner planner(filesystem, clock);
-  planner.reserve_folder(data_folder(home));
-  return planner;
-}
-
 RunPlan Planner::for_run(const LockedSession& session, Rules& rules, const Hooks& hooks) {
   Planner planner(session.filesystem(), session.clock(), settle_wait(hooks));
   planner.reserve_folder(data_folder(session.home()));

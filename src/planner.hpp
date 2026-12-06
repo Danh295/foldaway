@@ -12,6 +12,7 @@
 #include "clock.hpp"
 #include "config.hpp"
 #include "filesystem.hpp"
+#include "journal.hpp"
 
 namespace foldaway {
 
@@ -89,6 +90,22 @@ std::string with_counter(const std::string& name, int counter);
 bool at_or_below(const Filesystem& filesystem, const std::filesystem::path& path,
                  const std::filesystem::path& folder);
 
+// What the Planner saw of a file that moves, which it compares again just before the move (Planner::recheck) and
+// gives the Mover for the intent record (Planner::intent). Private to the Planner: no other module reads or sets it.
+class SeenAtPlan {
+ private:
+  friend class Planner;
+  // The file's size, modified time and identity at the readiness check's second look.
+  std::optional<FileState> settled_as;
+  // The Rule that matched (also kept with the Move as a frozen copy), the Source folder's identity, and the nearest
+  // folder at or above the destination folder that existed when the Plan was made (the destination folder itself if
+  // it existed), with its identity.
+  std::optional<Rule> rule;
+  std::optional<FolderIdentity> source_folder_seen;
+  std::filesystem::path destination_anchor;
+  std::optional<FolderIdentity> destination_anchor_seen;
+};
+
 // One decision of the Plan: a file that would move to a destination by a Rule, or an item left alone and why.
 struct Decision {
   std::filesystem::path source_folder;  // the Source folder the item is in, as named in the rules file
@@ -98,17 +115,8 @@ struct Decision {
                                       // when the item is left alone
   std::optional<SkipReason> skip;     // set when the item is left alone
   std::string detail;                 // more about the skip, e.g. "folder" for wrong_kind_of_item; may be empty
-  // For a plain file that passed the readiness check: its size, modified time and identity at the second look, which
-  // Planner::still_settled compares again just before the move.
-  std::optional<FileState> settled_as;
-  // For a file that moves, what the Mover compares again just before the move: the Rule that matched (also kept
-  // with the Move as a frozen copy), the Source folder's identity, and the nearest folder at or above the
-  // destination folder that existed when the Plan was made (the destination folder itself if it existed), with its
-  // identity.
-  std::optional<Rule> rule;
-  std::optional<FolderIdentity> source_folder_seen;
-  std::filesystem::path destination_anchor;
-  std::optional<FolderIdentity> destination_anchor_seen;
+  // What the Planner saw of a file that moves, for its re-check just before the move; only the Planner reads it.
+  SeenAtPlan seen;
 
   // A match-only Plan leaves both skip and destination empty, so a move needs a destination too.
   bool moves() const { return !skip.has_value() && !destination.empty(); }
@@ -149,8 +157,8 @@ class Planner {
   // For a Run: everything. The reserved data folder, the holds for Moves needing review, the enabled Learned rules
   // (added to rules, after the rules file's own) and the Backlog cutoff, read through session in that order, then the
   // Plan, with the readiness wait. Call after Recovery, so a Move it just flagged is held. Throws DatabaseError if the
-  // Record cannot be read; nothing is planned then. The Planner comes back with the Plan: the Mover re-checks each
-  // Decision with it (until ticket 24).
+  // Record cannot be read; nothing is planned then. The Planner comes back with the Plan: the Mover asks it to
+  // re-check each Decision just before its rename (recheck).
   static RunPlan for_run(const LockedSession& session, Rules& rules, const Hooks& hooks);
 
   // For a preview (the dry run and `why`): the Plan a Run would make now, the same as for_run, read through an
@@ -168,9 +176,13 @@ class Planner {
   // readiness wait (PlanDepth::match_only).
   static Plan match_only(const RulesFile& rules, const Filesystem& filesystem, const Clock& clock);
 
-  // The Planner `fix` checks a chosen folder with (destination_problem), with foldaway's data folder under home
-  // reserved. Ticket 24 turns that check into a Planner verb.
-  static Planner for_folder_check(const Filesystem& filesystem, const Clock& clock, const std::filesystem::path& home);
+  // `fix`'s check of the folder a person chose for file: why it could not move there, if any, by the Plan's own
+  // destination checks, with foldaway's data folder under home reserved and every Source folder of rules (by identity
+  // where it exists, and by path, existing or not) kept from receiving it. Sets detail for a reason that has one.
+  static std::optional<SkipReason> fix_folder_problem(const Filesystem& filesystem, const Clock& clock,
+                                                      const std::filesystem::path& home, const RulesFile& rules,
+                                                      const std::filesystem::path& file,
+                                                      const std::filesystem::path& folder, std::string& detail);
 
   // --- The Planner itself ---
 
@@ -202,15 +214,36 @@ class Planner {
 
   Plan plan(const RulesFile& rules, PlanDepth depth = PlanDepth::full) const;
 
-  // The check just before a move: whether the file still has the size, modified time and identity (disk and
-  // inode) the Plan saw. False for a
-  // Decision that does not move or a file that changed or vanished since; such a file is then left alone as still
-  // downloading.
+  // What the intent record holds for a Decision that moves: its paths, the Rule's name, the Rule frozen with its idle
+  // time from rules (the RulesFile the Plan was made from), and the file as the readiness check saw it. Empty for a
+  // Decision that does not move.
+  static std::optional<PlannedMove> intent(const Decision& decision, const RulesFile& rules);
+
+  // How much the re-check looks at: everything, or (between "name (N)" attempts) all but the dates.
+  enum class RecheckDepth { full, quick };
+
+  // The re-check of one Decision just before its rename, which the Mover asks for before every attempt: why the file
+  // can no longer move as planned, if anything changed since the Plan was made. In order: the Source folder is the
+  // one the Plan saw; the file is still there and settled as the readiness check saw it; (full only) it is still
+  // idle, its dates read again and counted to the time of this check, not the Plan's; the destination passes the
+  // Plan's own checks against source_folders (Plan::source_folders); the nearest existing folder at or above the
+  // destination folder is the one the Plan saw, or one in made_this_run (folders the Run made); and, last, so
+  // nothing slow comes between it and the rename, the file is still settled. rules is the RulesFile the Plan was
+  // made from (for idle times). Sets detail for a reason that has one.
+  std::optional<SkipReason> recheck(const Decision& decision, const RulesFile& rules,
+                                    const SourceFolders& source_folders,
+                                    const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
+                                    std::string& detail) const;
+
+  // Whether the file still has the size, modified time and identity (disk and inode) the Plan saw. False for a
+  // Decision that does not move or a file that changed or vanished since. Part of the re-check; public only for the
+  // Planner's existing tests (ticket 37).
   bool still_settled(const Decision& decision) const;
 
+ private:
   // Why a file in a Source folder (named by its identity and disk) could not move into this destination folder, if
-  // any: the Plan's own destination checks, which the Mover asks again just before each move. source_folders are
-  // the identities of all Source folders (Plan::source_folders). Sets detail for a reason that has one.
+  // any: the Plan's own destination checks, asked again by the re-check and by fix_folder_problem. Sets detail for a
+  // reason that has one.
   std::optional<SkipReason> destination_problem(const std::optional<FolderIdentity>& source_id,
                                                 std::optional<std::uint64_t> source_disk,
                                                 const std::filesystem::path& destination,
@@ -225,7 +258,6 @@ class Planner {
   };
   ExistingFolder nearest_existing_folder(const std::filesystem::path& path) const;
 
- private:
   // A file that would move once it passes the readiness check, with what the first look saw. Its destination name
   // is chosen only after the check, so a file that is still changing does not take a name from one that moves.
   struct Candidate {

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "idle.hpp"
+#include "paths.hpp"
 #include "rule_engine.hpp"
 #include "text.hpp"
 
@@ -251,7 +252,97 @@ void Planner::hold_for_review(const std::filesystem::path& path, std::string det
 }
 
 bool Planner::still_settled(const Decision& decision) const {
-  return decision.moves() && decision.settled_as && filesystem_.file_state(decision.source) == decision.settled_as;
+  return decision.moves() && decision.seen.settled_as &&
+         filesystem_.file_state(decision.source) == decision.seen.settled_as;
+}
+
+std::optional<PlannedMove> Planner::intent(const Decision& decision, const RulesFile& rules) {
+  // A Decision that moves always has these from the Planner; one without them is left out rather than guessed at.
+  if (!decision.moves() || !decision.seen.rule || !decision.seen.settled_as) return std::nullopt;
+  const Rule& rule = *decision.seen.rule;
+  return PlannedMove{decision.source, decision.destination, decision.rule_name,
+                     frozen_rule(rule, idle_hours_for(rule, rules)), *decision.seen.settled_as, std::nullopt,
+                     std::nullopt, std::nullopt};
+}
+
+std::optional<SkipReason> Planner::recheck(const Decision& decision, const RulesFile& rules,
+                                           const SourceFolders& source_folders,
+                                           const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
+                                           std::string& detail) const {
+  // The Source folder: a folder swapped in under the same name holds other files, whatever their names.
+  if (const auto now = filesystem_.folder_identity(decision.source_folder); now != decision.seen.source_folder_seen) {
+    detail = now ? "the Source folder" : "the Source folder is gone";
+    return SkipReason::folder_changed;
+  }
+  // The file itself: still there, with the size, modified time and identity the readiness check saw. Asked first for
+  // the plainest reason (a changed file is also no longer idle), and again last, just before the rename.
+  if (!filesystem_.file_state(decision.source)) {
+    detail = "gone or unreadable";
+    return SkipReason::unreadable_file;
+  }
+  if (!still_settled(decision)) {
+    detail = "changed since it was checked";
+    return SkipReason::still_downloading;
+  }
+  // Still idle, with its dates read again (it may have been opened since) and counted to now, the time of this
+  // check. Skipped between "name (N)" attempts, as reading the last-opened date asks Spotlight, which is slow, and a
+  // few milliseconds cannot make a file not idle unless it is touched, which the settled check below sees.
+  if (depth == RecheckDepth::full) {
+    const std::optional<FileDates> dates = filesystem_.file_dates(decision.source);
+    if (!dates) {
+      detail = "gone or unreadable";
+      return SkipReason::unreadable_file;
+    }
+    IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(*decision.seen.rule, rules), clock_.now());
+    if (verdict.state != IdleState::idle) {
+      detail = std::move(verdict.detail);
+      return verdict.state == IdleState::waiting ? SkipReason::not_idle_yet : SkipReason::date_in_future;
+    }
+  }
+  // The destination: the Plan's own checks again, then the folder itself.
+  const std::filesystem::path folder = decision.destination.parent_path();
+  if (const auto problem = destination_problem(decision.seen.source_folder_seen,
+                                               filesystem_.disk_of(decision.source_folder), folder, source_folders,
+                                               detail)) {
+    return problem;
+  }
+  // The nearest folder that exists at or above the destination must be the one the Plan saw (so a replaced
+  // "~/Sorted" is noticed even while "~/Sorted/PDFs" does not exist yet), unless this Run made it.
+  const ExistingFolder now = nearest_existing_folder(folder);
+  const bool same =
+      (now.path == decision.seen.destination_anchor && now.identity == decision.seen.destination_anchor_seen) ||
+      (now.identity && made_this_run.contains(*now.identity));
+  if (!same) {
+    detail = "the destination folder";
+    return SkipReason::folder_changed;
+  }
+  // Last, so nothing slow comes between it and the rename: the file still has the size, modified time and identity
+  // the readiness check saw, which the intent record holds.
+  if (!still_settled(decision)) {
+    detail = "changed since it was checked";
+    return SkipReason::still_downloading;
+  }
+  return std::nullopt;
+}
+
+std::optional<SkipReason> Planner::fix_folder_problem(const Filesystem& filesystem, const Clock& clock,
+                                                      const std::filesystem::path& home, const RulesFile& rules,
+                                                      const std::filesystem::path& file,
+                                                      const std::filesystem::path& folder, std::string& detail) {
+  Planner planner(filesystem, clock);
+  planner.reserve_folder(data_folder(home));
+  // Read in this order: the file's folder (identity, then disk), then each Source folder.
+  const std::filesystem::path from = file.parent_path();
+  const std::optional<FolderIdentity> source_id = filesystem.folder_identity(from);
+  const std::optional<std::uint64_t> source_disk = filesystem.disk_of(from);
+  // Every Source folder by identity where it exists, and by path whether it exists or not (unlike the Plan, which
+  // keeps a path only for a Source folder that does not exist).
+  SourceFolders sources;
+  for (const std::filesystem::path& source : rules.sources) {
+    if (const auto id = filesystem.folder_identity(source)) sources.identities.insert(*id);
+    sources.paths.push_back(source);
+  }
+  return planner.destination_problem(source_id, source_disk, folder, sources, detail);
 }
 
 Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
@@ -429,14 +520,14 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
     decision.skip = verdict.skip;
     decision.detail = verdict.detail;
     if (decision.skip) continue;
-    decision.settled_as = now;
-    decision.rule = *candidate.rule;
-    decision.source_folder_seen = candidate.source_id;
+    decision.seen.settled_as = now;
+    decision.seen.rule = *candidate.rule;
+    decision.seen.source_folder_seen = candidate.source_id;
     const std::string folder = candidate.folder.string();
     auto anchor = anchors.find(folder);
     if (anchor == anchors.end()) anchor = anchors.emplace(folder, nearest_existing_folder(candidate.folder)).first;
-    decision.destination_anchor = anchor->second.path;
-    decision.destination_anchor_seen = anchor->second.identity;
+    decision.seen.destination_anchor = anchor->second.path;
+    decision.seen.destination_anchor_seen = anchor->second.identity;
     auto key = folder_keys.find(folder);
     if (key == folder_keys.end()) key = folder_keys.emplace(folder, claim_folder_key(candidate.folder)).first;
     if (auto name = free_name(candidate.folder, key->second, decision.source.filename().string(), claimed)) {
