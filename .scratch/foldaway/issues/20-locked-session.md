@@ -44,9 +44,10 @@ text, order within each stream and exit statuses unchanged.
 - **Orders kept on purpose:** the timer Run does take → open_record → read rules (save the last error and stop) →
   leave out the data folder → recover; the manual Run the same without the rules step. `start` does take → make/read
   the rules file → open_record, and **never calls `recover()`**: `start` ran no Recovery before this ticket, so adding
-  it would be a behaviour change. Criterion 1's "runs Recovery first" therefore holds for `run`, `undo` and `fix` only;
-  `start` reaches the Record through a locked Session that skips step 3. A later ticket (35) may add it only as an
-  agreed behaviour change. Ticket 29 should make the Mover only from a Session that has recovered (start makes none).
+  it would be a behaviour change. The "What to build" line's "runs Recovery first" therefore holds for `run`, `undo`
+  and `fix` only; `start` reaches the Record through a locked Session that skips step 3. A later ticket (35) may add
+  it only as an agreed behaviour change. Ticket 29 should make the Mover only from a Session that has recovered (start
+  makes none).
 - **Filesystem:** passed in by the caller. `run`, `undo`, `fix` pass the command Filesystem (`command_filesystem`);
   `start` passes a `RealFilesystem`, so `FOLDAWAY_TEST_DENY_FOLDER` still reaches only `run`, `undo` and `fix`.
   Recovery still makes a throwaway Planner for the Mover (until ticket 29) but now uses the Session's Clock.
