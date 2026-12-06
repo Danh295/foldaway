@@ -44,8 +44,9 @@ enum class SkipReason {
   // The file's latest date is later than now, so its idle time cannot be told; detail names the date. Not moved while
   // it is, unless the Rule's idle time is 0, which moves a settled file whatever its dates say.
   date_in_future,
-  // Given only by the Mover's check just before a move. The Source folder or the destination folder is no longer the
-  // folder the Plan saw (it was replaced, or a folder appeared where the Plan saw none); detail says which.
+  // Given only by the re-check just before a move (Planner::recheck). The Source folder or the destination folder is
+  // no longer the folder the Plan saw (it was replaced, or a folder appeared where the Plan saw none); detail says
+  // which.
   folder_changed,
   // Every "name (N)" up to the Mover's limit was taken.
   name_collision_unresolved,
