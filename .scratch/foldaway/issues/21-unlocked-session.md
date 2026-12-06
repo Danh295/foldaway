@@ -37,8 +37,9 @@ existing test file edited; command text, order within each stream and exit statu
   `DatabaseError` past the Record, can fold the two catches into one.
 - **Deleted:** every `Database::open_existing` call outside the Session. `open_existing` itself stays as the
   database's opener, now called only by `session.cpp`.
-- **Not done here (left for the Looking tickets 30 and 31):** the Session does not supply the Filesystem or take
-  a Clock yet. The dry run, `why` and `unsorted` still make their own `RealFilesystem`/`SystemClock`, and
+- **Not done here, and no ticket names it yet:** the spec's Session section says the Session supplies the
+  Filesystem (the real one for an unlocked Session) and takes the Clock as an input; the unlocked Session does neither
+  yet (the natural home is the Looking tickets 30 and 31). The dry run, `why` and `unsorted` still make their own `RealFilesystem`/`SystemClock`, and
   `review resolve` still stamps with `SystemClock`. Those commands use the Filesystem before they open the Record
   (leaving out the data folder), so moving it onto the Session belongs with the report reshape, where the order of
   stderr lines can be kept on purpose.
