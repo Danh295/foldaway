@@ -118,7 +118,7 @@ std::int64_t microseconds(Database::Time t) {
   return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
 }
 
-std::string kind_text(RunKind kind) { return std::string(word(kind)); }
+std::string_view kind_text(RunKind kind) { return word(kind); }
 
 // A stored word read back as its value. The schema's CHECKs allow only these words, so anything else is a damaged
 // database.

@@ -48,7 +48,8 @@ file edited; command text, order within each stream and exit statuses unchanged.
   is still the database's, until 28). `Rules::add_learned_rules(const Record&)` reads `enabled_learned_rules()`. The
   Planner purposes take the holds, the Learned rules and the Backlog cutoff from `session.record()`. `unsorted` adds
   Learned rules through the Record. `fix`'s hold check and "a Learned rule already sends this" go through
-  `Record(*database)`. `ask_backlog_again` reads the cutoff through `Record(database)`. The Receipt and `why` only swap
+  `Record(*database)` (until ticket 36 gives `fix` its Session's Record). `ask_backlog_again` reads the cutoff through
+  `Record(database)` (until ticket 35). The Receipt and `why` only swap
   string compares for enums and `counts_as_moved`: their facts and stories move in tickets 26 and 27.
 - **Kept on purpose:** `Rules::add_learned_rules(Database&)`, a one-line forwarder kept only because
   `tests/rules_test.cpp` calls it (ticket 37 may remove it once tests can change). `Database::latest_undoable_run`,
