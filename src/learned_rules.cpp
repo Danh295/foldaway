@@ -18,18 +18,6 @@ std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem
          display_path(rule.destination, home) + ")";
 }
 
-void append_learned_rules(Database& database, RulesFile& rules) {
-  for (const LearnedRule& learned : database.learned_rules()) {
-    if (!learned.enabled) continue;
-    Rule rule;
-    rule.name = learned_rule_name(learned);
-    rule.destination = learned.destination;
-    rule.extensions = {learned.extension};
-    rule.learned_id = learned.id;
-    rules.rules.push_back(std::move(rule));
-  }
-}
-
 void print_switched_off(const std::vector<LearnedRule>& off, const std::filesystem::path& home, std::ostream& out) {
   for (const LearnedRule& rule : off) {
     out << "Turned off " << describe_learned_rule(rule, home) << ": only one Learned rule is on for each extension.\n";

@@ -6,7 +6,6 @@
 #include <string>
 #include <vector>
 
-#include "config.hpp"
 #include "database.hpp"
 #include "rule.hpp"
 
@@ -22,10 +21,6 @@ std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem
 
 // One line for each Learned rule switched off because another for its extension was switched on or added.
 void print_switched_off(const std::vector<LearnedRule>& off, const std::filesystem::path& home, std::ostream& out);
-
-// Adds the enabled Learned rules after the hand-written Rules, so they lose every tie, with no idle time of their own,
-// so the rules file's top-level one applies. Throws DatabaseError if they cannot be read.
-void append_learned_rules(Database& database, RulesFile& rules);
 
 // `rules learned` (switch empty) lists every Learned rule with its number; `rules learned off <id>` and `on <id>`
 // switch one. Never makes a database. Returns the exit status.
