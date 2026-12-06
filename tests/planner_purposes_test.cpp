@@ -214,7 +214,7 @@ TEST(PlannerPurposes, APreviewWithNoRecordYetMakesNothingAndGivesNoWarning) {
   EXPECT_FALSE(fs::exists(world.home.data_folder()));
 }
 
-TEST(PlannerPurposes, APreviewWithAnUnreadableRecordPlansWithoutHoldsOrLearnedRulesAndWarnsNamingTheCommand) {
+TEST(PlannerPurposes, APreviewWithAnUnreadableRecordLeavesOutLearnedRulesAndWarnsNamingTheCommand) {
   World world;
   world.home.write_rules(kRules);
   touch(world.home.downloads() / "held.pdf");
