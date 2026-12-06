@@ -15,7 +15,6 @@
 #include "clock.hpp"
 #include "command_setup.hpp"
 #include "database.hpp"
-#include "fault_filesystem.hpp"
 #include "filesystem.hpp"
 #include "learned_rules.hpp"
 #include "mover.hpp"
@@ -25,6 +24,7 @@
 #include "prompt.hpp"
 #include "review_command.hpp"
 #include "rule_engine.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 
@@ -72,15 +72,11 @@ Found classify(const Filesystem& filesystem, Database* database, const RulesFile
     // The newest done Move of this file that put it where it is now (by whatever spelling the user typed).
     // The path typed must be that destination too, in the same folder under the same name (letter case aside), so a
     // hard link elsewhere or under another name is not taken for the file foldaway moved.
-    const auto lower = [](std::string text) {
-      std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
-      return text;
-    };
     const std::optional<FolderIdentity> here = filesystem.folder_identity(path.parent_path());
     for (const MoveOfFile& m : database->done_moves_of_file(state.disk, state.inode)) {
       if (!same_file(filesystem.file_state(m.destination), state)) continue;
       if (!here || filesystem.folder_identity(m.destination.parent_path()) != here) continue;
-      if (lower(m.destination.filename().string()) != lower(path.filename().string())) continue;
+      if (lowercase(m.destination.filename().string()) != lowercase(path.filename().string())) continue;
       return {Found::Where::moved_by_foldaway, m};
     }
   }
@@ -172,12 +168,10 @@ bool refuse_if_held(const Filesystem& filesystem, Database* database, const File
 
 }  // namespace
 
-int fix_command(const std::filesystem::path& home, const RulesFile& rules, const std::string& file, std::istream& in,
-                std::ostream& out, std::ostream& err) {
+int fix_command(const std::filesystem::path& home, const RulesFile& rules, const std::string& file,
+                Filesystem& filesystem, std::istream& in, std::ostream& out, std::ostream& err) {
   std::error_code error;
   const std::filesystem::path as_typed = std::filesystem::absolute(file, error).lexically_normal();
-  const std::unique_ptr<Filesystem> disk = command_filesystem();
-  Filesystem& filesystem = *disk;
   SystemClock clock;
   const std::optional<FileState> state = filesystem.file_state(as_typed);
   if (error || as_typed.filename().empty() || !state) {

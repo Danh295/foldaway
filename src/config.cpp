@@ -17,6 +17,7 @@
 #include <toml++/toml.hpp>
 
 #include "paths.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
@@ -80,11 +81,6 @@ std::string path_problem(const std::string& text) {
     if (part == "..") return "must not contain \"..\"";
   }
   return "";
-}
-
-std::string lowercase(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-  return s;
 }
 
 class Loader {

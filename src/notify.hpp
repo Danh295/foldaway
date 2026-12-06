@@ -1,5 +1,7 @@
 #pragma once
 #include <cstddef>
+#include <filesystem>
+#include <optional>
 #include <string>
 
 namespace foldaway {
@@ -12,8 +14,9 @@ std::string moved_notification_text(std::size_t moved, bool receipt_saved);
 // notifications turned off, a hang) is ignored, it never prints, and it gives up after a few seconds. Nothing depends
 // on the banner being seen; `log` is the source of truth.
 //
-// In a build with test hooks (the CMake option FOLDAWAY_TEST_HOOKS), FOLDAWAY_TEST_NOTIFY_FILE names a file the
-// words are written to instead, so tests never show a real banner. A Release build never reads it.
-void notify_moved(std::size_t moved, bool receipt_saved) noexcept;
+// With words_file (given only by a test hook, Hooks::notify_file in hooks.hpp), the words are added to that file
+// instead, so tests never show a real banner.
+void notify_moved(std::size_t moved, bool receipt_saved,
+                  const std::optional<std::filesystem::path>& words_file) noexcept;
 
 }  // namespace foldaway

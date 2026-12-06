@@ -9,14 +9,10 @@
 #include "paths.hpp"
 #include "printable.hpp"
 #include "review_command.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
-
-// "1 file", "2 files".
-std::string count(std::int64_t n, const char* one, const char* many) {
-  return std::to_string(n) + " " + (n == 1 ? one : many);
-}
 
 // Adds one item left alone to its reason's tally.
 void add(std::vector<SkipCount>& counts, std::map<std::string, std::size_t>& index, const std::string& words,

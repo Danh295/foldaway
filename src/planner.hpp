@@ -68,11 +68,6 @@ enum class PlanDepth {
                // The name checks (excluded, temporary download name) still apply; the readiness wait does not.
 };
 
-// A name folded the way a case-insensitive Mac disk compares names: accents written as one letter or as a letter
-// plus a combining mark are made the same (Unicode decomposed form), then letter case is folded for every
-// alphabet, not just A-Z. Text that is not valid UTF-8 falls back to A-Z lowercasing.
-std::string fold_name(const std::string& text);
-
 // Plain words for a Skip reason, as printed: "no matching rule".
 const char* describe(SkipReason reason);
 

@@ -8,7 +8,6 @@
 #include "clock.hpp"
 #include "command_setup.hpp"
 #include "database.hpp"
-#include "fault_filesystem.hpp"
 #include "filesystem.hpp"
 #include "learned_rules.hpp"
 #include "mover.hpp"
@@ -16,11 +15,10 @@
 #include "planner.hpp"
 #include "printable.hpp"
 #include "review_command.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
-
-std::string files(std::size_t n) { return std::to_string(n) + (n == 1 ? " file" : " files"); }
 
 constexpr const char* kNothingToUndo = "Nothing to undo: no Run has files left to put back.\n";
 
@@ -69,7 +67,7 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
         << (left == 1 ? "its one remaining file has" : "its remaining files have") << " an unknown outcome.\n";
     return left;
   }
-  out << "Put back " << files(outcome.moved_back()) << " from Run " << outcome.undoing;
+  out << "Put back " << count(outcome.moved_back(), "file", "files") << " from Run " << outcome.undoing;
   if (left > 0) out << "; " << left << (left == 1 ? " left where it is" : " left where they are");
   out << ".\n";
   return left;
@@ -77,8 +75,8 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
 
 }  // namespace
 
-int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> run, std::ostream& out,
-                 std::ostream& err) {
+int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> run, Filesystem& filesystem,
+                 std::ostream& out, std::ostream& err) {
   const auto no_such_run = [&] {
     err << "There is no Run " << *run << ". \"foldaway log\" lists the Runs that moved files.\n";
     return 1;
@@ -99,8 +97,6 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
   if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
   if (!database) return nothing_to_undo();
 
-  const std::unique_ptr<Filesystem> disk = command_filesystem();
-  Filesystem& filesystem = *disk;
   SystemClock clock;
   // A Run that stopped part way is settled first, so a file it did move can be put back.
   bool recovered_needs_review = false;

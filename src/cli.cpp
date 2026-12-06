@@ -3,9 +3,7 @@
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -13,7 +11,6 @@
 #include <optional>
 #include <ostream>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -33,22 +30,19 @@
 #include "start_command.hpp"
 #include "receipt.hpp"
 #include "command_setup.hpp"
-#include "fault_filesystem.hpp"
+#include "hooks.hpp"
 #include "undo_command.hpp"
 #include "review_command.hpp"
+#include "service_check.hpp"
 #include "status_command.hpp"
 #include "fix_command.hpp"
 #include "learned_rules.hpp"
 #include "why_command.hpp"
 #include "version.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
-
-// "1 file", "2 files".
-std::string count(std::size_t n, const std::string& one, const std::string& many) {
-  return std::to_string(n) + " " + (n == 1 ? one : many);
-}
 
 enum class IfMissing { create_default, use_default_in_memory, refuse };
 
@@ -136,24 +130,11 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
   return 0;
 }
 
-// The readiness check's wait. Only in a build with test hooks (the CMake option FOLDAWAY_TEST_HOOKS),
-// FOLDAWAY_TEST_SETTLE_SECONDS (a whole number up to 60) replaces it so the test harness need not wait seconds on
-// every call; anything else in it is ignored. A Release build such as Homebrew's never reads it.
-std::chrono::seconds settle_wait() {
-#ifndef FOLDAWAY_TEST_HOOKS
-  return Planner::kSettleWait;
-#else
-  const char* text = std::getenv("FOLDAWAY_TEST_SETTLE_SECONDS");
-  if (!text) return Planner::kSettleWait;
-  const std::string_view value(text);
-  unsigned seconds = 0;
-  const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), seconds);
-  if (error != std::errc() || end != value.data() + value.size() || value.empty() || seconds > 60) {
-    return Planner::kSettleWait;
-  }
-  return std::chrono::seconds(seconds);
-#endif
-}
+// The readiness check's wait: Planner::kSettleWait, unless a test hook shortens it.
+std::chrono::seconds settle_wait(const Hooks& hooks) { return hooks.settle_wait.value_or(Planner::kSettleWait); }
+
+// Whether the questions can be asked: standard input is a terminal, or a test hook says to take it as one.
+bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is_terminal(); }
 
 // Prints each Source folder that could not be read. Returns true if there were any.
 bool report_source_problems(const Plan& plan, const std::filesystem::path& home, std::ostream& err) {
@@ -188,9 +169,9 @@ void leave_out_own_data_folder(RulesFile& rules, const std::filesystem::path& ho
 // and the same reserved data folder. Never makes a database, takes no Lock and runs no recovery. A database that cannot be read does not
 // stop it: the Plan is made without the holds and the Learned rules, with a warning naming who (as in "the dry run").
 Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Filesystem& filesystem, const Clock& clock,
-                  const std::string& who, std::ostream& err) {
+                  const Hooks& hooks, const std::string& who, std::ostream& err) {
   leave_out_own_data_folder(rules, home, filesystem, err);
-  Planner planner(filesystem, clock, settle_wait());
+  Planner planner(filesystem, clock, settle_wait(hooks));
   planner.reserve_folder(data_folder(home));
   try {
     if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
@@ -207,12 +188,12 @@ Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Fil
 }
 
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
-int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+int dry_run(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
   std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
   if (!loaded) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  const Plan plan = preview_plan(home, loaded->file, filesystem, clock, "the dry run", err);
+  const Plan plan = preview_plan(home, loaded->file, filesystem, clock, hooks, "the dry run", err);
 
   out << "Dry run: nothing is moved and nothing is recorded.\n";
   std::size_t moving = 0;
@@ -254,8 +235,9 @@ bool nothing_at(const std::filesystem::path& path) {
 // `run`: carry out the Plan. Never asks a question, except that backlog (`--backlog`) asks the Backlog question
 // again first, which needs a terminal. Holds the Lock from before planning until the last Move is recorded, so two
 // file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer (never with backlog).
-int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, std::ostream& out, std::ostream& err) {
-  if (backlog && !input_is_terminal()) {
+int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, const Hooks& hooks, std::ostream& out,
+             std::ostream& err) {
+  if (backlog && !has_terminal(hooks)) {
     err << needs_terminal_message("foldaway run --backlog") << "\n";
     return 1;
   }
@@ -288,7 +270,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, st
   std::optional<Lock> lock = take_command_lock(home, scheduled, err, status);
   if (!lock) return status;
 
-  const std::unique_ptr<Filesystem> disk = command_filesystem();
+  const std::unique_ptr<Filesystem> disk = command_filesystem(hooks);
   Filesystem& filesystem = *disk;
   SystemClock clock;
   std::unique_ptr<Database> database;
@@ -315,7 +297,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, st
       return 1;
     }
   }
-  Planner planner(filesystem, clock, settle_wait());
+  Planner planner(filesystem, clock, settle_wait(hooks));
   planner.reserve_folder(data_folder(home));
   // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks,
   // and a file in the Backlog for good. The Learned rules come after the hand-written Rules, so they lose every tie.
@@ -397,7 +379,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, st
   // Last, and best effort: it never changes the outcome. The Lock is let go first, since every Move is recorded and
   // waiting on the banner must not turn another Run away.
   lock.reset();
-  if (moved > 0) notify_moved(moved, outcome.database_error.empty());
+  if (moved > 0) notify_moved(moved, outcome.database_error.empty(), hooks.notify_file);
   if (!last_error_saved) return 1;
   // A manual Run exits 1 when recovery flagged a Move as needing review, as for one of its own Moves.
   if (recovered_needs_review && !scheduled) return 1;
@@ -408,8 +390,8 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, st
 // summary, asks the Backlog question and ends with how to start the timer. Moves no file. Needs a terminal, which it
 // checks before making anything. Holds the Lock from before the rules file is made until the answer is saved, so a
 // timer Run cannot move the Backlog while the question waits.
-int start(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  if (!input_is_terminal()) {
+int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
+  if (!has_terminal(hooks)) {
     err << needs_terminal_message("foldaway start") << "\n";
     return 1;
   }
@@ -431,7 +413,7 @@ int start(const std::filesystem::path& home, std::ostream& out, std::ostream& er
   RealFilesystem filesystem;
   SystemClock clock;
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
-  Planner planner(filesystem, clock, settle_wait());
+  Planner planner(filesystem, clock, settle_wait(hooks));
   planner.reserve_folder(data_folder(home));
   // A Source folder that could not be read is reported (its files are not in the summary) and makes the exit status
   // 1, as for a dry run; the question is still asked, about the folders that were read.
@@ -517,6 +499,7 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
 
   int status = 0;
   const std::filesystem::path home = home_folder();
+  const Hooks hooks = read_hooks();
   CLI::App* rules = app.add_subcommand("rules", "Work with the rules file");
   rules->require_subcommand(1);
   rules->add_subcommand("check", "Check the rules file for mistakes")->callback([&] {
@@ -547,12 +530,12 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
       ->excludes("--dry-run")
       ->excludes("--scheduled");
   run->callback([&] {
-    status = dry ? dry_run(home, out, err) : real_run(home, scheduled, backlog, out, err);
+    status = dry ? dry_run(home, hooks, out, err) : real_run(home, scheduled, backlog, hooks, out, err);
   });
 
   app.add_subcommand("start", "First-time setup: make the rules file, show what would move, and ask about the "
                               "Backlog")
-      ->callback([&] { status = start(home, out, err); });
+      ->callback([&] { status = start(home, hooks, out, err); });
 
   app.add_subcommand("unsorted", "List files no Rule matches")->callback([&] {
     status = unsorted(home, out, err);
@@ -567,14 +550,17 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App* undo = app.add_subcommand("undo", "Put back the files of the last Run that moved files, or of Run N");
   // Any whole number is taken: one that names no Run (0, a negative) gets the same plain "There is no Run N".
   undo->add_option("--run", undo_run, "The number of the Run to undo, as \"foldaway log\" shows it");
-  undo->callback([&] { status = undo_command(home, undo_run, out, err); });
+  undo->callback([&] {
+    const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
+    status = undo_command(home, undo_run, *filesystem, out, err);
+  });
 
   std::string fix_file;
   CLI::App* fix = app.add_subcommand("fix", "Move one file where it should have gone, and maybe learn from it");
   fix->add_option("file", fix_file, "The file: one foldaway moved, or one still in a Source folder")->required();
   fix->callback([&] {
     // The questions need a terminal; without one nothing is read, looked at or made.
-    if (!input_is_terminal()) {
+    if (!has_terminal(hooks)) {
       err << "\"foldaway fix\" asks where the file should go, so it needs a terminal. Run it in Terminal.\n";
       status = 1;
       return;
@@ -586,7 +572,8 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     }
     RealFilesystem filesystem;
     leave_out_own_data_folder(loaded->file, home, filesystem, err);
-    status = fix_command(home, loaded->file, fix_file, std::cin, out, err);
+    const std::unique_ptr<Filesystem> command_disk = command_filesystem(hooks);
+    status = fix_command(home, loaded->file, fix_file, *command_disk, std::cin, out, err);
   });
 
   std::string why_target;
@@ -601,13 +588,13 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     }
     RealFilesystem filesystem;
     SystemClock clock;
-    const Plan plan = preview_plan(home, loaded->file, filesystem, clock, "\"foldaway why\"", err);
+    const Plan plan = preview_plan(home, loaded->file, filesystem, clock, hooks, "\"foldaway why\"", err);
     status = why_command(home, plan, loaded->file, why_target, out, err);
   });
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "
                                "what needs review")
-      ->callback([&] { status = status_command(home, out, err); });
+      ->callback([&] { status = status_command(home, hooks.launchctl.value_or(kLaunchctlProgram), out, err); });
 
   CLI::App* review = app.add_subcommand("review", "Close a Move that needs review");
   review->require_subcommand(1);

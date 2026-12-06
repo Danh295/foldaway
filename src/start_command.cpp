@@ -11,14 +11,10 @@
 #include "paths.hpp"
 #include "printable.hpp"
 #include "prompt.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
-
-// "1 file", "2 files".
-std::string count(std::size_t n, const std::string& one, const std::string& many) {
-  return std::to_string(n) + " " + (n == 1 ? one : many);
-}
 
 constexpr const char* kQuestion = "Tidy the Backlog?";
 

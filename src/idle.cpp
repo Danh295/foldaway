@@ -2,12 +2,14 @@
 
 #include <algorithm>
 
+#include "text.hpp"
+
 namespace foldaway {
 namespace {
 
 // "1 hour", "2 hours".
 std::string amount(std::int64_t n, const char* unit) {
-  return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
+  return count(n, unit, std::string(unit) + "s");
 }
 
 // Time left in plain words, always rounded up so the file is idle by the time stated: to the minute under a day

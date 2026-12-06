@@ -13,14 +13,10 @@
 #include "printable.hpp"
 #include "review_command.hpp"
 #include "service_check.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
-
-// "1 file", "2 files".
-std::string count(std::size_t n, const char* one, const char* many) {
-  return std::to_string(n) + " " + (n == 1 ? one : many);
-}
 
 // A failed Move worth showing: the system refused the rename ("move failed", with its words). Other failed Moves were
 // refused by the last check (the file changed, is no longer idle, or the Run was interrupted) and are tried again by
@@ -30,8 +26,8 @@ bool is_move_failure(const std::string& reason) {
   return reason == words || reason.starts_with(words + " (");
 }
 
-void print_service(std::ostream& out) {
-  switch (service_state()) {
+void print_service(const std::string& launchctl, std::ostream& out) {
+  switch (service_state(launchctl)) {
     case ServiceState::loaded:
       out << "Timer: loaded (the Homebrew service " << kServiceLabel << " runs foldaway every 30 minutes)\n";
       break;
@@ -111,7 +107,8 @@ void print_needs_review(const Database::StatusRecord& status, const std::filesys
 
 }  // namespace
 
-int status_command(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+int status_command(const std::filesystem::path& home, const std::string& launchctl, std::ostream& out,
+                   std::ostream& err) {
   Database::StatusRecord status;
   std::optional<Database::Time> backlog_cutoff;
   try {
@@ -123,7 +120,7 @@ int status_command(const std::filesystem::path& home, std::ostream& out, std::os
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;
   }
-  print_service(out);
+  print_service(launchctl, out);
   print_rules_file(status, home, out);
   print_last_run(status, home, out);
   print_last_error(status, out);

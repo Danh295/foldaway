@@ -15,6 +15,7 @@
 #include "paths.hpp"
 #include "printable.hpp"
 #include "run_safety.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
