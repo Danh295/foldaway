@@ -46,4 +46,5 @@ order within each stream and exit statuses unchanged.
 - **Now private:** `destination_problem`, `nearest_existing_folder`, `ExistingFolder`. `still_settled` stays public
   only because `planner_test.cpp` calls it (ticket 37 may make it private).
 - **Left for ticket 29:** `fix` still makes a plain `Planner(filesystem, clock)` just to construct the Mover (as undo
-  and recovery do); `Mover::fix` never uses it. Ticket 29 ("recover and undo need no Planner") should drop it for fix too.
+  and recovery do); `Mover::fix` never uses it. Ticket 29 ("recover and undo need no Planner") should drop it for
+  fix too.
