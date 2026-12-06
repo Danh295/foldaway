@@ -105,24 +105,13 @@ std::optional<std::filesystem::path> folder_from(const std::string& text, const 
   return folder;
 }
 
-// Every Source folder, by identity where it exists and by path, as the Plan gathers them.
-SourceFolders source_folders_of(const Filesystem& filesystem, const RulesFile& rules) {
-  SourceFolders folders;
-  for (const std::filesystem::path& source : rules.sources) {
-    if (const auto id = filesystem.folder_identity(source)) folders.identities.insert(*id);
-    folders.paths.push_back(source);
-  }
-  return folders;
-}
-
 // Why the file may not go into folder, in words, or nothing if it may.
-std::optional<std::string> folder_problem(const Filesystem& filesystem, const Planner& planner,
-                                          const RulesFile& rules, const std::filesystem::path& path,
-                                          const std::filesystem::path& folder) {
+std::optional<std::string> folder_problem(const Filesystem& filesystem, const Clock& clock,
+                                          const std::filesystem::path& home, const RulesFile& rules,
+                                          const std::filesystem::path& path, const std::filesystem::path& folder) {
   std::string detail;
-  const std::filesystem::path from = path.parent_path();
-  const std::optional<SkipReason> problem = planner.destination_problem(
-      filesystem.folder_identity(from), filesystem.disk_of(from), folder, source_folders_of(filesystem, rules), detail);
+  const std::optional<SkipReason> problem =
+      Planner::fix_folder_problem(filesystem, clock, home, rules, path, folder, detail);
   if (!problem) return std::nullopt;
   std::string text = *problem == SkipReason::already_in_destination ? "it is already in that folder"
                                                                      : describe(*problem);
@@ -227,7 +216,6 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
       break;
   }
 
-  const Planner planner = Planner::for_folder_check(filesystem, clock, home);
   out << "Where should it go? Type a folder starting with / or ~/ (nothing cancels): ";
   const std::string typed = read_answer(in, out);
   if (typed.empty()) {
@@ -241,7 +229,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
            "was moved.\n";
     return 1;
   }
-  if (const auto problem = folder_problem(filesystem, planner, rules, path, *folder)) {
+  if (const auto problem = folder_problem(filesystem, clock, home, rules, path, *folder)) {
     err << "Cannot move it to " << display_path(*folder, home) << ": " << printable(*problem)
         << ". Nothing was moved.\n";
     return 1;
@@ -299,7 +287,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
       err << printable(name) << " changed while you answered, so nothing was moved. Run \"foldaway fix\" again.\n";
       return 1;
     }
-    if (const auto problem = folder_problem(filesystem, planner, rules, path, *folder)) {
+    if (const auto problem = folder_problem(filesystem, clock, home, rules, path, *folder)) {
       err << "Cannot move it to " << display_path(*folder, home) << ": " << printable(*problem)
           << ". Nothing was moved.\n";
       return 1;
@@ -310,6 +298,8 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
       request.put_back = found.move->put_back;
       request.fixes = found.move->id;
     }
+    // fix needs no Planner, but the Mover is made with one until ticket 29.
+    const Planner planner(filesystem, clock);
     outcome = Mover(filesystem, clock, planner, *database).fix(request);
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before the file is touched.
