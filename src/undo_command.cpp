@@ -68,7 +68,7 @@ std::size_t report(const UndoOutcome& outcome, const std::filesystem::path& home
     return left;
   }
   out << "Put back " << count(outcome.moved_back(), "file", "files") << " from Run " << outcome.undoing;
-  if (left > 0) out << "; " << left << (left == 1 ? " left where it is" : " left where they are");
+  if (left > 0) out << "; " << count(left, "left where it is", "left where they are");
   out << ".\n";
   return left;
 }

@@ -8,7 +8,9 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,15 +26,29 @@ const std::vector<std::string> kVariables{
     "FOLDAWAY_TEST_LAUNCHCTL",          "FOLDAWAY_TEST_STOP_BEFORE_RENAME", "FOLDAWAY_TEST_STOP_AFTER_RENAME",
     "FOLDAWAY_TEST_ALTER_BEFORE_RENAME", "FOLDAWAY_TEST_DENY_FOLDER"};
 
-// Each test starts and ends with none of the hook variables set.
+// Each test starts with none of the hook variables set, and puts back whatever was set before it.
 class HooksTest : public ::testing::Test {
  protected:
-  void SetUp() override { clear(); }
-  void TearDown() override { clear(); }
-  static void clear() {
-    for (const std::string& name : kVariables) ::unsetenv(name.c_str());
+  void SetUp() override {
+    for (const std::string& name : kVariables) {
+      const char* value = std::getenv(name.c_str());
+      saved_[name] = value ? std::optional<std::string>(value) : std::nullopt;
+      ::unsetenv(name.c_str());
+    }
+  }
+  void TearDown() override {
+    for (const auto& [name, value] : saved_) {
+      if (value) {
+        ::setenv(name.c_str(), value->c_str(), 1);
+      } else {
+        ::unsetenv(name.c_str());
+      }
+    }
   }
   static void set(const char* name, const char* value) { ::setenv(name, value, 1); }
+
+ private:
+  std::map<std::string, std::optional<std::string>> saved_;
 };
 
 TEST_F(HooksTest, NothingSetMeansNoHooks) {
