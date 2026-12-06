@@ -68,4 +68,15 @@ std::variant<LockedSession, LockedSession::NotOpened> LockedSession::open(const 
   return taken;
 }
 
+std::optional<UnlockedSession> UnlockedSession::open(const std::filesystem::path& home) {
+  std::unique_ptr<Database> database;
+  try {
+    database = Database::open_existing(database_file_path(home));
+  } catch (const DatabaseError& e) {
+    throw SessionError(SessionError::Kind::cannot_open_database, e.what());
+  }
+  if (!database) return std::nullopt;
+  return UnlockedSession(std::move(database));
+}
+
 }  // namespace foldaway

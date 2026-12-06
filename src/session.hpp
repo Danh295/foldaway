@@ -100,4 +100,26 @@ class LockedSession {
   RecoveryOutcome recovery_;
 };
 
+// An unlocked Session: the way the commands that only look (the dry run, `why`, `unsorted`, `status`, `log`, `rules
+// learned`) and the Record edits (`review resolve`, `rules learned on/off`) reach foldaway's Record. It takes no Lock,
+// runs no Recovery and never makes the data folder or the database. Opening still brings an older database's schema up
+// to date, as every command that opens it does.
+//
+// Temporary until ticket 28: database() hands out the raw database so callers not yet moved keep working.
+class UnlockedSession {
+ public:
+  // Returns nothing when there is no Record yet (no database), having made nothing. Throws SessionError
+  // cannot_open_database when there is one but it cannot be read (or was made by a newer foldaway); what() is the
+  // database's words, raw.
+  static std::optional<UnlockedSession> open(const std::filesystem::path& home);
+
+  // Temporary until ticket 28: the raw database.
+  Database& database() const { return *database_; }
+
+ private:
+  explicit UnlockedSession(std::unique_ptr<Database> database) : database_(std::move(database)) {}
+
+  std::unique_ptr<Database> database_;
+};
+
 }  // namespace foldaway
