@@ -172,8 +172,8 @@ extensions = [".png"]
   EXPECT_FALSE(rules.usable());
   EXPECT_EQ(rules.problems(), (std::vector<std::string>{
                                   path + ":3: Rule \"First\": this Rule has no destination",
-                                  path + ":10: Rule \"Second\": extension \".png\" must be written without the leading "
-                                         "dot",
+                                  path + ":10: Rule \"Second\": extension \".png\" must be written without the "
+                                         "leading dot",
                                   "2 problems found in " + path,
                               }));
 }

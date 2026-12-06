@@ -69,8 +69,8 @@ class Rules {
   std::vector<RulesNotice> leave_out_own_data_folder(const Filesystem& filesystem);
 
   // Step 3. Adds the enabled Learned rules after the rules file's Rules, so they lose every tie, with no idle time of
-  // their own (the rules file's top-level one applies). Only for run, preview and setup; does nothing for check and fix.
-  // Throws DatabaseError if they cannot be read.
+  // their own (the rules file's top-level one applies). Only for run, preview and setup; does nothing for check and
+  // fix. Throws DatabaseError if they cannot be read.
   void add_learned_rules(Database& database);
 
   RulesPurpose purpose() const { return purpose_; }
