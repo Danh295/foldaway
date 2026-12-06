@@ -8,8 +8,8 @@
 #include "database.hpp"
 #include "local_time.hpp"
 #include "paths.hpp"
-#include "planner.hpp"
 #include "printable.hpp"
+#include "record.hpp"
 #include "session.hpp"
 #include "review_command.hpp"
 #include "service_check.hpp"
@@ -17,14 +17,6 @@
 
 namespace foldaway {
 namespace {
-
-// A failed Move worth showing: the system refused the rename ("move failed", with its words). Other failed Moves were
-// refused by the last check (the file changed, is no longer idle, or the Run was interrupted) and are tried again by
-// the next Run, so they are not a problem to look at.
-bool is_move_failure(const std::string& reason) {
-  const std::string words = describe(SkipReason::move_failed);
-  return reason == words || reason.starts_with(words + " (");
-}
 
 void print_service(const std::string& launchctl, std::ostream& out) {
   switch (service_state(launchctl)) {
@@ -44,7 +36,7 @@ void print_service(const std::string& launchctl, std::ostream& out) {
 
 // Worked out from the disk each time, not from the record: before setup a timer Run saves nothing, and the file may
 // have gone since the last Run. Left out when the last error already says so, so it is said once.
-void print_rules_file(const Database::StatusRecord& status, const std::filesystem::path& home, std::ostream& out) {
+void print_rules_file(const StatusFacts& status, const std::filesystem::path& home, std::ostream& out) {
   const std::filesystem::path path = rules_file_path(home);
   std::error_code error;
   if (std::filesystem::symlink_status(path, error).type() != std::filesystem::file_type::not_found) return;
@@ -57,32 +49,31 @@ void print_rules_file(const Database::StatusRecord& status, const std::filesyste
       << ", so nothing is tidied. Run \"foldaway start\" to set up.\n";
 }
 
-void print_last_run(const Database::StatusRecord& status, const std::filesystem::path& home, std::ostream& out) {
+void print_last_run(const StatusFacts& status, const std::filesystem::path& home, std::ostream& out) {
   if (!status.last_run) {
     out << "Last Run: none yet (no Run has moved a file)\n";
     return;
   }
-  const Database::StatusRecord::LastRun& run = *status.last_run;
-  out << "Last Run: Run " << run.id << ", " << run.kind << ", " << local_time(run.started_at) << ", moved "
+  const StatusFacts::LastRun& run = *status.last_run;
+  out << "Last Run: Run " << run.id << ", " << word(run.kind) << ", " << local_time(run.started_at) << ", moved "
       << count(static_cast<std::size_t>(run.moved), "file", "files");
   if (run.undone > 0) out << " (" << run.undone << " since put back by undo)";
-  if (run.state == "interrupted") {
+  if (run.state == RunState::interrupted) {
     out << " (interrupted)";
-  } else if (run.state == "running") {
+  } else if (run.state == RunState::running) {
     out << " (not finished: still going, or stopped part way)";
   }
   out << "\n";
-  std::size_t failed = 0;
-  for (const MoveRecord& m : run.failed) failed += is_move_failure(m.reason) ? 1 : 0;
-  if (failed == 0) return;
-  out << "  " << count(failed, "file", "files") << " failed to move:\n";
-  for (const MoveRecord& m : run.failed) {
-    if (!is_move_failure(m.reason)) continue;
+  // Only the Moves the system refused: other failed Moves were refused by the last check (the file changed, is no
+  // longer idle, or the Run was interrupted) and are tried again by the next Run, so they are not a problem to see.
+  if (run.failed_moves.empty()) return;
+  out << "  " << count(run.failed_moves.size(), "file", "files") << " failed to move:\n";
+  for (const MoveRecord& m : run.failed_moves) {
     out << "    " << display_path(m.original, home) << ": " << printable(m.reason) << "\n";
   }
 }
 
-void print_last_error(const Database::StatusRecord& status, std::ostream& out) {
+void print_last_error(const StatusFacts& status, std::ostream& out) {
   if (!status.last_error) {
     out << "Last error: none\n";
     return;
@@ -92,7 +83,7 @@ void print_last_error(const Database::StatusRecord& status, std::ostream& out) {
   for (const std::string& line : status.last_error->lines) out << "  " << printable(line) << "\n";
 }
 
-void print_needs_review(const Database::StatusRecord& status, const std::filesystem::path& home, std::ostream& out) {
+void print_needs_review(const StatusFacts& status, const std::filesystem::path& home, std::ostream& out) {
   if (status.needs_review.empty()) {
     out << "Needs review: none\n";
     return;
@@ -109,13 +100,10 @@ void print_needs_review(const Database::StatusRecord& status, const std::filesys
 
 int status_command(const std::filesystem::path& home, const std::string& launchctl, std::ostream& out,
                    std::ostream& err) {
-  Database::StatusRecord status;
-  std::optional<Database::Time> backlog_cutoff;
+  StatusFacts status;
   try {
-    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      status = session->database().status(describe(SkipReason::move_failed));
-      backlog_cutoff = session->database().backlog_cutoff();
-    }
+    const std::optional<UnlockedSession> session = UnlockedSession::open(home);
+    if (session) status = session->record().status();
   } catch (const SessionError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;
@@ -129,8 +117,8 @@ int status_command(const std::filesystem::path& home, const std::string& launchc
   print_last_error(status, out);
   print_needs_review(status, home, out);
   // Only when setup's Backlog question was answered No: files that were idle then are never moved.
-  if (backlog_cutoff) {
-    out << "Backlog: left alone for good since " << local_time(*backlog_cutoff)
+  if (status.backlog_cutoff) {
+    out << "Backlog: left alone for good since " << local_time(*status.backlog_cutoff)
         << "; \"foldaway run --backlog\" asks again\n";
   }
   return 0;

@@ -41,7 +41,7 @@ int rules_learned_command(const std::filesystem::path& home, std::optional<Learn
       print_switched_off(off, home, out);
       return 0;
     }
-    const std::vector<LearnedRule> rules = database ? database->learned_rules() : std::vector<LearnedRule>{};
+    const std::vector<LearnedRule> rules = session ? session->record().learned_rules() : std::vector<LearnedRule>{};
     if (rules.empty()) {
       out << "No Learned rules yet. \"foldaway fix <file>\" can add one.\n";
       return 0;
@@ -62,10 +62,10 @@ int rules_learned_command(const std::filesystem::path& home, std::optional<Learn
   }
 }
 
-void print_learned_rules_kept(Database& database, std::int64_t run_id, const std::filesystem::path& home,
+void print_learned_rules_kept(const Record& record, std::int64_t run_id, const std::filesystem::path& home,
                               std::ostream& out, std::ostream& err) {
   try {
-    for (const LearnedRule& rule : database.learned_rules_added_by(run_id)) {
+    for (const LearnedRule& rule : record.learned_rules_added_by(run_id)) {
       if (!rule.enabled) continue;
       out << describe_learned_rule(rule, home) << " stays: undo never changes rules. "
           << "\"foldaway rules learned off " << rule.id << "\" turns it off.\n";

@@ -10,6 +10,7 @@
 #include "filesystem.hpp"
 #include "lock.hpp"
 #include "mover.hpp"
+#include "record.hpp"
 
 namespace foldaway {
 
@@ -81,6 +82,9 @@ class LockedSession {
   // The home folder the Session was opened for (foldaway's data folder is under it).
   const std::filesystem::path& home() const { return home_; }
 
+  // foldaway's Record, once open_record has opened it.
+  Record record() const { return Record(*database_); }
+
   // Temporary until ticket 28: the raw database, once open_record has opened it.
   Database& database() const { return *database_; }
 
@@ -114,6 +118,9 @@ class UnlockedSession {
   // cannot_open_database when there is one but it cannot be read (or was made by a newer foldaway); what() is the
   // database's words, raw.
   static std::optional<UnlockedSession> open(const std::filesystem::path& home);
+
+  // foldaway's Record.
+  Record record() const { return Record(*database_); }
 
   // Temporary until ticket 28: the raw database.
   Database& database() const { return *database_; }

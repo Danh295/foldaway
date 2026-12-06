@@ -4,6 +4,7 @@
 #include <string>
 
 #include "database.hpp"
+#include "record.hpp"
 #include "hooks.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
@@ -18,9 +19,9 @@ namespace {
 std::chrono::seconds settle_wait(const Hooks& hooks) { return hooks.settle_wait.value_or(Planner::kSettleWait); }
 
 // Every path of a needs-review Move not yet resolved, so a file there is left alone as "needs review" until a person
-// resolves it. Until ticket 25 the Record is the Session's raw database. Throws DatabaseError.
-void hold_files_needing_review(Database& database, Planner& planner) {
-  for (const ReviewHold& hold : database.paths_needing_review()) {
+// resolves it. Throws DatabaseError.
+void hold_files_needing_review(const Record& record, Planner& planner) {
+  for (const ReviewHold& hold : record.holds()) {
     planner.hold_for_review(hold.path, review_resolve_hint(hold.move_id));
   }
 }
@@ -28,11 +29,11 @@ void hold_files_needing_review(Database& database, Planner& planner) {
 // What a Run and a preview take from the Record, in this order, each applied as soon as it is read (so a read that
 // fails part way leaves what came before it in place): the holds, the Learned rules, and (when wanted) the Backlog
 // cutoff. Throws DatabaseError.
-void take_from_record(Database& database, Planner& planner, Rules& rules, bool hold_backlog) {
-  hold_files_needing_review(database, planner);
-  rules.add_learned_rules(database);  // after the rules file's own, so they lose every tie
+void take_from_record(const Record& record, Planner& planner, Rules& rules, bool hold_backlog) {
+  hold_files_needing_review(record, planner);
+  rules.add_learned_rules(record);  // after the rules file's own, so they lose every tie
   if (!hold_backlog) return;
-  if (const auto cutoff = database.backlog_cutoff()) planner.leave_backlog_before(*cutoff);
+  if (const auto cutoff = record.backlog_cutoff()) planner.leave_backlog_before(*cutoff);
 }
 
 }  // namespace
@@ -46,7 +47,7 @@ Planner Planner::for_folder_check(const Filesystem& filesystem, const Clock& clo
 RunPlan Planner::for_run(const LockedSession& session, Rules& rules, const Hooks& hooks) {
   Planner planner(session.filesystem(), session.clock(), settle_wait(hooks));
   planner.reserve_folder(data_folder(session.home()));
-  take_from_record(session.database(), planner, rules, true);
+  take_from_record(session.record(), planner, rules, true);
   Plan plan = planner.plan(rules.file());
   return RunPlan{std::move(planner), std::move(plan)};
 }
@@ -63,7 +64,7 @@ PreviewPlan Planner::preview(const std::filesystem::path& home, Rules& rules, co
   };
   try {
     if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      take_from_record(session->database(), planner, rules, true);
+      take_from_record(session->record(), planner, rules, true);
     }
   } catch (const SessionError& e) {
     cannot_read(e);
@@ -77,7 +78,7 @@ PreviewPlan Planner::preview(const std::filesystem::path& home, Rules& rules, co
 Plan Planner::setup_summary(const LockedSession& session, Rules& rules, const Hooks& hooks) {
   Planner planner(session.filesystem(), session.clock(), settle_wait(hooks));
   planner.reserve_folder(data_folder(session.home()));
-  take_from_record(session.database(), planner, rules, false);
+  take_from_record(session.record(), planner, rules, false);
   return planner.plan(rules.file());
 }
 

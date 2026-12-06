@@ -7,6 +7,7 @@
 #include "database.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
+#include "record.hpp"
 #include "session.hpp"
 
 namespace foldaway {
@@ -25,12 +26,11 @@ int review_resolve_command(const std::filesystem::path& home, std::int64_t move_
     // Never makes a database (or its folder) that is not there: with none, there is no Move.
     const std::optional<UnlockedSession> session = UnlockedSession::open(home);
     if (!session) return no_such_move();
-    Database* const database = &session->database();
-    const std::optional<ReviewMove> move = database->move_for_review(move_id);
+    const std::optional<ReviewMove> move = session->record().move_for_review(move_id);
     if (!move) return no_such_move();
-    if (move->state != "needs_review") {
-      err << "Move " << move_id << " does not need review (it is " << move->state;
-      if (move->state == "planned") {
+    if (move->state != MoveState::needs_review) {
+      err << "Move " << move_id << " does not need review (it is " << word(move->state);
+      if (move->state == MoveState::planned) {
         err << ": its Run stopped part way and has not been settled yet; the next \"foldaway run\" or \"foldaway "
                "undo\" settles it";
       }
@@ -41,20 +41,20 @@ int review_resolve_command(const std::filesystem::path& home, std::int64_t move_
       out << "Move " << move_id << " is already resolved.\n";
       return 0;
     }
-    database->resolve_review(move_id, SystemClock().now());
+    session->database().resolve_review(move_id, SystemClock().now());
     out << "Move " << move_id << " (" << printable(move->original.filename().string())
         << ") is marked resolved. No file was touched.\n";
     if (move->reversed_run) {
       // An undo's Move: the Move it was putting back is settled again. Undo compares the file's identity before it
       // moves anything, so offering it again cannot replace or lose a file.
-      if (move->reversed_state == "done") {
+      if (move->reversed_state == MoveState::done) {
         out << "The move it was putting back (Run " << *move->reversed_run << ") is undoable again: \"foldaway "
             << "undo --run " << *move->reversed_run << "\" puts the file back if it is still at "
             << display_path(move->original, home) << ", unchanged. If the file is already back, the record still "
             << "lists it as moved by Run " << *move->reversed_run << ", and undo says it is no longer where it was "
             << "moved.\n";
       } else {
-        out << "The move it was putting back (Run " << *move->reversed_run << ") is " << move->reversed_state
+        out << "The move it was putting back (Run " << *move->reversed_run << ") is " << word(*move->reversed_state)
             << ", so undo is not changed by this.\n";
       }
     } else {

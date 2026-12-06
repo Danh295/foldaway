@@ -11,6 +11,7 @@
 #include "paths.hpp"
 #include "printable.hpp"
 #include "prompt.hpp"
+#include "record.hpp"
 #include "text.hpp"
 
 namespace foldaway {
@@ -68,7 +69,7 @@ void ask_backlog_at_start(Database& database, Database::Time planned_at, std::is
 }
 
 void ask_backlog_again(Database& database, std::istream& in, std::ostream& out) {
-  const std::optional<Database::Time> cutoff = database.backlog_cutoff();
+  const std::optional<Database::Time> cutoff = Record(database).backlog_cutoff();
   if (!cutoff) {
     out << "No Backlog is being left alone: every idle file is tidied.\n";
     return;

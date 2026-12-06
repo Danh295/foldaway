@@ -88,10 +88,9 @@ std::vector<RulesNotice> Rules::leave_out_own_data_folder(const Filesystem& file
   return left_out;
 }
 
-void Rules::add_learned_rules(Database& database) {
+void Rules::add_learned_rules(const Record& record) {
   if (purpose_ == RulesPurpose::check || purpose_ == RulesPurpose::fix) return;
-  for (const LearnedRule& learned : database.learned_rules()) {
-    if (!learned.enabled) continue;
+  for (const LearnedRule& learned : record.enabled_learned_rules()) {
     Rule rule;
     rule.name = learned_rule_name(learned);
     rule.destination = learned.destination;

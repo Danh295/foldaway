@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "database.hpp"
+#include "record.hpp"
 #include "rule.hpp"
 
 namespace foldaway {
@@ -33,7 +34,7 @@ int rules_learned_command(const std::filesystem::path& home, std::optional<Learn
 
 // After an undo of Run run_id: one line for each enabled Learned rule that Run added, saying it stays and how to turn
 // it off (story 43). Prints nothing for other Runs.
-void print_learned_rules_kept(Database& database, std::int64_t run_id, const std::filesystem::path& home,
+void print_learned_rules_kept(const Record& record, std::int64_t run_id, const std::filesystem::path& home,
                               std::ostream& out, std::ostream& err);
 
 }  // namespace foldaway

@@ -8,6 +8,7 @@
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
+#include "record.hpp"
 #include "review_command.hpp"
 #include "text.hpp"
 
@@ -63,16 +64,16 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   std::vector<const MoveRecord*> review;
   std::int64_t resolved = 0;  // needed review, and a person marked it resolved (`review resolve`)
   for (const MoveRecord& m : run.moves) {
-    if (m.state == "planned") ++unsettled;
-    if (m.state == "undone") ++undone;
-    if (m.state == "needs_review") {
+    if (m.state == MoveState::planned) ++unsettled;
+    if (m.state == MoveState::undone) ++undone;
+    if (m.state == MoveState::needs_review) {
       if (m.resolved) {
         ++resolved;
       } else {
         review.push_back(&m);
       }
     }
-    if (m.state != "done" && m.state != "undone") continue;
+    if (!counts_as_moved(m.state)) continue;
     ++moved;
     const std::filesystem::path folder = m.destination.parent_path();
     auto [it, added] = index.try_emplace({m.rule_name, folder}, groups.size());
@@ -81,12 +82,12 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   }
   // A finished Run saved what it left alone as it finished. An unfinished one has saved only its refused Moves so
   // far, each with its reason ("words (detail)"), which are shown instead.
-  const bool finished = run.state == "finished";
+  const bool finished = run.state == RunState::finished;
   std::vector<SkipCount> skips = run.skips;
   if (!finished) {
     std::map<std::string, std::size_t> by_reason;
     for (const MoveRecord& m : run.moves) {
-      if (m.state != "failed") continue;
+      if (m.state != MoveState::failed) continue;
       const std::size_t split = m.reason.find(" (");
       const std::string words = m.reason.substr(0, split);
       const bool bracketed = split != std::string::npos && m.reason.ends_with(")");
@@ -97,12 +98,12 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   std::int64_t left = 0;
   for (const SkipCount& s : skips) left += s.count;
 
-  out << "Run " << run.id << ", " << run.kind << ", " << local_time(run.started_at) << ": moved "
+  out << "Run " << run.id << ", " << word(run.kind) << ", " << local_time(run.started_at) << ": moved "
       << count(moved, "file", "files");
   if (left > 0) out << ", left " << count(left, "item", "items") << " alone";
   // Interrupted: recovery found it stopped part way. Running: still going (log reads while a Run works), or stopped
   // and not yet seen by recovery, which the next command that changes files runs.
-  if (run.state == "interrupted") {
+  if (run.state == RunState::interrupted) {
     out << " (interrupted)";
   } else if (!finished) {
     out << " (not finished: still going, or stopped part way)";
@@ -124,7 +125,7 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
         out << "    " << printable(m.original.filename().string()) << " -> "
             << printable(m.destination.filename().string());
       }
-      if (m.state == "undone") {
+      if (m.state == MoveState::undone) {
         out << (m.put_back_by ? " (put back by Run " + std::to_string(*m.put_back_by) + ")" : " (put back by undo)");
       }
       out << "\n";
@@ -137,7 +138,7 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   }
   if (!skips.empty()) {
     // An interrupted Run is settled: nothing more will be added to what it left alone.
-    out << (run.state == "running" ? "  Left alone so far:\n" : "  Left alone:\n");
+    out << (run.state == RunState::running ? "  Left alone so far:\n" : "  Left alone:\n");
     for (const SkipCount& s : skips) {
       out << "    " << printable(s.reason) << ": " << s.count << " (";
       for (std::size_t i = 0; i < s.examples.size(); ++i) out << (i ? ", " : "") << printable(s.examples[i]);
@@ -159,7 +160,7 @@ void print_receipt(const RunRecord& run, const std::filesystem::path& home, bool
   if (undone > 0) out << "  Put back by undo: " << count(undone, "file", "files") << "\n";
   // An undo Run cannot itself be undone, so it never offers the command.
   // Offered only while some file is still where this Run put it.
-  if (moved > undone && run.kind != "undo") out << "  Undo: foldaway undo --run " << run.id << "\n";
+  if (moved > undone && run.kind != RunKind::undo) out << "  Undo: foldaway undo --run " << run.id << "\n";
 }
 
 }  // namespace foldaway

@@ -5,6 +5,7 @@
 
 #include "config.hpp"
 #include "database.hpp"
+#include "record.hpp"
 #include "filesystem.hpp"
 
 namespace foldaway {
@@ -71,7 +72,9 @@ class Rules {
   // Step 3. Adds the enabled Learned rules after the rules file's Rules, so they lose every tie, with no idle time of
   // their own (the rules file's top-level one applies). Only for run, preview and setup; does nothing for check and
   // fix. Throws DatabaseError if they cannot be read.
-  void add_learned_rules(Database& database);
+  void add_learned_rules(const Record& record);
+  // The same, from the raw database: kept only because tests/rules_test.cpp calls it, until ticket 37 may change it.
+  void add_learned_rules(Database& database) { add_learned_rules(Record(database)); }
 
   RulesPurpose purpose() const { return purpose_; }
   const RulesFile& file() const { return file_; }

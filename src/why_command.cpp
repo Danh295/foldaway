@@ -13,6 +13,7 @@
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
+#include "record.hpp"
 #include "session.hpp"
 #include "run_safety.hpp"
 #include "text.hpp"
@@ -80,25 +81,25 @@ struct HistoryMove {
 // A Move that carried the file to its destination. An undone one counts: a fix can only start from a done Move's
 // destination (fix_command refuses any other file outside a Source folder), and undoing that fix later marks the Move
 // it replaced undone too, so the chain must still pass through it.
-bool happened(const MoveRecord& m) { return m.state == "done" || m.state == "undone"; }
+bool happened(const MoveRecord& m) { return counts_as_moved(m.state); }
 
 void print_history_move(const HistoryMove& h, const std::filesystem::path& home, std::ostream& out) {
   const MoveRecord& m = *h.move;
   out << "  Run " << h.run->id << ", " << local_time(h.run->started_at) << ": " << display_path(m.original, home)
       << " -> " << display_path(m.destination, home);
-  if (h.run->kind == "fix") {
+  if (h.run->kind == RunKind::fix) {
     out << " (moved by \"foldaway fix\")";
   } else {
     out << " (Rule \"" << printable(m.rule_name) << "\")";
   }
-  if (m.state == "undone") {
+  if (m.state == MoveState::undone) {
     out << "; put back";
     if (m.put_back_by) out << " by Run " << *m.put_back_by;
-  } else if (m.state == "needs_review") {
+  } else if (m.state == MoveState::needs_review) {
     out << "; outcome unknown, needs review" << (m.resolved ? " (marked resolved)" : "");
-  } else if (m.state == "planned") {
+  } else if (m.state == MoveState::planned) {
     out << "; not finished (the Run stopped before recording it)";
-  } else if (m.state == "failed") {
+  } else if (m.state == MoveState::failed) {
     out << "; not moved: " << printable(m.reason);
   }
   out << "\n";
@@ -111,7 +112,7 @@ std::size_t print_history(const std::vector<RunRecord>& runs, const Matcher& mat
   // Every Move of a sort or fix Run, oldest first. An undo Run's Moves are told through "put back by Run N".
   std::vector<HistoryMove> moves;
   for (const RunRecord& run : runs) {
-    if (run.kind == "undo") continue;
+    if (run.kind == RunKind::undo) continue;
     for (const MoveRecord& m : run.moves) moves.push_back({&run, &m});
   }
   std::sort(moves.begin(), moves.end(),
@@ -124,7 +125,7 @@ std::size_t print_history(const std::vector<RunRecord>& runs, const Matcher& mat
   for (std::size_t i = 0; i < moves.size(); ++i) {
     // A fix Move that did not happen (failed, unfinished, needs review) stands as its own story, so it never takes
     // the place of a later fix of the same file that did.
-    if (moves[i].run->kind != "fix" || !happened(*moves[i].move)) continue;
+    if (moves[i].run->kind != RunKind::fix || !happened(*moves[i].move)) continue;
     // Names are compared first and whole paths (which look at the disk) only when the names agree, so a long history
     // costs little.
     const std::string name = fold_name(moves[i].move->original.filename().string());

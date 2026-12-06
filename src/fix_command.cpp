@@ -18,6 +18,7 @@
 #include "session.hpp"
 #include "session_report.hpp"
 #include "database.hpp"
+#include "record.hpp"
 #include "filesystem.hpp"
 #include "learned_rules.hpp"
 #include "mover.hpp"
@@ -144,8 +145,8 @@ const Rule* rule_covering(const RulesFile& rules, const std::string& extension) 
 // The enabled Learned rule that already sends this extension to this folder, if any. Throws DatabaseError.
 std::optional<LearnedRule> enabled_rule_sending(Database& database, const std::string& extension,
                                                 const std::filesystem::path& folder) {
-  for (const LearnedRule& rule : database.learned_rules()) {
-    if (rule.enabled && rule.extension == extension && rule.destination == folder) return rule;
+  for (const LearnedRule& rule : Record(database).enabled_learned_rules()) {
+    if (rule.extension == extension && rule.destination == folder) return rule;
   }
   return std::nullopt;
 }
@@ -154,7 +155,7 @@ std::optional<LearnedRule> enabled_rule_sending(Database& database, const std::s
 // it, so nothing is done with the file until a person looks (ticket 11).
 std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, Database* database, const FileState& state) {
   if (!database) return std::nullopt;
-  for (const ReviewHold& hold : database->paths_needing_review()) {
+  for (const ReviewHold& hold : Record(*database).holds()) {
     if (same_file(filesystem.file_state(hold.path), state)) return hold.move_id;
   }
   return std::nullopt;

@@ -111,15 +111,15 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
   try {
     std::int64_t target = 0;
     if (run) {
-      const std::optional<std::string> kind = database->run_kind(*run);
+      const std::optional<RunKind> kind = session->record().run_kind(*run);
       if (!kind) return no_such_run();
-      if (*kind == "undo") {
+      if (*kind == RunKind::undo) {
         err << "Run " << *run << " is an undo; undoing an undo is not supported.\n";
         return 1;
       }
       target = *run;
     } else {
-      const std::optional<std::int64_t> latest = database->latest_undoable_run();
+      const std::optional<std::int64_t> latest = session->record().latest_undoable_run();
       if (!latest) return status_after_recovery(nothing_to_undo());
       target = *latest;
     }
@@ -140,7 +140,7 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
     out << "Recorded as Run " << *outcome.run_id << ": \"foldaway log\" shows it.\n";
   }
   // Undo reverses file moves, never rules: a Learned rule the undone fix Run added stays, and this says so.
-  print_learned_rules_kept(*database, outcome.undoing, home, out, err);
+  print_learned_rules_kept(session->record(), outcome.undoing, home, out, err);
   if (!outcome.database_error.empty()) {
     err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
         << ". The files listed above as put back did move; the rest were not touched.\n";

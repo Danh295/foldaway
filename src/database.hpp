@@ -58,8 +58,8 @@ class Database {
   // An undo Run's Move is done: in one transaction it is marked done and the Move it reverses marked undone, so the
   // two never disagree. Throws if either is not in the state expected (planned, and done).
   void mark_reversed(std::int64_t reverse_move_id, std::int64_t original_move_id, Time at);
-  // A Run's kind ("sort", "undo" or "fix"), or nothing if there is no such Run.
-  std::optional<std::string> run_kind(std::int64_t run_id);
+  // A Run's kind, or nothing if there is no such Run.
+  std::optional<RunKind> run_kind(std::int64_t run_id);
   // The newest sort or fix Run, in any state, that still has a done Move no earlier undo left unsettled: what a
   // bare `undo` reverses.
   std::optional<std::int64_t> latest_undoable_run();
@@ -121,8 +121,8 @@ class Database {
   struct StatusRecord {
     struct LastRun {
       std::int64_t id = 0;
-      std::string kind;   // "sort", "undo" or "fix"
-      std::string state;  // "running", "finished" or "interrupted"
+      RunKind kind = RunKind::sort;
+      RunState state = RunState::running;
       Time started_at;
       std::int64_t moved = 0;           // done Moves, counting those an undo since put back
       std::int64_t undone = 0;          // of those, put back by an undo
