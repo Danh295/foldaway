@@ -30,8 +30,8 @@ the TUI, the GUI and the CLI all sit on the same seam, and so that I (and Claude
 Reshape the core into a few deep modules without changing anything foldaway does. Every command prints exactly the
 same text and returns the same exit status as today, and every existing test passes unchanged.
 
-- A **Session** is the only way to reach foldaway's Record. A read Session looks without taking the Lock and never
-  creates anything. A change Session makes the data folder, takes the Lock, runs Recovery first and hands back what
+- A **Session** is the only way to reach foldaway's Record. An unlocked Session looks without taking the Lock and never
+  creates anything. A locked Session makes the data folder, takes the Lock, runs Recovery first and hands back what
   Recovery found.
 - A **Rules** module gives each purpose (a Run, a preview, a check or setup, a fix) the finished Rules, with problems
   as values.
@@ -39,7 +39,7 @@ same text and returns the same exit status as today, and every existing test pas
   it happens.
 - A **Record** module answers questions about what foldaway has saved in glossary words, with typed values, and makes
   the small saves that never touch a file.
-- The **Mover** can only be used inside a change Session and checks its own preconditions.
+- The **Mover** can only be used inside a locked Session and checks its own preconditions.
 - The commands are grouped into three modules (**Looking**, **Tidying**, **Record edits**) that take plain inputs and
   return reports. They never print and never read the terminal. The CLI becomes one adapter that renders reports as
   today's text and exit status. The TUI and GUI will be the second adapter.
@@ -70,7 +70,7 @@ same text and returns the same exit status as today, and every existing test pas
 20. As a TUI or GUI author, I want exit status to be the CLI's concern only, so that my surface never deals with exit codes.
 21. As foldaway's maintainer, I want one place that knows how to open the Record (data folder, Lock, database, Recovery first), so that no command can forget Recovery.
 22. As foldaway's maintainer, I want a command that changes files to be unable to start without Recovery having run, so that ADR 0001's rule holds by construction.
-23. As foldaway's maintainer, I want the Mover usable only inside a change Session, so that "the caller holds the Lock" is no longer a comment.
+23. As foldaway's maintainer, I want the Mover usable only inside a locked Session, so that "the caller holds the Lock" is no longer a comment.
 24. As foldaway's maintainer, I want one place that decides what to do when there is no rules file, so that the refuse, default-in-memory and create-default rules don't live in the CLI.
 25. As foldaway's maintainer, I want foldaway's own data folder always left out of the Source folders by the Rules module, so that no new command can forget it and move the lock file.
 26. As foldaway's maintainer, I want enabled Learned rules added after my own Rules in one place, so that "Learned rules lose every tie" is true by construction.
@@ -94,12 +94,12 @@ same text and returns the same exit status as today, and every existing test pas
 44. As foldaway's maintainer, I want no command to touch the Database directly, so that the database is private to Session, Record and Mover.
 45. As foldaway's maintainer, I want the Mover to report a failure one way (an error before any file is touched, a report field after), so that callers check one channel.
 46. As foldaway's maintainer, I want the Mover's `recover` and `undo` not to need a Planner they never use, so that the Mover's interface asks only for what it uses.
-47. As foldaway's maintainer, I want the commands grouped by what they may change (Looking with a read Session, Tidying with a change Session, Record edits with no Lock), so that the Lock question is answered by which module a command is in.
+47. As foldaway's maintainer, I want the commands grouped by what they may change (Looking with an unlocked Session, Tidying with a locked Session, Record edits with an unlocked Session that never takes the Lock), so that the Lock question is answered by which module a command is in.
 48. As foldaway's maintainer, I want commands to take no output streams and no standard input, so that their behaviour is testable without a terminal.
 49. As foldaway's maintainer, I want exit-status rules in one place in the CLI adapter, so that "manual Run exits 1 when Recovery flagged a Move" and the timer's rules aren't scattered.
 50. As foldaway's maintainer, I want the CLI adapter to show the banner after the Lock is let go, so that waiting on the banner never turns another Run away.
-51. As foldaway's maintainer, I want `start` and `run --backlog` to ask while their change Session stays open, so that the timer can't tidy the Backlog mid-question.
-52. As foldaway's maintainer, I want `fix` to look in one change Session, let the Lock go while asking, and do the move in a second change Session that re-checks nothing changed, so that today's two-look protocol becomes the interface.
+51. As foldaway's maintainer, I want `start` and `run --backlog` to ask while their locked Session stays open, so that the timer can't tidy the Backlog mid-question.
+52. As foldaway's maintainer, I want `fix` to look in one locked Session, let the Lock go while asking, and do the move in a second locked Session that re-checks nothing changed, so that today's two-look protocol becomes the interface.
 53. As foldaway's maintainer, I want every test hook read in one module at start-up and handed to the module that needs it, so that no other module calls getenv or carries a hooks `#ifdef`.
 54. As foldaway's maintainer, I want an optimised build still to contain no test hooks, so that the shipped binary can't be steered.
 55. As foldaway's maintainer, I want one pluralising helper and one lowercasing helper, so that copies can't drift.
@@ -121,8 +121,11 @@ same text and returns the same exit status as today, and every existing test pas
 
 ### Ground rules
 
-- No behaviour changes. Every command's output text, its order on stdout and stderr, and its exit status stay as
-  they are. A real bug found along the way becomes its own ticket.
+- No behaviour changes. Every command's output text, its order within stdout and within stderr, and its exit status
+  stay as they are. A real bug found along the way becomes its own ticket.
+- The order *between* stdout and stderr may shift, because reports are rendered after the work instead of printed as
+  it goes (user decision, 2026-12-06). This is visible only where both streams land in one file: the Homebrew
+  service's log, which nothing reads (`status` uses the saved last error).
 - The failure rule for every new module: a failure before any file is touched comes back as an error the caller must
   handle; a failure after some files moved is a field in the report, next to what did move. This replaces bool-plus-print
   helpers, "a null database means empty", and the Mover's double channel (a thrown error plus an error string).
@@ -132,15 +135,21 @@ same text and returns the same exit status as today, and every existing test pas
 ### Session
 
 - The only way to reach foldaway's Record. It is short-lived: one per command, and later one per TUI or GUI action.
-- **Read Session:** takes no Lock and never creates the data folder or the database. It tells "no Record yet" apart from
-  "the Record cannot be read". The existing step that brings an older database's schema up to date on opening still
-  happens, as today.
-- **Change Session:** makes the data folder, takes the Lock (quietly giving up when the caller says so, for the timer),
-  creates or opens the database, and runs Recovery before anything else. It returns Recovery's outcome as a value,
-  including whether Recovery flagged a Move as needing review. A Recovery that can't be saved is a before-anything error.
-  The Lock is held for as long as the change Session exists and let go when it ends.
-- The Session supplies the Filesystem: the real one for a read Session, and for a change Session the one test builds can
-  steer (as the file-changing commands get today). Clock and the home folder are inputs, so tests pass their own.
+  The two kinds are named by the Lock.
+- **Unlocked Session:** takes no Lock and never creates the data folder or the database. It tells "no Record yet" apart
+  from "the Record cannot be read". It may make the Record's small saves that today happen without the Lock (resolve a
+  review, switch a Learned rule). The existing step that brings an older database's schema up to date on opening still
+  happens, as today. Used by Looking and Record edits.
+- **Locked Session:** takes the Lock (quietly giving up when the caller says so, for the timer), opens the database and
+  runs Recovery before anything else. It returns Recovery's outcome as a value, including whether Recovery flagged a
+  Move as needing review. A Recovery that can't be saved is a before-anything error. The Lock is held for as long as the
+  locked Session exists and let go when it ends. Used by Tidying.
+- A locked Session either **creates** (makes the data folder and the database: `run`, `start`, `fix`'s second look) or
+  **opens only if a Record exists** (`undo`, `fix`'s first look): with no database it makes nothing at all, not even the
+  data folder, takes no Lock and says so, so the command can answer "nothing to undo" as today.
+- The Session supplies the Filesystem: the real one for an unlocked Session, and for a locked Session the one test
+  builds can steer (as the file-changing commands get today). Clock and the home folder are inputs, so tests pass their
+  own.
 - Absorbs today's command-setup helpers (taking the Lock, opening the database, recovering first, holding files
   needing review), which are then deleted.
 
@@ -199,14 +208,14 @@ same text and returns the same exit status as today, and every existing test pas
   match, the "words (detail)" split) happens only inside the Record.
 - Small saves that never touch a file live here, next to the reads of the same facts: resolve a review, keep or clear the
   Backlog cutoff, add or switch a Learned rule, save or clear the last error. Each keeps today's Lock rules: resolve and
-  Learned on/off take no Lock; the Backlog, Learned-rule add and last-error saves happen inside a change Session, as today.
+  Learned on/off take no Lock; the Backlog, Learned-rule add and last-error saves happen inside a locked Session, as today.
 - No command touches the database directly.
 
 ### Mover
 
-- Can only be made from a change Session, so the Lock is held and Recovery has run by construction.
+- Can only be made from a locked Session, so the Lock is held and Recovery has run by construction.
 - Verbs: carry out a Plan; undo the latest undoable Run or Run N; fix one file into a folder; recover (called by the
-  change Session).
+  locked Session).
 - Undo chooses its Run itself and reports "no such Run", "is an undo" and "nothing left to put back" as outcomes.
 - `fix`'s put-back and "which Move it fixes" are worked out by the Mover from the Record, not by the command.
 - Asks the Planner only where it re-checks; `recover` and `undo` need no Planner.
@@ -215,9 +224,9 @@ same text and returns the same exit status as today, and every existing test pas
 
 ### Command groups
 
-- **Looking** (read Session): dry run, `why`, `unsorted`, `status`, `log`, `rules learned` (list).
-- **Tidying** (change Session): `run`, `run --backlog`, `undo`, `fix`, `start`.
-- **Record edits** (no Lock): `review resolve`, `rules learned on/off`.
+- **Looking** (unlocked Session): dry run, `why`, `unsorted`, `status`, `log`, `rules learned` (list).
+- **Tidying** (locked Session): `run`, `run --backlog`, `undo`, `fix`, `start`.
+- **Record edits** (unlocked Session): `review resolve`, `rules learned on/off`.
 - `rules check` is a Rules-module call with no command-group module.
 - Each command takes plain inputs and returns a report value. No output streams, no standard input, no exit status.
 - Reports of changing commands carry the Recovery outcome.
@@ -226,12 +235,12 @@ same text and returns the same exit status as today, and every existing test pas
 
 ### Questions
 
-- `start` and `run --backlog`: a look call opens the change Session and returns what the question needs (`start`: the
+- `start` and `run --backlog`: a look call opens the locked Session and returns what the question needs (`start`: the
   setup-summary Plan; `run --backlog`: the saved cutoff). The answer is given to the same open Session, which saves it
   (and for `run --backlog` goes on to the Run). The Lock is held throughout, as today.
-- `fix`: a look call (its own change Session: Recovery, refuse if held for review, classify the file) returns where the
+- `fix`: a look call (its own locked Session: Recovery, refuse if held for review, classify the file) returns where the
   file is and whether "from now on" may be offered, then lets the Lock go. A do call takes the look's result, the
-  folder and the learn answer, opens a second change Session, re-checks that the file and its place are unchanged,
+  folder and the learn answer, opens a second locked Session, re-checks that the file and its place are unchanged,
   moves it and adds the Learned rule. "Changed while you answered" is an outcome.
 - Checking for a terminal and reading answers is the CLI adapter's job.
 
@@ -261,7 +270,10 @@ same text and returns the same exit status as today, and every existing test pas
 
 Session → Rules → Planner → Record → Mover → Looking, Record edits, Tidying → question flows. The hooks module and
 cleanups land inside whichever step empties the old code. Rules and the Planner read Learned rules, holds and the
-Backlog cutoff through today's database calls until the Record step switches them over.
+Backlog cutoff through today's database calls until the Record step switches them over. Until then the Session hands
+out the raw database as a temporary step, which the last Record step removes. The first command-group step sets the
+pattern (report, CLI rendering, exit status, seam tests) that the later ones follow. The in-process test fixture (a
+temp home folder and a Session with the test Filesystem and Clock passed in) is built with the Session.
 
 ## Testing Decisions
 
@@ -298,5 +310,5 @@ Backlog cutoff through today's database calls until the Record step switches the
 - Modules that passed the deletion test and stay as they are: the Mover's intent-record protocol, the Planner's inside
   (readiness, idle, collision naming), the idle check, the escaping helper, the Filesystem seam (four adapters), Clock,
   the Lock and the rule matcher.
-- A long-lived TUI must open a read Session per refresh and a change Session per action; its data goes stale between
+- A long-lived TUI must open an unlocked Session per refresh and a locked Session per action; its data goes stale between
   refreshes.
