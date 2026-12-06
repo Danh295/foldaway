@@ -2,7 +2,7 @@
 
 **What to build:** Nothing from the old shape remains: no command reaches the database, no leftover helper module exists only to group code used near the start of a command, and a boundary test keeps it that way.
 
-**Blocked by:** 31, 32, 35, 36
+**Blocked by:** 31, 32, 34, 35, 36
 
 **Status:** ready-for-agent
 
