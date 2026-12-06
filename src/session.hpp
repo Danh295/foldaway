@@ -78,6 +78,8 @@ class LockedSession {
 
   Filesystem& filesystem() const { return *filesystem_; }
   const Clock& clock() const { return *clock_; }
+  // The home folder the Session was opened for (foldaway's data folder is under it).
+  const std::filesystem::path& home() const { return home_; }
 
   // Temporary until ticket 28: the raw database, once open_record has opened it.
   Database& database() const { return *database_; }

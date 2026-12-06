@@ -15,6 +15,12 @@
 
 namespace foldaway {
 
+class LockedSession;
+class Rules;
+struct Hooks;
+struct RunPlan;
+struct PreviewPlan;
+
 // Why a file is left alone. Words come from GLOSSARY.md ("Skip reason").
 enum class SkipReason {
   no_matching_rule,
@@ -132,8 +138,42 @@ struct Plan {
 
 // The Planner: reads the Source folders through the Filesystem and asks the RuleEngine about each file. It only
 // reads; nothing on disk changes. It takes the file system and the clock as inputs so tests can supply both.
+//
+// Commands ask it for a Plan by purpose (planner_purposes.cpp), which sets today's deliberate differences between
+// them; the needs-review holds, the Backlog cutoff and the reserved data folder come from the Session, and the
+// readiness wait's length from the Hooks. The setters below are for the Planner's own tests.
 class Planner {
  public:
+  // --- A Plan for a named purpose ---
+
+  // For a Run: everything. The reserved data folder, the holds for Moves needing review, the enabled Learned rules
+  // (added to rules, after the rules file's own) and the Backlog cutoff, read through session in that order, then the
+  // Plan, with the readiness wait. Call after Recovery, so a Move it just flagged is held. Throws DatabaseError if the
+  // Record cannot be read; nothing is planned then. The Planner comes back with the Plan: the Mover re-checks each
+  // Decision with it (until ticket 24).
+  static RunPlan for_run(const LockedSession& session, Rules& rules, const Hooks& hooks);
+
+  // For a preview (the dry run and `why`): the Plan a Run would make now, the same as for_run, read through an
+  // unlocked Session that takes no Lock, runs no Recovery and makes nothing. With no Record yet there is nothing to
+  // hold back. A Record that cannot be read does not stop it: the Plan is made without whatever could not be read
+  // (holds, Learned rules, the Backlog cutoff), and the warning names who (as in "the dry run").
+  static PreviewPlan preview(const std::filesystem::path& home, Rules& rules, const Filesystem& filesystem,
+                             const Clock& clock, const Hooks& hooks, const std::string& who);
+
+  // For `start`'s setup summary: as for a Run, but the Backlog is shown, not held back (the question is about it).
+  // Throws DatabaseError if the Record cannot be read.
+  static Plan setup_summary(const LockedSession& session, Rules& rules, const Hooks& hooks);
+
+  // Match only (`unsorted`): which Rule matches each file, nothing more: no dates, no destinations, no holds, no
+  // readiness wait (PlanDepth::match_only).
+  static Plan match_only(const RulesFile& rules, const Filesystem& filesystem, const Clock& clock);
+
+  // The Planner `fix` checks a chosen folder with (destination_problem), with foldaway's data folder under home
+  // reserved. Ticket 24 turns that check into a Planner verb.
+  static Planner for_folder_check(const Filesystem& filesystem, const Clock& clock, const std::filesystem::path& home);
+
+  // --- The Planner itself ---
+
   // The highest "name (N)" counter tried before giving up on a name, in the Plan and in the Mover.
   static constexpr int kMaxCounter = 9999;
 
@@ -230,6 +270,20 @@ class Planner {
   std::filesystem::path reserved_path_;
   std::map<std::string, std::string> held_;  // folded path -> detail, from hold_for_review
   std::optional<std::chrono::system_clock::time_point> backlog_cutoff_;
+};
+
+// A Plan for a Run, with the Planner that made it.
+struct RunPlan {
+  Planner planner;
+  Plan plan;
+};
+
+// A Plan for a preview, with the warning to give when foldaway's Record exists but cannot be read: one line of plain
+// text (never escaped: escape it as a whole where it is printed) naming who, such as "<the database's words>; the
+// dry run cannot tell which files ...". Empty when the Record was read, or there is none yet.
+struct PreviewPlan {
+  Plan plan;
+  std::optional<std::string> warning;
 };
 
 }  // namespace foldaway

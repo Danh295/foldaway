@@ -44,7 +44,7 @@ add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/ru
                           src/printable.cpp src/run_safety.cpp
                           src/receipt.cpp
                           src/notify.cpp
-                          src/mover_undo.cpp src/undo_command.cpp src/review_command.cpp src/command_setup.cpp
+                          src/mover_undo.cpp src/undo_command.cpp src/review_command.cpp src/command_setup.cpp src/planner_purposes.cpp
                           src/mover_recovery.cpp
                           src/local_time.cpp src/service_check.cpp src/status_command.cpp
                           src/mover_fix.cpp src/fix_command.cpp src/learned_rules.cpp src/rules.cpp
