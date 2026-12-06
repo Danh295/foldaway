@@ -175,16 +175,22 @@ Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Fil
   leave_out_own_data_folder(rules, home, filesystem, err);
   Planner planner(filesystem, clock, settle_wait(hooks));
   planner.reserve_folder(data_folder(home));
-  try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      hold_files_needing_review(*database, planner);
-      append_learned_rules(*database, rules);
-      if (const auto cutoff = database->backlog_cutoff()) planner.leave_backlog_before(*cutoff);
-    }
-  } catch (const DatabaseError& e) {
+  const auto cannot_read = [&](const std::exception& e) {
     err << "foldaway: " << printable(e.what()) << "; " << who
         << " cannot tell which files a Move needing review or the Backlog holds back, so it may show them moving, "
            "and it leaves out any Learned rules.\n";
+  };
+  try {
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      Database& database = session->database();
+      hold_files_needing_review(database, planner);
+      append_learned_rules(database, rules);
+      if (const auto cutoff = database.backlog_cutoff()) planner.leave_backlog_before(*cutoff);
+    }
+  } catch (const SessionError& e) {
+    cannot_read(e);
+  } catch (const DatabaseError& e) {
+    cannot_read(e);
   }
   return planner.plan(rules);
 }
@@ -455,9 +461,12 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
 int log(const std::filesystem::path& home, bool full, std::ostream& out, std::ostream& err) {
   std::vector<RunRecord> runs;
   try {
-    if (std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      runs = database->runs_newest_first();
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      runs = session->database().runs_newest_first();
     }
+  } catch (const SessionError& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;
@@ -484,12 +493,17 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   // A file a Learned rule matches is not unsorted. A database that cannot be read leaves them out, with a warning.
-  try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      append_learned_rules(*database, loaded->file);
-    }
-  } catch (const DatabaseError& e) {
+  const auto cannot_read = [&](const std::exception& e) {
     err << "foldaway: " << printable(e.what()) << "; the list leaves out any Learned rules.\n";
+  };
+  try {
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      append_learned_rules(session->database(), loaded->file);
+    }
+  } catch (const SessionError& e) {
+    cannot_read(e);
+  } catch (const DatabaseError& e) {
+    cannot_read(e);
   }
   const Plan plan = Planner(filesystem, clock).plan(loaded->file, PlanDepth::match_only);
 

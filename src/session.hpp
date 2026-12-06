@@ -13,8 +13,8 @@
 
 namespace foldaway {
 
-// A failure before anything was touched, from taking or opening a locked Session. The caller must handle it; what()
-// is the detail, raw (the system's or the database's words), for the caller to word and escape.
+// A failure before anything was touched, from taking or opening a Session (locked or unlocked). The caller must handle
+// it; what() is the detail, raw (the system's or the database's words), for the caller to word and escape.
 class SessionError : public std::runtime_error {
  public:
   enum class Kind {

@@ -1,7 +1,6 @@
 #include "status_command.hpp"
 
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -11,6 +10,7 @@
 #include "paths.hpp"
 #include "planner.hpp"
 #include "printable.hpp"
+#include "session.hpp"
 #include "review_command.hpp"
 #include "service_check.hpp"
 #include "text.hpp"
@@ -112,10 +112,13 @@ int status_command(const std::filesystem::path& home, const std::string& launchc
   Database::StatusRecord status;
   std::optional<Database::Time> backlog_cutoff;
   try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      status = database->status(describe(SkipReason::move_failed));
-      backlog_cutoff = database->backlog_cutoff();
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      status = session->database().status(describe(SkipReason::move_failed));
+      backlog_cutoff = session->database().backlog_cutoff();
     }
+  } catch (const SessionError& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;

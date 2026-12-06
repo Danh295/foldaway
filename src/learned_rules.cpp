@@ -1,11 +1,11 @@
 #include "learned_rules.hpp"
 
-#include <memory>
 #include <ostream>
 #include <vector>
 
 #include "paths.hpp"
 #include "printable.hpp"
+#include "session.hpp"
 
 namespace foldaway {
 
@@ -39,7 +39,8 @@ void print_switched_off(const std::vector<LearnedRule>& off, const std::filesyst
 int rules_learned_command(const std::filesystem::path& home, std::optional<LearnedSwitch> change, std::ostream& out,
                           std::ostream& err) {
   try {
-    const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home));
+    const std::optional<UnlockedSession> session = UnlockedSession::open(home);
+    Database* const database = session ? &session->database() : nullptr;
     if (change) {
       std::vector<LearnedRule> off;
       const std::optional<LearnedRule> rule =
@@ -64,6 +65,9 @@ int rules_learned_command(const std::filesystem::path& home, std::optional<Learn
     out << "Learned rules come after the Rules in your rules file and use its top-level idle_hours. Turn one off "
            "with \"foldaway rules learned off <id>\".\n";
     return 0;
+  } catch (const SessionError& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;

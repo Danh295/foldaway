@@ -1,6 +1,5 @@
 #include "review_command.hpp"
 
-#include <memory>
 #include <optional>
 #include <ostream>
 
@@ -8,6 +7,7 @@
 #include "database.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
+#include "session.hpp"
 
 namespace foldaway {
 
@@ -23,8 +23,9 @@ int review_resolve_command(const std::filesystem::path& home, std::int64_t move_
   };
   try {
     // Never makes a database (or its folder) that is not there: with none, there is no Move.
-    const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home));
-    if (!database) return no_such_move();
+    const std::optional<UnlockedSession> session = UnlockedSession::open(home);
+    if (!session) return no_such_move();
+    Database* const database = &session->database();
     const std::optional<ReviewMove> move = database->move_for_review(move_id);
     if (!move) return no_such_move();
     if (move->state != "needs_review") {
@@ -61,6 +62,9 @@ int review_resolve_command(const std::filesystem::path& home, std::int64_t move_
           << "leave alone a file at " << display_path(move->original, home) << " or "
           << display_path(move->destination, home) << " because of it.\n";
     }
+  } catch (const SessionError& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;

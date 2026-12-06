@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <map>
-#include <memory>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -14,6 +13,7 @@
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
+#include "session.hpp"
 #include "run_safety.hpp"
 #include "text.hpp"
 
@@ -236,9 +236,12 @@ int why_command(const std::filesystem::path& home, const Plan& plan, const Rules
   std::vector<RunRecord> runs;
   bool history_read = true;
   try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      runs = database->runs_newest_first();
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      runs = session->database().runs_newest_first();
     }
+  } catch (const SessionError& e) {
+    history_read = false;
+    err << "foldaway: " << printable(e.what()) << "; what foldaway moved cannot be read.\n";
   } catch (const DatabaseError& e) {
     history_read = false;
     err << "foldaway: " << printable(e.what()) << "; what foldaway moved cannot be read.\n";
