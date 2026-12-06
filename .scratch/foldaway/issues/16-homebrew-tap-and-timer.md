@@ -6,7 +6,7 @@
 
 **Status:** ready-for-human
 
-- [ ] A tap repository holds a formula that builds a tagged release from source with pinned dependencies and installs `foldaway`.
+- [x] A tap repository holds a formula that builds a tagged release from source with pinned dependencies and installs `foldaway`.
 - [ ] The service block runs `foldaway run --scheduled` every 30 minutes through the `opt/` path, so an upgrade keeps the same path; `brew services start` and `stop` work.
 - [x] `brew audit` and `brew test` pass on a clean machine or CI runner.
 - [ ] Done by hand once on a Mac that is not the development machine and recorded here: install, start, a file sorted by the timer, stop, uninstall, plus the permission checks: whether a first run from a terminal restores a missing grant, what System Settings shows for the binary, and whether a real Homebrew upgrade keeps the grant.
@@ -14,7 +14,7 @@
 - [ ] From the ticket 09 review (user decided): the denied-permission hand check with a reset grant (`tccutil reset SystemPolicyDownloadsFolder`, done by the user, not by an agent) is done here on the real `brew services` install, and `status` shows the error.
 - [x] From the ticket 08 review (user decided): `run --scheduled` with no rules file creates nothing on disk (today it creates the data folder and lock file before giving up).
 
-## Outcome so far (2026-12-03): agent part done, hand checks left
+## Outcome so far (2026-12-06): agent part done, tap install checked, most hand checks left
 
 Built by a worker on branch `ticket-16` (10 commits), merged into local main; 417/417 tests pass with sanitizers on a clean build. `/code-review` medium ran on the first build and again on the follow-up: three important wizard bugs fixed (check Rule added twice, a missing rules file stopping stage 7, a failed command stopping the wizard before its report); nits fixed except one (the formula's placeholder sha256 can't be checked by CI on the tag itself; RELEASING.md and the wizard catch it).
 
@@ -34,3 +34,19 @@ Left for the user: push main so the Homebrew CI job runs (fix anything `brew aud
 First CI run after the push (2026-12-03): `ci` green; the Homebrew job installed from source offline and passed `brew test` and `brew audit --strict`, but its plist check failed: Homebrew 6.0.22 renamed the launchd label and plist from `homebrew.mxcl.<name>` to `sh.brew.<name>`, which also meant `foldaway status` was asking launchd about the wrong label. User decision: pin `sh.brew.foldaway` in the formula (`name macos:`, honoured since Homebrew 4.0.19); `kServiceLabel`, the wizard and RELEASING.md use it; CI now builds the plist `brew services` would load, checks Label, interval and arguments, and compares it byte for byte with the file install wrote. 418/418 tests pass on a clean build. No one has the old label yet (v0.1 not released), so no upgrade note is needed.
 
 Homebrew CI job green on run 47257479038 (install from source offline, `brew test`, `brew audit --strict`, service plist checks); `ci` green on run 47257479013.
+
+### Hand check on the development Mac (2026-12-06), partial
+
+There is no second Mac (only a Windows PC), so the user ran the wizard on the development Mac (macOS 26.7.3, arm64, Homebrew 7.0.19). Nothing of foldaway was installed before it (no rules file, data folder, launch agent or binary on PATH), but the terminal already had Downloads access, so permission results here count for less than they would on a clean Mac. Raw output is in `~/foldaway-hand-check/` on that Mac. Some of the wizard's answers were typed into the wrong questions; the results below come from the saved command output, launchd and the database, not from those answers.
+
+Done:
+- Install from the published tap (`brew install danh295/foldaway/foldaway`, v0.1.0 tarball): exit 0, `foldaway --version` gives 0.1.0. `brew test` and `brew audit --strict`: exit 0. This ticks the tap criterion.
+- `brew services start foldaway`: exit 0, label `sh.brew.foldaway`, listed as `scheduled` with `~/Library/LaunchAgents/sh.brew.foldaway.plist`.
+- Under the service: Run 1 at 13:01 moved 37 idle files from the real Downloads into the PDFs, Images and other folders (the Backlog was not declined: no cutoff is saved). launchd shows 4 runs, last exit 0; later runs logged "Nothing moved". So the launchd job could read and move files in Downloads on this Mac. `status` under the service: timer loaded, last error none.
+
+Not done, so these criteria stay open:
+- The wizard's own timer file (`foldaway-timer-check.txt`, stage 7) was never sorted. The stage did not finish, and the check Rule was taken out again, so the file is still in Downloads.
+- No Downloads prompt or System Settings entry was recorded.
+- No `tccutil reset`, so no denied-permission `status` under the real service. "A first terminal run restores the grant" was answered yes, but nothing had been reset, so this proves nothing.
+- Upgrade: the wizard ran `brew upgrade`, but there is only 0.1.0 ("already installed"), so nothing was upgraded. This needs a 0.1.1 release.
+- `brew services stop` and `brew uninstall`: not run. The service is still installed and running on the development Mac.
