@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 Journaled move
 
-**Status:** done (banner hand check pending)
+**Status:** done
 
 - [x] Skip reasons are saved with the Run as a count per reason plus a few example names, because a rescan cannot recover them later; a Run that moves nothing saves nothing.
 - [x] Moves are grouped so 200 files stay short, with "+N more"; `--full` lists everything.

@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Builds from a clean checkout with one documented configure-and-build command; every dependency (command-line parser, TOML parser, test framework, SQLite as bundled source) is fetched at an exact pinned commit or version.
-- [ ] Continuous integration on macOS builds and runs all tests with AddressSanitizer and UndefinedBehaviorSanitizer; a deliberately failing test turns it red.
-- [ ] The test harness can create a temp Downloads-like folder, run the program as a subprocess, and assert on stdout, exit status, and the resulting folder layout.
-- [ ] Running with no arguments prints help; the version command prints a version.
-- [ ] `CLAUDE.md` gains a Commands section (build, run all tests, run one test).
+- [x] Builds from a clean checkout with one documented configure-and-build command; every dependency (command-line parser, TOML parser, test framework, SQLite as bundled source) is fetched at an exact pinned commit or version.
+- [x] Continuous integration on macOS builds and runs all tests with AddressSanitizer and UndefinedBehaviorSanitizer; a deliberately failing test turns it red.
+- [x] The test harness can create a temp Downloads-like folder, run the program as a subprocess, and assert on stdout, exit status, and the resulting folder layout.
+- [x] Running with no arguments prints help; the version command prints a version.
+- [x] `CLAUDE.md` gains a Commands section (build, run all tests, run one test).
 
 ## Review notes
 
@@ -25,3 +25,7 @@ Deferred to a dedicated harness-hardening task, to be done before tickets 06 and
 - Clean up the temporary folder if the `Sandbox` constructor throws part-way.
 - Isolation of the program's home folder is tracked in tickets 02 and 05.
 - The "version command" is satisfied by the `--version` flag.
+
+## Outcome (recorded 2026-12-06)
+
+Built in commit 7d014e6 (walking skeleton) with review fixes in d639132 and 6184b18; the Status line was never updated at the time. Every criterion holds in main: pinned dependencies in `cmake/Dependencies.cmake`, sanitizer CI in `.github/workflows/ci.yml`, the subprocess harness in `tests/harness.hpp`, `Cli.NoArguments*` and the version command tested in `tests/cli_test.cpp`, and the Commands section in `CLAUDE.md`.
