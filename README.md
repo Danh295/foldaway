@@ -6,6 +6,11 @@ It is a command-line tool for macOS. Rules in a small text file say which files 
 once it has sat **idle** for a while (24 hours by default), so it never takes a file you are still using. Every Run
 that moves files leaves a **Receipt**, `undo` puts a Run's files back, and `fix` repairs one wrong move.
 
+![foldaway tidies a test Downloads folder, shows the Receipt with "foldaway log", puts the files back with "foldaway undo", then moves todo.txt with "foldaway fix" and learns a rule for .txt files](docs/demo.gif)
+
+The recording was made in a throwaway home folder, with `idle_hours = 0` so files move at once. To re-record it, run
+`vhs docs/demo.tape` (see the top of that file).
+
 - [What it promises](#what-it-promises)
 - [Install](#install)
 - [First-time setup](#first-time-setup-foldaway-start)
