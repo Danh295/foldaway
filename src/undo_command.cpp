@@ -1,12 +1,13 @@
 #include "undo_command.hpp"
 
 #include <memory>
+#include <optional>
 #include <ostream>
 #include <string>
-#include <system_error>
+#include <utility>
+#include <variant>
 
 #include "clock.hpp"
-#include "command_setup.hpp"
 #include "database.hpp"
 #include "filesystem.hpp"
 #include "learned_rules.hpp"
@@ -15,6 +16,8 @@
 #include "planner.hpp"
 #include "printable.hpp"
 #include "review_command.hpp"
+#include "session.hpp"
+#include "session_report.hpp"
 #include "text.hpp"
 
 namespace foldaway {
@@ -87,20 +90,21 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
     return 0;
   };
   // With no database there is no Run: nothing is made, not even the data folder (where the lock file lives).
-  std::error_code error;
-  if (!std::filesystem::exists(database_file_path(home), error)) return nothing_to_undo();
-
-  int status = 0;
-  const std::optional<Lock> lock = take_command_lock(home, false, err, status);
-  if (!lock) return status;
-  std::unique_ptr<Database> database;
-  if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
-  if (!database) return nothing_to_undo();
-
   SystemClock clock;
-  // A Run that stopped part way is settled first, so a file it did move can be put back.
-  bool recovered_needs_review = false;
-  if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
+  std::optional<LockedSession> session;
+  try {
+    // A Run that stopped part way is settled first, so a file it did move can be put back.
+    auto opened = LockedSession::open(home, LockedSession::IfNoRecord::open_only_if_exists,
+                                      LockedSession::WhenHeld::refuse, filesystem, clock);
+    if (std::holds_alternative<LockedSession::NotOpened>(opened)) return nothing_to_undo();
+    session.emplace(std::move(std::get<LockedSession>(opened)));
+  } catch (const SessionError& e) {
+    err << session_error_line(e, home) << "\n";
+    return 1;
+  }
+  print_recovery(session->recovery(), home, out);
+  Database* const database = &session->database();
+  const bool recovered_needs_review = session->recovery().any_needs_review();
   // From here on, a Move recovery flagged as needing review makes the exit status 1, as one of undo's own would.
   const auto status_after_recovery = [&](int s) { return recovered_needs_review ? 1 : s; };
   UndoOutcome outcome;

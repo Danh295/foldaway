@@ -11,9 +11,12 @@
 #include <ostream>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <variant>
 
 #include "clock.hpp"
-#include "command_setup.hpp"
+#include "session.hpp"
+#include "session_report.hpp"
 #include "database.hpp"
 #include "filesystem.hpp"
 #include "learned_rules.hpp"
@@ -184,19 +187,27 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   // First look, before any question: recovery settles any Run that stopped part way (it may have moved this very
   // file), then the file is placed. The Lock is let go while the user answers, so a timer Run is not turned away
   // meanwhile; everything is looked at again once it is taken back.
-  std::unique_ptr<Database> database;
+  std::optional<LockedSession> first_look;
+  Database* database = nullptr;
   bool recovered_needs_review = false;
   Found found;
   try {
-    if (std::filesystem::exists(database_file_path(home), error)) {
-      int status = 0;
-      std::optional<Lock> lock = take_command_lock(home, false, err, status);
-      if (!lock) return status;
-      if (!open_command_database(home, IfNoDatabase::leave_missing, database, err)) return 1;
-      if (database && !recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
+    try {
+      auto opened = LockedSession::open(home, LockedSession::IfNoRecord::open_only_if_exists,
+                                        LockedSession::WhenHeld::refuse, filesystem, clock);
+      if (auto* session = std::get_if<LockedSession>(&opened)) {
+        first_look.emplace(std::move(*session));
+        print_recovery(first_look->recovery(), home, out);
+        recovered_needs_review = first_look->recovery().any_needs_review();
+        database = &first_look->database();
+      }
+    } catch (const SessionError& e) {
+      err << session_error_line(e, home) << "\n";
+      return 1;
     }
-    if (refuse_if_held(filesystem, database.get(), *state, path, home, err)) return 1;
-    found = classify(filesystem, database.get(), rules, path, *state);
+    if (first_look) first_look->let_lock_go();
+    if (refuse_if_held(filesystem, database, *state, path, home, err)) return 1;
+    found = classify(filesystem, database, rules, path, *state);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     return 1;
@@ -259,28 +270,29 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
                              "?");
     }
   }
-  database.reset();
+  first_look.reset();
+  database = nullptr;
 
   // Second look, under the Lock until the Move is recorded: the file must still be the one the user was asked about,
   // in the same place.
-  std::filesystem::create_directories(data_folder(home), error);
-  if (error) {
-    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
+  std::optional<LockedSession> second_look;
+  try {
+    auto opened = LockedSession::open(home, LockedSession::IfNoRecord::create, LockedSession::WhenHeld::refuse,
+                                      filesystem, clock);
+    second_look.emplace(std::move(std::get<LockedSession>(opened)));
+  } catch (const SessionError& e) {
+    err << session_error_line(e, home) << "\n";
     return 1;
   }
-  int status = 0;
-  const std::optional<Lock> lock = take_command_lock(home, false, err, status);
-  if (!lock) return status;
-  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
-  bool needs_review_now = false;
-  if (!recover_first(filesystem, *database, home, out, err, needs_review_now)) return 1;
-  recovered_needs_review = recovered_needs_review || needs_review_now;
+  print_recovery(second_look->recovery(), home, out);
+  database = &second_look->database();
+  recovered_needs_review = recovered_needs_review || second_look->recovery().any_needs_review();
   FixOutcome outcome;
   try {
     const std::optional<FileState> now = filesystem.file_state(path);
     // Recovery may just have flagged this file (a Run stopped while the user answered).
-    if (now && refuse_if_held(filesystem, database.get(), *now, path, home, err)) return 1;
-    const Found again = now ? classify(filesystem, database.get(), rules, path, *now) : Found{};
+    if (now && refuse_if_held(filesystem, database, *now, path, home, err)) return 1;
+    const Found again = now ? classify(filesystem, database, rules, path, *now) : Found{};
     const bool same_move = again.move.has_value() == found.move.has_value() &&
                            (!found.move || again.move->id == found.move->id);
     if (now != state || again.where != found.where || !same_move) {

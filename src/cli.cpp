@@ -13,13 +13,13 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "clock.hpp"
 #include "config.hpp"
 #include "database.hpp"
 #include "filesystem.hpp"
-#include "lock.hpp"
 #include "mover.hpp"
 #include "notify.hpp"
 #include "paths.hpp"
@@ -30,6 +30,8 @@
 #include "start_command.hpp"
 #include "receipt.hpp"
 #include "command_setup.hpp"
+#include "session.hpp"
+#include "session_report.hpp"
 #include "hooks.hpp"
 #include "undo_command.hpp"
 #include "review_command.hpp"
@@ -259,22 +261,24 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
     return 0;
   }
 
-  std::error_code error;
-  std::filesystem::create_directories(data_folder(home), error);
-  if (error) {
-    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
-    return 1;
-  }
   // A timer Run that finds the Lock held says nothing: the timer tries again in 30 minutes.
-  int status = 0;
-  std::optional<Lock> lock = take_command_lock(home, scheduled, err, status);
-  if (!lock) return status;
-
   const std::unique_ptr<Filesystem> disk = command_filesystem(hooks);
   Filesystem& filesystem = *disk;
   SystemClock clock;
-  std::unique_ptr<Database> database;
-  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
+  std::optional<LockedSession> session;
+  try {
+    auto taken = LockedSession::take(home, LockedSession::IfNoRecord::create,
+                                     scheduled ? LockedSession::WhenHeld::give_up_quietly
+                                               : LockedSession::WhenHeld::refuse,
+                                     filesystem, clock);
+    if (std::holds_alternative<LockedSession::NotOpened>(taken)) return 0;
+    session.emplace(std::move(std::get<LockedSession>(taken)));
+    session->open_record();
+  } catch (const SessionError& e) {
+    err << session_error_line(e, home) << "\n";
+    return 1;
+  }
+  Database* const database = &session->database();
   // A timer Run opens the database before reading the rules file, so a rules file it cannot use is saved as the last
   // error and `status` can say why the timer did nothing (nobody reads the timer's own output). Once it is in the
   // record the timer's run exits 0, as for every other problem already recorded; 1 only if it could not be saved.
@@ -286,8 +290,13 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   // Any Run that stopped part way is settled before this one plans anything, so a file it left where it was is
   // planned again below, and one it moved is not.
-  bool recovered_needs_review = false;
-  if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
+  try {
+    print_recovery(session->recover(), home, out);
+  } catch (const SessionError& e) {
+    err << session_error_line(e, home) << "\n";
+    return 1;
+  }
+  const bool recovered_needs_review = session->recovery().any_needs_review();
   // Asked under the Lock and before planning, so a Yes tidies the Backlog in this same Run.
   if (backlog) {
     try {
@@ -378,7 +387,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   }
   // Last, and best effort: it never changes the outcome. The Lock is let go first, since every Move is recorded and
   // waiting on the banner must not turn another Run away.
-  lock.reset();
+  session.reset();
   if (moved > 0) notify_moved(moved, outcome.database_error.empty(), hooks.notify_file);
   if (!last_error_saved) return 1;
   // A manual Run exits 1 when recovery flagged a Move as needing review, as for one of its own Moves.
@@ -395,23 +404,30 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
     err << needs_terminal_message("foldaway start") << "\n";
     return 1;
   }
-  std::error_code error;
-  std::filesystem::create_directories(data_folder(home), error);
-  if (error) {
-    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
-    return 1;
-  }
-  int status = 0;
-  std::optional<Lock> lock = take_command_lock(home, false, err, status);
-  if (!lock) return status;
-  std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
-  if (!loaded) return 1;
-  std::unique_ptr<Database> database;
-  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
-
-  // The summary shows every file the rules would move now, the Backlog included: the question is about them.
+  // No Recovery: setup moves no file, so it leaves any Run that stopped part way for the next Run to settle. Its
+  // Filesystem is the plain disk (the test-steered one reaches only `run`, `undo` and `fix`).
   RealFilesystem filesystem;
   SystemClock clock;
+  std::optional<LockedSession> session;
+  try {
+    auto taken = LockedSession::take(home, LockedSession::IfNoRecord::create, LockedSession::WhenHeld::refuse,
+                                     filesystem, clock);
+    session.emplace(std::move(std::get<LockedSession>(taken)));
+  } catch (const SessionError& e) {
+    err << session_error_line(e, home) << "\n";
+    return 1;
+  }
+  std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
+  if (!loaded) return 1;
+  try {
+    session->open_record();
+  } catch (const SessionError& e) {
+    err << session_error_line(e, home) << "\n";
+    return 1;
+  }
+  Database* const database = &session->database();
+
+  // The summary shows every file the rules would move now, the Backlog included: the question is about them.
   leave_out_own_data_folder(loaded->file, home, filesystem, err);
   Planner planner(filesystem, clock, settle_wait(hooks));
   planner.reserve_folder(data_folder(home));
@@ -429,7 +445,7 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;
   }
-  lock.reset();
+  session.reset();
   print_timer_advice(out);
   return source_problems ? 1 : 0;
 }
