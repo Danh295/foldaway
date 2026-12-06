@@ -226,8 +226,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
       break;
   }
 
-  Planner planner(filesystem, clock);
-  planner.reserve_folder(data_folder(home));
+  const Planner planner = Planner::for_folder_check(filesystem, clock, home);
   out << "Where should it go? Type a folder starting with / or ~/ (nothing cancels): ";
   const std::string typed = read_answer(in, out);
   if (typed.empty()) {

@@ -30,7 +30,6 @@
 #include "run_safety.hpp"
 #include "start_command.hpp"
 #include "receipt.hpp"
-#include "command_setup.hpp"
 #include "session.hpp"
 #include "session_report.hpp"
 #include "hooks.hpp"
@@ -90,9 +89,6 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
   return 0;
 }
 
-// The readiness check's wait: Planner::kSettleWait, unless a test hook shortens it.
-std::chrono::seconds settle_wait(const Hooks& hooks) { return hooks.settle_wait.value_or(Planner::kSettleWait); }
-
 // Whether the questions can be asked: standard input is a terminal, or a test hook says to take it as one.
 bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is_terminal(); }
 
@@ -110,42 +106,17 @@ void print_left_alone(const Decision& d, SkipReason reason, const std::string& d
   out << "\n";
 }
 
-// The Plan a Run would make now, for the commands that only look (the dry run and `why`): the same Rules (the
-// enabled Learned rules after the hand-written ones), the same holds for Moves that need review and for the Backlog,
-// and the same reserved data folder. Never makes a database, takes no Lock and runs no recovery. A database that cannot be read does not
-// stop it: the Plan is made without the holds and the Learned rules, with a warning naming who (as in "the dry run").
-Plan preview_plan(const std::filesystem::path& home, Rules& rules, const Filesystem& filesystem, const Clock& clock,
-                  const Hooks& hooks, const std::string& who, std::ostream& out, std::ostream& err) {
-  print_rules_notices(rules.leave_out_own_data_folder(filesystem), home, out, err);
-  Planner planner(filesystem, clock, settle_wait(hooks));
-  planner.reserve_folder(data_folder(home));
-  const auto cannot_read = [&](const std::exception& e) {
-    err << "foldaway: " << printable(e.what()) << "; " << who
-        << " cannot tell which files a Move needing review or the Backlog holds back, so it may show them moving, "
-           "and it leaves out any Learned rules.\n";
-  };
-  try {
-    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      Database& database = session->database();
-      hold_files_needing_review(database, planner);
-      rules.add_learned_rules(database);
-      if (const auto cutoff = database.backlog_cutoff()) planner.leave_backlog_before(*cutoff);
-    }
-  } catch (const SessionError& e) {
-    cannot_read(e);
-  } catch (const DatabaseError& e) {
-    cannot_read(e);
-  }
-  return planner.plan(rules.file());
-}
-
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
 int dry_run(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
   std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
   if (!rules) return 1;
   RealFilesystem filesystem;
   SystemClock clock;
-  const Plan plan = preview_plan(home, *rules, filesystem, clock, hooks, "the dry run", out, err);
+  // The Plan a Run would make now; a Record that cannot be read leaves out what it holds back, with a warning.
+  print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
+  const PreviewPlan preview = Planner::preview(home, *rules, filesystem, clock, hooks, "the dry run");
+  if (preview.warning) err << "foldaway: " << printable(*preview.warning) << "\n";
+  const Plan& plan = preview.plan;
 
   out << "Dry run: nothing is moved and nothing is recorded.\n";
   std::size_t moving = 0;
@@ -259,23 +230,20 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
       return 1;
     }
   }
-  Planner planner(filesystem, clock, settle_wait(hooks));
-  planner.reserve_folder(data_folder(home));
   // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks,
   // and a file in the Backlog for good. The Learned rules come after the hand-written Rules, so they lose every tie.
+  std::optional<RunPlan> run_plan;
   try {
-    hold_files_needing_review(*database, planner);
-    rules->add_learned_rules(*database);
-    if (const auto cutoff = database->backlog_cutoff()) planner.leave_backlog_before(*cutoff);
+    run_plan.emplace(Planner::for_run(*session, *rules, hooks));
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     update_last_error(*database, {std::string(e.what()) + "; nothing was moved."}, clock.now(), err);
     return 1;
   }
-  const Plan plan = planner.plan(rules->file());
+  const Plan& plan = run_plan->plan;
   RunOutcome outcome;
   try {
-    outcome = Mover(filesystem, clock, planner, *database).carry_out(plan, rules->file());
+    outcome = Mover(filesystem, clock, run_plan->planner, *database).carry_out(plan, rules->file());
   } catch (const DatabaseError& e) {
     // Only the intent record can fail this way, before any file is touched. A Source folder that could not be read
     // is still reported, and saved as the last error if the database takes it.
@@ -382,15 +350,12 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
 
   // The summary shows every file the rules would move now, the Backlog included: the question is about them.
   print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-  Planner planner(filesystem, clock, settle_wait(hooks));
-  planner.reserve_folder(data_folder(home));
   // A Source folder that could not be read is reported (its files are not in the summary) and makes the exit status
   // 1, as for a dry run; the question is still asked, about the folders that were read.
   bool source_problems = false;
   try {
-    hold_files_needing_review(*database, planner);
-    rules->add_learned_rules(*database);  // the summary shows what a Run would do, Learned rules included
-    const Plan plan = planner.plan(rules->file());
+    // The summary shows what a Run would do, Learned rules included, but the Backlog shown, not held back.
+    const Plan plan = Planner::setup_summary(*session, *rules, hooks);
     print_plan_summary(plan, home, out);
     source_problems = report_source_problems(plan, home, err);
     ask_backlog_at_start(*database, plan.planned_at, std::cin, out);
@@ -452,7 +417,7 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   } catch (const DatabaseError& e) {
     cannot_read(e);
   }
-  const Plan plan = Planner(filesystem, clock).plan(rules->file(), PlanDepth::match_only);
+  const Plan plan = Planner::match_only(rules->file(), filesystem, clock);
 
   std::size_t found = 0;
   for (const Decision& d : plan.decisions) {
@@ -565,8 +530,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     }
     RealFilesystem filesystem;
     SystemClock clock;
-    const Plan plan = preview_plan(home, *rules, filesystem, clock, hooks, "\"foldaway why\"", out, err);
-    status = why_command(home, plan, rules->file(), why_target, out, err);
+    print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
+    const PreviewPlan preview = Planner::preview(home, *rules, filesystem, clock, hooks, "\"foldaway why\"");
+    if (preview.warning) err << "foldaway: " << printable(*preview.warning) << "\n";
+    status = why_command(home, preview.plan, rules->file(), why_target, out, err);
   });
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "
