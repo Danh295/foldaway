@@ -330,16 +330,36 @@ fi
 banner "foldaway v0.1 hand check (ticket 16)"
 
 # ── 1 ─────────────────────────────────────────────────────────────────────
-stage "Release prerequisites (can be done from the development Mac)"
-say "Homebrew can only install a tagged release from a public repository through the tap."
-step "The source repository Danh295/foldaway is public."
-step "The tap repository Danh295/homebrew-foldaway exists, is public and holds Formula/foldaway.rb."
-step "A tag such as v0.1.0 is pushed, and the formula's url and sha256 point at its tarball."
-note "Every step is in packaging/homebrew/RELEASING.md in the foldaway repository."
-if confirm "Open GitHub's new-repository page to create the tap?"; then open_url "https://github.com/new"; fi
-pause "Press Enter once all three are true."
-answer TAP_REPO "Tap repository URL (e.g. https://github.com/Danh295/homebrew-foldaway):"
-answer RELEASE_TAG "Release tag the formula points at (e.g. v0.1.0):"
+stage "Release prerequisites (checked for you)"
+say "Homebrew can only install a tagged release from a public repository through the tap. Checking that now:"
+TAP_REPO_URL="https://github.com/Danh295/homebrew-foldaway"
+TAP_RAW="https://raw.githubusercontent.com/Danh295/homebrew-foldaway/main/Formula/foldaway.rb"
+release_ok=1
+if curl -sfI -o /dev/null https://github.com/Danh295/foldaway; then
+  step "The source repository Danh295/foldaway is public."
+else
+  warn "Danh295/foldaway cannot be reached without signing in: it must be public."; release_ok=0
+fi
+tap_formula=$(curl -sfL "$TAP_RAW" || true)
+if [[ -n "$tap_formula" ]]; then
+  step "The tap $TAP_REPO_URL is public and holds Formula/foldaway.rb."
+else
+  warn "No Formula/foldaway.rb at $TAP_REPO_URL (or the tap is not public)."; release_ok=0
+fi
+tap_url=$(printf '%s\n' "$tap_formula" | sed -n 's/^  url "\(.*\)"$/\1/p' | head -n1)
+tap_sha=$(printf '%s\n' "$tap_formula" | sed -n 's/^  sha256 "\(.*\)"$/\1/p' | head -n1)
+tap_tag=$(printf '%s' "$tap_url" | sed -n 's|.*/refs/tags/\(.*\)\.tar\.gz$|\1|p')
+if [[ -n "$tap_url" ]] && [[ "$(curl -sfL "$tap_url" | shasum -a 256 | cut -d' ' -f1)" == "$tap_sha" ]]; then
+  step "The formula points at tag ${tap_tag:-?}, and its sha256 matches that tarball."
+else
+  warn "The formula's url (${tap_url:-none}) and sha256 do not match a downloadable tarball."; release_ok=0
+fi
+if (( release_ok == 0 )); then
+  note "The release steps are in packaging/homebrew/RELEASING.md in the foldaway repository."
+  pause "Fix the above, then press Enter (or Ctrl-C to stop and re-run later)."
+fi
+write_env TAP_REPO "$TAP_REPO_URL" > /dev/null
+write_env RELEASE_TAG "${tap_tag:-unknown}" > /dev/null
 
 # ── 2 ─────────────────────────────────────────────────────────────────────
 stage "This Mac"
@@ -349,7 +369,7 @@ if command -v brew > /dev/null 2>&1; then
 else
   write_env BREW_VERSION "not installed"
 fi
-say "The ticket asks for a Mac that is not the development machine, with no earlier foldaway on it."
+say "The ticket asks for a Mac that is not the development machine, with no earlier foldaway on it. If this is the development Mac, answer yes: the report records it."
 if command -v foldaway > /dev/null 2>&1; then
   warn "foldaway is already on this Mac at $(command -v foldaway). Uninstall it first for a clean check."
 fi
