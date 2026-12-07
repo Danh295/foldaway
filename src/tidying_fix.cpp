@@ -16,12 +16,6 @@ namespace foldaway {
 
 namespace {
 
-// The same file: the same disk and inode. Size and modified time are not compared, so a file the user edited after
-// foldaway moved it still counts as the one foldaway moved.
-bool same_file(const std::optional<FileState>& a, const FileState& b) {
-  return a && a->disk == b.disk && a->inode == b.inode;
-}
-
 // The file's name as the disk keeps it. A Mac disk that ignores letter case (and how an accent is written) opens
 // "Report.pdf" for "REPORT.PDF", so the name typed may differ from the file's own; fix uses the disk's name for the
 // file's new name, its record and every message. The name typed if no entry in the folder is this file by another

@@ -46,6 +46,12 @@ struct FileState {
   bool operator==(const FileState&) const = default;
 };
 
+// The same file: the same disk and inode. Size and modified time are not compared, so a file the user edited after
+// foldaway moved it still counts as the one foldaway moved. False when a (the file looked for) is not there.
+inline bool same_file(const std::optional<FileState>& a, const FileState& b) {
+  return a && a->disk == b.disk && a->inode == b.inode;
+}
+
 // The dates that decide whether a file is idle.
 struct FileDates {
   std::optional<std::chrono::system_clock::time_point> added;        // when it arrived in its folder, if known

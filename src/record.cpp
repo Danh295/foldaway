@@ -27,12 +27,6 @@ std::string path_key(const std::filesystem::path& path) {
   return fold_name((folder / normal.filename()).string());
 }
 
-// The same file: the same disk and inode. Size and modified time are not compared, so a file the user edited after
-// foldaway moved it still counts as the one foldaway moved.
-bool same_file(const std::optional<FileState>& a, const FileState& b) {
-  return a && a->disk == b.disk && a->inode == b.inode;
-}
-
 }  // namespace
 
 FileLookup FileLookup::by_name(const std::string& name) {
