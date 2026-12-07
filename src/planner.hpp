@@ -221,7 +221,8 @@ class Planner {
   // What the intent record holds for a Decision that moves: its paths, the Rule's name, the Rule frozen with its idle
   // time (as the Plan saw it), and the file as the readiness check saw it. Empty for a Decision that does not move.
   static std::optional<PlannedMove> intent(const Decision& decision);
-  // The same, with the idle time taken from rules instead. Kept only for the existing planner_recheck_test (ticket 37).
+  // The same, with the idle time taken from rules instead. Kept only for the existing planner_recheck_test
+  // (ticket 37).
   static std::optional<PlannedMove> intent(const Decision& decision, const RulesFile& rules);
 
   // How much the re-check looks at: everything, or (between "name (N)" attempts) all but the dates.

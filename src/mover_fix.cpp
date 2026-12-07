@@ -10,8 +10,8 @@ FixOutcome Mover::fix(const FixRequest& request) {
   const std::string name = request.source.filename().string();
   outcome.destination = request.folder / name;
 
-  // The done Move that left the file where it is, if foldaway put it there: the fix replaces it, and undo puts the file
-  // back where foldaway first found it (story 43), not here. None for a file still in a Source folder.
+  // The done Move that left the file where it is, if foldaway put it there: the fix replaces it, and undo puts the
+  // file back where foldaway first found it (story 43), not here. None for a file still in a Source folder.
   std::optional<std::filesystem::path> put_back;
   std::optional<std::int64_t> fixes;
   if (const std::optional<MoveOfFile> move =
