@@ -1,6 +1,6 @@
 # Spec: reshape the core before the TUI and GUI
 
-Status: ready-for-agent
+Status: done
 
 Comes from the 2026-12-06 architecture pass (`/improve-codebase-architecture`, then `/grill-with-docs`) on branch
 `arch-pass`. Background: [ADR 0007](../../docs/adr/0007-tui-and-gui-before-outside-users.md). The **Record** glossary
