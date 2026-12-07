@@ -50,3 +50,23 @@ Kept on purpose (existing tests call them, and they may not change):
 - tidying.cpp's timer before-setup check looks for the rules file and data folder on disk (not the database): the
   spec keeps that case inside the Run command.
 - `paths.hpp` still holds both file locations and display_path/tilde_path (tests include it); not split.
+
+## Review fixes (2026-12-06)
+
+From the code review of `core-reshape` (since 1485369), on branch `review-fixes`:
+- **fix and a failed Learned-rules read.** The look still reads them under its Lock, but a failure no longer ends the
+  look: it is kept in `FixLook::learned_error`, the questions go on, and `fix_folder` reports it as
+  `FixFolder::Ended::record_unreadable` once the folder typed has been checked (only for a file with an extension), as
+  before the reshape: the identity line, "Where should it go?", any folder error first, then "foldaway: ...; nothing
+  was moved." and exit 1. Pinned by `tests/fix_learned_read_test.cpp` (binary and in-process; the read is made to fail
+  by dropping the `learned_rules` table).
+- **Unknown stored words.** Left throwing. Migration 1's CHECKs allow only the known words in `runs.kind`,
+  `runs.state` and `moves.state`; no later migration touches those columns (they only add columns and tables), and
+  foldaway never turns the checks off. `move_for_review`'s reversed state is read only when the joined Move exists, so
+  it is never the empty `coalesce`. An unknown word can only come from a database edited outside foldaway with the
+  checks off, which the error calls damaged.
+- **Long line.** `receipt_text.cpp`'s Rule group line wrapped. The other lines over 120 in src/ predate the branch.
+- **Glossary.** New **Session** entry (the only way a command reaches the Record; locked or unlocked; not a Run); Run's
+  _Avoid_ line now says "session" belongs to the Session.
+- **Escaped once.** `tidying_text.cpp` checked against the old `cli.cpp` and `undo_command.cpp`: each name goes through
+  `printable` once, paths through `display_path`, and `describe(UndoSkip)` is fixed words, as before. No change.
