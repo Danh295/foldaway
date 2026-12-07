@@ -16,8 +16,7 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Record. Read GLOSSARY.
 
 ## Outcome (2026-12-06)
 
-502/502 tests pass with sanitizers (496 before the merge of ticket 25's tip... see the report; 6 new Record tests in
-`tests/record_story_test.cpp`). No existing test file edited; command text, order within each stream and exit
+496/496 tests pass with sanitizers (490 before, plus 6 new Record tests in `tests/record_story_test.cpp`). No existing test file edited; command text, order within each stream and exit
 statuses unchanged.
 
 - **`FileLookup`** (`src/record.hpp`): what a story is looked up by. `FileLookup::by_name(name)` or
