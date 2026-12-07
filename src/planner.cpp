@@ -257,40 +257,17 @@ bool Planner::still_settled(const Decision& decision) const {
 }
 
 std::optional<PlannedMove> Planner::intent(const Decision& decision) {
-  return intent_with(decision, decision.seen.idle_hours);
-}
-
-std::optional<PlannedMove> Planner::intent(const Decision& decision, const RulesFile& rules) {
-  if (!decision.seen.rule) return std::nullopt;
-  return intent_with(decision, idle_hours_for(*decision.seen.rule, rules));
-}
-
-std::optional<PlannedMove> Planner::intent_with(const Decision& decision, std::int64_t idle_hours) {
   // A Decision that moves always has these from the Planner; one without them is left out rather than guessed at.
   if (!decision.moves() || !decision.seen.rule || !decision.seen.settled_as) return std::nullopt;
   return PlannedMove{decision.source, decision.destination, decision.rule_name,
-                     frozen_rule(*decision.seen.rule, idle_hours), *decision.seen.settled_as, std::nullopt,
+                     frozen_rule(*decision.seen.rule, decision.seen.idle_hours), *decision.seen.settled_as, std::nullopt,
                      std::nullopt, std::nullopt};
 }
 
 std::optional<SkipReason> Planner::recheck(const Decision& decision, const SourceFolders& source_folders,
                                            const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
                                            std::string& detail) const {
-  return recheck_with(decision, decision.seen.idle_hours, source_folders, made_this_run, depth, detail);
-}
-
-std::optional<SkipReason> Planner::recheck(const Decision& decision, const RulesFile& rules,
-                                           const SourceFolders& source_folders,
-                                           const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
-                                           std::string& detail) const {
-  const std::int64_t idle_hours = decision.seen.rule ? idle_hours_for(*decision.seen.rule, rules) : 0;
-  return recheck_with(decision, idle_hours, source_folders, made_this_run, depth, detail);
-}
-
-std::optional<SkipReason> Planner::recheck_with(const Decision& decision, std::int64_t idle_hours,
-                                                const SourceFolders& source_folders,
-                                                const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
-                                                std::string& detail) const {
+  const std::int64_t idle_hours = decision.seen.idle_hours;
   // The Source folder: a folder swapped in under the same name holds other files, whatever their names.
   if (const auto now = filesystem_.folder_identity(decision.source_folder); now != decision.seen.source_folder_seen) {
     detail = now ? "the Source folder" : "the Source folder is gone";

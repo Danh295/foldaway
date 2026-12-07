@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <variant>
 
 #include "clock.hpp"
 #include "database.hpp"
@@ -17,6 +18,7 @@
 #include "harness.hpp"
 #include "mover.hpp"
 #include "planner.hpp"
+#include "session.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -75,10 +77,11 @@ struct Stopped {
     fs::create_directories(destination(name).parent_path());
     fs::rename(original(name), destination(name));
   }
+  // Recovery runs as a locked Session opens, before anything else.
   foldaway::RecoveryOutcome recover() {
-    foldaway::Database database(sandbox.database_path());
-    const foldaway::Planner planner(disk, clock);
-    return foldaway::Mover(disk, clock, planner, database).recover();
+    const auto opened = foldaway::LockedSession::open(sandbox.root(), foldaway::LockedSession::IfNoRecord::create,
+                                                      foldaway::LockedSession::WhenHeld::refuse, disk, clock);
+    return std::get<foldaway::LockedSession>(opened).recovery();
   }
   std::string move_state(std::size_t i) const {
     return harness::query(sandbox.database_path(), "SELECT state FROM moves WHERE id = " +

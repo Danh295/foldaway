@@ -221,9 +221,6 @@ class Planner {
   // What the intent record holds for a Decision that moves: its paths, the Rule's name, the Rule frozen with its idle
   // time (as the Plan saw it), and the file as the readiness check saw it. Empty for a Decision that does not move.
   static std::optional<PlannedMove> intent(const Decision& decision);
-  // The same, with the idle time taken from rules instead. Kept only for the existing planner_recheck_test
-  // (ticket 37).
-  static std::optional<PlannedMove> intent(const Decision& decision, const RulesFile& rules);
 
   // How much the re-check looks at: everything, or (between "name (N)" attempts) all but the dates.
   enum class RecheckDepth { full, quick };
@@ -237,12 +234,6 @@ class Planner {
   // nothing slow comes between it and the rename, the file is still settled. The idle time is the one the Plan saw.
   // Sets detail for a reason that has one.
   std::optional<SkipReason> recheck(const Decision& decision, const SourceFolders& source_folders,
-                                    const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
-                                    std::string& detail) const;
-  // The same, with the idle time taken from rules (the RulesFile the Plan was made from). Kept only for the existing
-  // planner_recheck_test (ticket 37).
-  std::optional<SkipReason> recheck(const Decision& decision, const RulesFile& rules,
-                                    const SourceFolders& source_folders,
                                     const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
                                     std::string& detail) const;
 
@@ -301,12 +292,6 @@ class Planner {
   // claimed by an earlier file of this Plan; claims it. Empty when none is free. folder_key is claim_folder_key(folder).
   std::optional<std::filesystem::path> free_name(const std::filesystem::path& folder, const std::string& folder_key,
                                   const std::string& name, std::set<std::string>& claimed) const;
-  // The re-check and the intent record, with the idle time to use.
-  static std::optional<PlannedMove> intent_with(const Decision& decision, std::int64_t idle_hours);
-  std::optional<SkipReason> recheck_with(const Decision& decision, std::int64_t idle_hours,
-                                         const SourceFolders& source_folders,
-                                         const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
-                                         std::string& detail) const;
   // True if the file in decision is idle for rule at now (the Plan's one time); otherwise sets decision's Skip reason and detail.
   bool check_idle(Decision& decision, const Rule& rule, const RulesFile& rules,
                   std::chrono::system_clock::time_point now) const;

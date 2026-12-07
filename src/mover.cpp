@@ -71,8 +71,6 @@ std::size_t RunOutcome::moved_count() const {
 
 RunOutcome Mover::carry_out(const RunPlan& run_plan) { return carry_out(run_plan.planner, run_plan.plan); }
 
-RunOutcome Mover::carry_out(const Plan& plan, const RulesFile&) { return carry_out(*planner_, plan); }
-
 RunOutcome Mover::carry_out(const Planner& planner, const Plan& plan) {
   RunOutcome outcome;
   // The intent record: every Move saved as planned, in one transaction, before any file is touched.

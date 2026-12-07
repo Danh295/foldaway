@@ -173,12 +173,6 @@ class Mover {
   // first found it (story 43). The caller has checked the folder (Planner::fix_folder_problem).
   FixOutcome fix(const FixRequest& request);
 
-  // Kept only for the existing mover_test and recovery_test (ticket 37): a Mover made by hand, with the Planner its
-  // carry_out(plan, rules) re-checks with. rules is not read: the Plan's Decisions carry their idle times.
-  Mover(Filesystem& filesystem, const Clock& clock, const Planner& planner, Database& database)
-      : filesystem_(filesystem), clock_(clock), database_(database), planner_(&planner) {}
-  RunOutcome carry_out(const Plan& plan, const RulesFile& rules);
-
  private:
   friend class LockedSession;
   Mover(Filesystem& filesystem, const Clock& clock, Database& database)
@@ -193,7 +187,6 @@ class Mover {
   Filesystem& filesystem_;
   const Clock& clock_;
   Database& database_;
-  const Planner* planner_ = nullptr;  // only for the hand-made Mover's carry_out(plan, rules)
   std::set<FolderIdentity> created_;  // destination folders this Run made, which the Plan could not have seen
   SourceFolders source_folders_;  // the Plan's Source folders, which no file may be moved into
 };

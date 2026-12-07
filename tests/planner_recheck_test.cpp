@@ -102,7 +102,7 @@ struct World {
   std::string recheck(const Plan& plan, Planner::RecheckDepth depth = Planner::RecheckDepth::full) {
     std::string detail;
     const auto reason =
-        planner.recheck(plan.decisions.at(0), rules, plan.source_folders, made_this_run, depth, detail);
+        planner.recheck(plan.decisions.at(0), plan.source_folders, made_this_run, depth, detail);
     if (!reason) return "";
     std::string text = foldaway::describe(*reason);
     if (!detail.empty()) text += " (" + detail + ")";
