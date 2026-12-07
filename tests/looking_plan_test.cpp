@@ -104,4 +104,56 @@ idle_hours = 0
   EXPECT_EQ(report.plan.folders_read, std::vector<fs::path>{world.home.downloads()});
 }
 
+// An enabled Learned rule sending extension's files to ~/Documents, added by a fix Run of its own.
+void add_learned_rule(World& world, const std::string& extension) {
+  fs::create_directories(world.home.data_folder());
+  foldaway::Database database(world.home.database_path());
+  const auto now = std::chrono::system_clock::now();
+  std::vector<std::int64_t> ids;
+  const std::int64_t run = database.start_run(foldaway::RunKind::fix, now, {}, ids);
+  std::vector<foldaway::LearnedRule> switched_off;
+  database.add_learned_rule(extension, world.home.root() / "Documents", run, now, switched_off);
+}
+
+TEST(LookingUnsorted, TheReportListsThePlainFilesNoRuleOrLearnedRuleMatches) {
+  World world;
+  touch(world.home.downloads() / "a.pdf");
+  touch(world.home.downloads() / "b.zip");
+  touch(world.home.downloads() / "c.jpg");
+  fs::create_directories(world.home.downloads() / "folder");
+  add_learned_rule(world, "zip");
+  Rules rules = read_rules(world);
+
+  const foldaway::UnsortedReport report = foldaway::looking::unsorted(world.home.root(), rules, world.clock);
+
+  EXPECT_EQ(report.files, std::vector<fs::path>{world.home.downloads() / "c.jpg"});
+  EXPECT_FALSE(report.learned_rules_unreadable);
+  ASSERT_EQ(report.problems.size(), 1u);
+  EXPECT_EQ(report.problems[0].folder, world.home.root() / "Gone");
+}
+
+TEST(LookingUnsorted, ARecordThatCannotBeReadLeavesOutTheLearnedRulesWithAWarning) {
+  World world;
+  touch(world.home.downloads() / "b.zip");
+  make_unreadable(world);
+  Rules rules = read_rules(world);
+
+  const foldaway::UnsortedReport report = foldaway::looking::unsorted(world.home.root(), rules, world.clock);
+
+  EXPECT_TRUE(report.learned_rules_unreadable);
+  EXPECT_EQ(report.files, std::vector<fs::path>{world.home.downloads() / "b.zip"});
+}
+
+TEST(LookingUnsorted, WithNoRecordNothingIsMade) {
+  World world;
+  touch(world.home.downloads() / "c.jpg");
+  Rules rules = read_rules(world);
+
+  const foldaway::UnsortedReport report = foldaway::looking::unsorted(world.home.root(), rules, world.clock);
+
+  EXPECT_EQ(report.files.size(), 1u);
+  EXPECT_FALSE(report.learned_rules_unreadable);
+  EXPECT_FALSE(fs::exists(world.home.data_folder()));
+}
+
 }  // namespace

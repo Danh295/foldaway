@@ -160,4 +160,14 @@ void print_dry_run(const DryRunReport& report, const std::filesystem::path& home
   print_source_problems(plan.problems, home, err);
 }
 
+void print_unsorted(const UnsortedReport& report, const std::filesystem::path& home, std::ostream& out,
+                    std::ostream& err) {
+  if (report.learned_rules_unreadable) {
+    err << "foldaway: " << printable(*report.learned_rules_unreadable) << "; the list leaves out any Learned rules.\n";
+  }
+  for (const std::filesystem::path& file : report.files) out << display_path(file, home) << "\n";
+  out << "No Rule matches " << count(report.files.size(), "file", "files") << ".\n";
+  print_source_problems(report.problems, home, err);
+}
+
 }  // namespace foldaway

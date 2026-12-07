@@ -105,6 +105,10 @@ namespace looking {
 // rules gains the Learned rules (when the Record can be read). hooks gives the readiness wait.
 DryRunReport dry_run(const std::filesystem::path& home, Rules& rules, const Clock& clock, const Hooks& hooks);
 
+// Only which Rule matches matters, so the Plan skips dates, destinations and the readiness wait; folders and links are
+// not files to sort, so they are not listed. rules gains the Learned rules (when the Record can be read).
+UnsortedReport unsorted(const std::filesystem::path& home, Rules& rules, const Clock& clock);
+
 // The Record is read first, then the rules file, then the timer (launchctl is the program asked; service_check.hpp).
 // Throws RecordUnreadable.
 StatusReport status(const std::filesystem::path& home, const std::string& launchctl);

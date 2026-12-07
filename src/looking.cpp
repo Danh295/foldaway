@@ -69,4 +69,26 @@ DryRunReport dry_run(const std::filesystem::path& home, Rules& rules, const Cloc
   return report;
 }
 
+UnsortedReport unsorted(const std::filesystem::path& home, Rules& rules, const Clock& clock) {
+  UnsortedReport report;
+  const Filesystem& filesystem = UnlockedSession::filesystem();
+  report.left_out = rules.leave_out_own_data_folder(filesystem);
+  // A file a Learned rule matches is not unsorted.
+  try {
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      rules.add_learned_rules(session->record());
+    }
+  } catch (const SessionError& e) {
+    report.learned_rules_unreadable = e.what();
+  } catch (const DatabaseError& e) {
+    report.learned_rules_unreadable = e.what();
+  }
+  Plan plan = Planner::match_only(rules.file(), filesystem, clock);
+  for (const Decision& d : plan.decisions) {
+    if (d.skip == SkipReason::no_matching_rule) report.files.push_back(d.source);
+  }
+  report.problems = std::move(plan.problems);
+  return report;
+}
+
 }  // namespace foldaway::looking

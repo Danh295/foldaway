@@ -105,6 +105,7 @@ int exit_status(const StatusReport&) { return 0; }
 int exit_status(const LogReport&) { return 0; }
 int exit_status(const LearnedRulesReport&) { return 0; }
 int exit_status(const DryRunReport& report) { return report.plan.problems.empty() ? 0 : 1; }
+int exit_status(const UnsortedReport& report) { return report.problems.empty() ? 0 : 1; }
 
 // Looking (looking.hpp): runs one Looking command, renders its report and returns its exit_status; or 1 when the
 // Record cannot be read (only status, log and rules learned need it), said on err and with nothing on out.
@@ -368,39 +369,17 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
   return source_problems ? 1 : 0;
 }
 
-// `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
-// so they are not listed. Reads only. The list is for people, not scripts: paths are shortened with "~" and escaped
-// (see printable), so a line is not a path a script can use as it is.
+// `unsorted`: list the Unsorted files, the plain files no Rule matches. Reads only.
 int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
   if (!rules) return 1;
-  RealFilesystem filesystem;
   SystemClock clock;
-  // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
-  print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-  // A file a Learned rule matches is not unsorted. A database that cannot be read leaves them out, with a warning.
-  const auto cannot_read = [&](const std::exception& e) {
-    err << "foldaway: " << printable(e.what()) << "; the list leaves out any Learned rules.\n";
-  };
-  try {
-    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      rules->add_learned_rules(session->record());
-    }
-  } catch (const SessionError& e) {
-    cannot_read(e);
-  } catch (const DatabaseError& e) {
-    cannot_read(e);
-  }
-  const Plan plan = Planner::match_only(rules->file(), filesystem, clock);
-
-  std::size_t found = 0;
-  for (const Decision& d : plan.decisions) {
-    if (d.skip != SkipReason::no_matching_rule) continue;
-    ++found;
-    out << display_path(d.source, home) << "\n";
-  }
-  out << "No Rule matches " << count(found, "file", "files") << ".\n";
-  return report_source_problems(plan, home, err) ? 1 : 0;
+  return look([&] { return looking::unsorted(home, *rules, clock); },
+              [&](const UnsortedReport& report) {
+                print_rules_notices(report.left_out, home, out, err);
+                print_unsorted(report, home, out, err);
+              },
+              err);
 }
 
 }  // namespace

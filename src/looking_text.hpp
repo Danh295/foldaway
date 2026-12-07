@@ -30,6 +30,11 @@ void print_learned_rules(const LearnedRulesReport& report, const std::filesystem
 void print_dry_run(const DryRunReport& report, const std::filesystem::path& home, std::ostream& out,
                    std::ostream& err);
 
+// `unsorted`: each Unsorted file (shortened with "~" and escaped: the list is for people, not scripts), the count, then
+// the folders that could not be read on err.
+void print_unsorted(const UnsortedReport& report, const std::filesystem::path& home, std::ostream& out,
+                    std::ostream& err);
+
 // One item the Plan or the Mover left alone, with its reason, any detail and any Rule (the dry run's and `run`'s).
 void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out);
 
