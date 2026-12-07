@@ -1,6 +1,5 @@
 #include "run_safety.hpp"
 
-#include <algorithm>
 #include <cerrno>
 
 #include "paths.hpp"
@@ -27,15 +26,6 @@ std::vector<std::string> source_problem_lines(const Plan& plan, const std::files
   std::vector<std::string> lines;
   for (const SourceProblem& problem : plan.problems) lines.push_back(source_problem_text(problem, home));
   return lines;
-}
-
-int run_exit_status(const Plan& plan, const RunOutcome& outcome, bool scheduled) {
-  if (!outcome.database_error.empty()) return 1;
-  if (scheduled) return 0;
-  const bool move_failed = std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) {
-    return m.skip == SkipReason::move_failed || m.needs_review;
-  });
-  return plan.problems.empty() && !move_failed ? 0 : 1;
 }
 
 }  // namespace foldaway

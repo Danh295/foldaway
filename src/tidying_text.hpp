@@ -1,0 +1,20 @@
+#pragma once
+#include <filesystem>
+#include <iosfwd>
+
+#include "tidying.hpp"
+
+namespace foldaway {
+
+// The CLI adapter's text for the Tidying reports (tidying.hpp): each prints its report exactly as the command printed
+// it before reports, and decides nothing. Text a user or the disk controls is escaped here, once. The exit status is
+// the CLI's (cli.cpp).
+
+// `run`: on out, Recovery's outcome (unless recovery_shown: `run --backlog` shows it before its question), then every
+// item under its Source folder, the summary line and where the Receipt is; on err, the problems and notices, how the
+// Run stopped, a last error that could not be saved, the Source folders not read and a record that could not be
+// finished, in that order.
+void print_run(const RunReport& report, const std::filesystem::path& home, bool recovery_shown, std::ostream& out,
+               std::ostream& err);
+
+}  // namespace foldaway

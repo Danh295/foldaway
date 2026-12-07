@@ -28,6 +28,8 @@
 #include "printable.hpp"
 #include "prompt.hpp"
 #include "run_safety.hpp"
+#include "tidying.hpp"
+#include "tidying_text.hpp"
 #include "start_command.hpp"
 #include "receipt.hpp"
 #include "session.hpp"
@@ -143,188 +145,77 @@ int dry_run(const std::filesystem::path& home, const Hooks& hooks, std::ostream&
   return report_source_problems(plan, home, err) ? 1 : 0;
 }
 
-// After a Run that moved files and finished its record (which saved its Receipt), says how to see and undo it.
-void point_to_receipt(const RunOutcome& outcome, std::ostream& out) {
-  if (!outcome.run_id || outcome.moved_count() == 0 || !outcome.database_error.empty()) return;
-  out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *outcome.run_id
-      << "\" puts these files back.\n";
+// The exit status of a real `run`, from its report: today's rules, in one place. A Run that stopped before planning
+// exits 1, except a timer Run before setup or with the Lock held (0), and a timer Run whose unusable rules file was
+// saved as the last error (0; 1 only if it could not be saved). A Run that carried out its Plan exits 1 when the last
+// error could not be saved or the record could not be finished. A manual Run also exits 1 when Recovery flagged a
+// Move as needing review (as for one of its own Moves), a Source folder could not be read, or a Move ended in "move
+// failed" or needs review. A timer Run exits 0 for what is already in the record (the last error, failed and
+// needs-review Moves), so the timer's log is not filled with failures nobody reads.
+int run_exit_status(const RunReport& report) {
+  using Ended = RunReport::Ended;
+  switch (report.ended) {
+    case Ended::before_setup:
+    case Ended::lock_held:
+      return 0;
+    case Ended::rules_unusable:
+      return report.scheduled && !report.last_error_not_saved ? 0 : 1;
+    case Ended::session_failed:
+    case Ended::record_unreadable:
+    case Ended::intent_not_saved:
+    case Ended::question_failed:
+      return 1;
+    case Ended::carried_out:
+      break;
+  }
+  if (report.last_error_not_saved) return 1;
+  if (report.recovery.any_needs_review() && !report.scheduled) return 1;
+  if (!report.record_error.empty()) return 1;
+  if (report.scheduled) return 0;
+  const bool move_failed = std::any_of(report.items.begin(), report.items.end(), [](const RunItem& item) {
+    return item.skip == SkipReason::move_failed || item.result == RunItem::Result::needs_review;
+  });
+  return report.source_problems.empty() && !move_failed ? 0 : 1;
 }
 
-// Whether nothing at all is at this path: not a file, folder or link (even a broken one), and no error looking.
-bool nothing_at(const std::filesystem::path& path) {
-  std::error_code error;
-  return std::filesystem::symlink_status(path, error).type() == std::filesystem::file_type::not_found;
-}
-
-// `run`: carry out the Plan. Never asks a question, except that backlog (`--backlog`) asks the Backlog question
-// again first, which needs a terminal. Holds the Lock from before planning until the last Move is recorded, so two
-// file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer (never with backlog).
+// `run`: carry out the Plan (tidying.hpp), render the report and show the banner. Never asks a question, except that
+// backlog (`--backlog`) asks the Backlog question again first, which needs a terminal: it is asked under the Lock,
+// after Recovery and before planning, so a Yes tidies the Backlog in this same Run. scheduled is `--scheduled`, given
+// only by the timer (never with backlog).
 int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, const Hooks& hooks, std::ostream& out,
              std::ostream& err) {
   if (backlog && !has_terminal(hooks)) {
     err << needs_terminal_message("foldaway run --backlog") << "\n";
     return 1;
   }
-  // A timer Run takes the Lock before reading the rules file, so if another command is at work it exits quietly
-  // whatever state the rules file is in meanwhile (the other command may be `start` rewriting it). A manual Run
-  // reads the rules first, so a missing rules file makes nothing on disk.
-  std::optional<Rules> rules;
-  if (!scheduled) {
-    rules = read_rules(home, RulesPurpose::run, out, err);
-    if (!rules) return 1;
-  }
-  // A timer Run before setup ever ran (no rules file and no data folder) has no Rules to tidy by and no record to save
-  // that in, so it makes nothing at all and exits 0, printing why for the service's log; `status` works the reason
-  // out from the disk. Checked before the Lock, which lives in the data folder: with no data folder, no other command
-  // can be holding it. Anything else there (even a link or a path that cannot be looked at) counts as set up, so the
-  // run goes on and reports it. Once the data folder exists, a missing rules file is saved as the last error below.
-  if (scheduled && nothing_at(rules_file_path(home)) && nothing_at(data_folder(home))) {
-    err << printable(no_rules_file_text(rules_file_path(home))) << "\n";
-    return 0;
-  }
-
-  // A timer Run that finds the Lock held says nothing: the timer tries again in 30 minutes.
-  const std::unique_ptr<Filesystem> disk = command_filesystem(hooks);
-  Filesystem& filesystem = *disk;
+  const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
   SystemClock clock;
-  std::optional<LockedSession> session;
-  try {
-    auto taken = LockedSession::take(home, LockedSession::IfNoRecord::create,
-                                     scheduled ? LockedSession::WhenHeld::give_up_quietly
-                                               : LockedSession::WhenHeld::refuse,
-                                     filesystem, clock);
-    if (std::holds_alternative<LockedSession::NotOpened>(taken)) return 0;
-    session.emplace(std::move(std::get<LockedSession>(taken)));
-    session->open_record();
-  } catch (const SessionError& e) {
-    err << session_error_line(e, home) << "\n";
-    return 1;
-  }
-  // The last error is saved through the Record. A save that fails is said on err and counted as the record not being
-  // written (false), but never stops the readable Source folders being tidied.
-  const auto save_last_error = [&](const std::vector<std::string>& lines) {
-    try {
-      session->record().save_last_error(lines, clock.now());
-    } catch (const DatabaseError& e) {
-      err << "foldaway: could not save the last error: " << printable(e.what()) << "\n";
-      return false;
-    }
-    return true;
-  };
-  // A timer Run opens the database before reading the rules file, so a rules file it cannot use is saved as the last
-  // error and `status` can say why the timer did nothing (nobody reads the timer's own output). Once it is in the
-  // record the timer's run exits 0, as for every other problem already recorded; 1 only if it could not be saved.
-  if (scheduled) {
-    Rules timer_rules = Rules::read(home, RulesPurpose::run);
-    if (!timer_rules.usable()) {
-      for (const std::string& line : timer_rules.problems()) err << printable(line) << "\n";
-      return save_last_error(timer_rules.problems()) ? 0 : 1;
-    }
-    rules.emplace(std::move(timer_rules));
-  }
-  print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-  // Any Run that stopped part way is settled before this one plans anything, so a file it left where it was is
-  // planned again below, and one it moved is not.
-  try {
-    print_recovery(session->recover(), home, out);
-  } catch (const SessionError& e) {
-    err << session_error_line(e, home) << "\n";
-    return 1;
-  }
-  const bool recovered_needs_review = session->recovery().any_needs_review();
-  // Asked under the Lock and before planning, so a Yes tidies the Backlog in this same Run.
-  if (backlog) {
-    try {
-      ask_backlog_again(session->record(), std::cin, out);
-    } catch (const DatabaseError& e) {
-      err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-      return 1;
-    }
-  }
-  // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks,
-  // and a file in the Backlog for good. The Learned rules come after the hand-written Rules, so they lose every tie.
-  std::optional<RunPlan> run_plan;
-  try {
-    run_plan.emplace(Planner::for_run(*session, *rules, hooks));
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-    save_last_error({std::string(e.what()) + "; nothing was moved."});
-    return 1;
-  }
-  const Plan& plan = run_plan->plan;
-  RunOutcome outcome;
-  try {
-    outcome = session->mover().carry_out(*run_plan);
-  } catch (const DatabaseError& e) {
-    // Only the intent record can fail this way, before any file is touched. A Source folder that could not be read
-    // is still reported, and saved as the last error if the database takes it.
-    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-    std::vector<std::string> lines = source_problem_lines(plan, home);
-    lines.push_back(std::string(e.what()) + "; nothing was moved.");
-    save_last_error(lines);
-    report_source_problems(plan, home, err);
-    return 1;
-  }
-  // The last error: what this Run could not read, and a record it could not finish. A Run that read every Source
-  // folder and recorded everything clears it, so `status` never shows an error that is over.
-  std::vector<std::string> error_lines = source_problem_lines(plan, home);
-  if (!outcome.database_error.empty()) {
-    error_lines.push_back("stopped because the record could not be saved: " + outcome.database_error);
-  }
-  const bool last_error_saved = save_last_error(error_lines);
-
-  // Every item in Plan order, under its Source folder: what moved, and what was left alone and why (by the Plan, by
-  // the last check, or because the Run stopped first).
-  std::map<const Decision*, const MoveOutcome*> by_decision;
-  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
-  std::size_t moved = 0;
-  std::size_t review = 0;  // Moves whose outcome is unknown (an unexpected rename error): the file may have moved
-  const std::filesystem::path* heading = nullptr;
-  for (const Decision& d : plan.decisions) {
-    if (!heading || *heading != d.source_folder) {
-      heading = &d.source_folder;
-      out << "Source folder " << display_path(d.source_folder, home) << "\n";
-    }
-    const auto it = by_decision.find(&d);
-    const MoveOutcome* m = it == by_decision.end() ? nullptr : it->second;
-    if (m && m->moved()) {
-      ++moved;
-      out << "  " << printable(d.source.filename().string()) << " -> " << display_path(m->destination, home)
-          << " (Rule \"" << printable(d.rule_name) << "\")\n";
-    } else if (m && m->needs_review) {
-      ++review;
-      out << "  " << printable(d.source.filename().string()) << ": needs review, " << printable(m->detail)
-          << "; it may now be at " << display_path(m->destination, home) << " (Rule \"" << printable(d.rule_name)
-          << "\"); " << review_resolve_hint(m->move_id) << "\n";
-    } else if (m && m->skip) {
-      print_left_alone(d, *m->skip, m->detail, out);
-    } else if (d.skip) {
-      print_left_alone(d, *d.skip, d.detail, out);
+  RunReport report;
+  bool recovery_shown = false;
+  if (!backlog) {
+    report = tidying::run(home, scheduled, *filesystem, clock, hooks);
+  } else {
+    // Until ticket 35: the question is asked between the two parts of the Run, Recovery's outcome shown first.
+    std::variant<tidying::OpenRun, RunReport> begun = tidying::begin_run(home, false, *filesystem, clock, hooks);
+    if (RunReport* ended = std::get_if<RunReport>(&begun)) {
+      report = std::move(*ended);
     } else {
-      out << "  " << printable(d.source.filename().string()) << ": left alone, not tried (the Run stopped first)";
-      if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
-      out << "\n";
+      tidying::OpenRun& open = std::get<tidying::OpenRun>(begun);
+      print_recovery(open.report().recovery, home, out);
+      recovery_shown = true;
+      try {
+        ask_backlog_again(open.record(), std::cin, out);
+        report = std::move(open).finish();
+      } catch (const DatabaseError& e) {
+        report = std::move(open).question_failed(e.what());
+      }
     }
   }
-  const std::size_t left = plan.decisions.size() - moved - review;
-  out << (moved == 0 ? std::string("Nothing moved") : "Moved " + count(moved, "file", "files"));
-  if (review > 0) out << "; " << count(review, "file needs", "files need") << " review";
-  if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
-  out << ".\n";
-  point_to_receipt(outcome, out);
-  report_source_problems(plan, home, err);
-  if (!outcome.database_error.empty()) {
-    err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
-        << ". The files listed above as moved did move; the rest were not touched.\n";
-  }
-  // Last, and best effort: it never changes the outcome. The Lock is let go first, since every Move is recorded and
-  // waiting on the banner must not turn another Run away.
-  session.reset();
-  if (moved > 0) notify_moved(moved, outcome.database_error.empty(), hooks.notify_file);
-  if (!last_error_saved) return 1;
-  // A manual Run exits 1 when recovery flagged a Move as needing review, as for one of its own Moves.
-  if (recovered_needs_review && !scheduled) return 1;
-  return run_exit_status(plan, outcome, scheduled);
+  print_run(report, home, recovery_shown, out, err);
+  // Last, and best effort: it never changes the outcome. The Run has let the Lock go, so waiting on the banner never
+  // turns another Run away.
+  if (report.moved() > 0) notify_moved(report.moved(), report.record_error.empty(), hooks.notify_file);
+  return run_exit_status(report);
 }
 
 // `start`: first-time setup. Makes the default rules file if there is none (never replacing one), prints a dry-run

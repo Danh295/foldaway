@@ -16,10 +16,4 @@ std::string source_problem_message(const SourceProblem& problem, const std::file
 // source_problem_text for each Source folder the Plan could not read, in order: one line each.
 std::vector<std::string> source_problem_lines(const Plan& plan, const std::filesystem::path& home);
 
-// The exit status of a real `run`. A manual run exits 1 when a Source folder could not be read, a Move ended in
-// "move failed" or needs review, or the record could not be written. A scheduled run (`--scheduled`, from the timer)
-// exits 0 for what is already in the record (the last error, failed and needs-review Moves), so the timer's log is not filled with failures
-// nobody reads; it exits 1 only when the record itself could not be written.
-int run_exit_status(const Plan& plan, const RunOutcome& outcome, bool scheduled);
-
 }  // namespace foldaway
