@@ -17,7 +17,7 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Questions. Read GLOSSA
 
 ## Outcome (2026-12-06)
 
-573/573 tests pass with sanitizers (9 of them new seam tests in `tests/questions_test.cpp`). No existing test file
+583/583 tests pass with sanitizers after merging ticket 34 (9 of them new seam tests in `tests/questions_test.cpp`). No existing test file
 edited; command text, order within each stream and exit statuses unchanged.
 
 - **`start`** (`src/tidying_questions.cpp`, declared in `tidying.hpp`): `tidying::look_start(home, Filesystem&, const

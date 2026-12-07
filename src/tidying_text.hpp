@@ -19,4 +19,9 @@ void print_run(const RunReport& report, const std::filesystem::path& home, std::
 void print_run_after_question(const RunReport& report, const std::filesystem::path& home, std::ostream& out,
                               std::ostream& err);
 
+// `undo`: on out, Recovery's outcome, then what became of each file, the summary line, the undo Run's number and the
+// Learned rules that stay; on err, why it took no Run, the Learned rules that could not be read and a record that could
+// not be finished.
+void print_undo(const UndoReport& report, const std::filesystem::path& home, std::ostream& out, std::ostream& err);
+
 }  // namespace foldaway
