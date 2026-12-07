@@ -1,7 +1,6 @@
 #pragma once
 #include <filesystem>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -26,13 +25,7 @@ namespace foldaway {
 // - Tests call the command in-process with tests/session_fixture.hpp and check report values; the exact text stays
 //   proven by the binary tests.
 
-// The Record is there but cannot be read (cannot be opened, is not a database, was made by a newer foldaway, or a
-// read failed). what() is the detail, raw (the database's words), for the caller to word and escape. "No Record yet"
-// is not this error: each report then holds what an empty Record holds.
-class RecordUnreadable : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
-};
+// RecordUnreadable (record.hpp) is the error every Looking command throws.
 
 // `status`: whether foldaway is working.
 struct StatusReport {

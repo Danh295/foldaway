@@ -7,6 +7,7 @@
 
 #include "database.hpp"
 #include "record.hpp"
+#include "record_edits.hpp"
 #include "rule.hpp"
 
 namespace foldaway {
@@ -24,10 +25,6 @@ void print_switched_off(const std::vector<LearnedRule>& off, const std::filesyst
 
 // `rules learned off <id>` and `on <id>` switch one Learned rule (a Record edit; ticket 32 reshapes it as a report).
 // The list is Looking's (looking.hpp). Never makes a database. Returns the exit status.
-struct LearnedSwitch {
-  std::int64_t id = 0;
-  bool on = false;
-};
 int switch_learned_rule_command(const std::filesystem::path& home, LearnedSwitch change, std::ostream& out,
                                 std::ostream& err);
 

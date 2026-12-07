@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,15 @@ struct LearnedRuleSwitched {
 // from the destination of an earlier Move that counts as moved. An undo Run's Moves are told through the Move's
 // put_back_by.
 using FileStory = std::vector<StoryMove>;
+
+// The Record is there but cannot be read (cannot be opened, is not a database, was made by a newer foldaway, or a
+// read failed). what() is the detail, raw (the database's words), for the caller to word and escape. "No Record yet"
+// is not this error: each report then holds what an empty Record holds. Thrown by the command groups that open an
+// unlocked Session (Looking, Record edits), which fold SessionError from opening and DatabaseError from reads into it.
+class RecordUnreadable : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
 
 // Everything foldaway has saved (GLOSSARY.md: Record), asked about in glossary words, with Move states, Run kinds and
 // Run states as enumerations. A view: it does not own the database, which must outlive it. Reads throw DatabaseError.
