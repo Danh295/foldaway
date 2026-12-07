@@ -19,7 +19,8 @@ namespace foldaway {
 // (where the file goes, and whether to learn from it), and the Lock is not held while they answer, so a timer Run is
 // not turned away meanwhile. So it is three calls the CLI asks between:
 //   1. fix_look: in its own locked Session (Recovery first) finds where the file is, and lets the Lock go;
-//   2. fix_folder: checks the folder the user typed and says whether "from now on" may be offered (no Session);
+//   2. fix_folder: checks the folder the user typed and says whether "from now on" may be offered, or that the
+//      look's Learned-rules read failed (no Session);
 //   3. fix: in a second locked Session (Recovery again) checks the file and its place did not change, moves it and
 //      adds the Learned rule.
 // Like a Run, every way each call ends is a report kind carrying what was gathered (Recovery's outcome), never a
@@ -125,7 +126,8 @@ namespace tidying {
 FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const std::string& file,
                  Filesystem& filesystem, const Clock& clock);
 
-// The folder the user typed for look (which may_ask): whether it may be used, and the offer. Opens no Session.
+// The folder the user typed for look (which may_ask): whether it may be used, and the offer, or that the look's
+// Learned-rules read failed. Opens no Session.
 FixFolder fix_folder(const std::filesystem::path& home, const Rules& rules, const FixLook& look,
                      const std::string& typed, const Filesystem& filesystem, const Clock& clock);
 

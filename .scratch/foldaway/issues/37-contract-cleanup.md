@@ -59,8 +59,9 @@ From the code review of `core-reshape` (since 1485369), on branch `review-fixes`
   `FixFolder::Ended::record_unreadable` once the folder typed has been checked (only for a file with an extension), as
   before the reshape: the identity line, "Where should it go?", any folder error first, then "foldaway: ...; nothing
   was moved." and exit 1. Pinned by `tests/fix_learned_read_test.cpp` (binary and in-process; the read is made to fail
-  by dropping the `learned_rules` table).
-- **Unknown stored words.** Left throwing. Migration 1's CHECKs allow only the known words in `runs.kind`,
+  by dropping the `learned_rules` table; `tests/CMakeLists.txt` changed only to list the new file). This reverses
+  ticket 36's "timing nuance": the read stays in the look, but its failure now shows after the folder question.
+- **Unknown stored words.** Left throwing, as ticket 25 decided; checked again: migration 1's CHECKs allow only the known words in `runs.kind`,
   `runs.state` and `moves.state`; no later migration touches those columns (they only add columns and tables), and
   foldaway never turns the checks off. `move_for_review`'s reversed state is read only when the joined Move exists, so
   it is never the empty `coalesce`. An unknown word can only come from a database edited outside foldaway with the
