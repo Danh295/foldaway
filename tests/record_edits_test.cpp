@@ -109,6 +109,27 @@ ReviewResolveReport resolve(World& world, std::int64_t move_id) {
   return foldaway::record_edits::review_resolve(world.home.root(), move_id, world.clock);
 }
 
+// An unlocked Session's Record makes the Record edits but none of the saves made under the Lock (a plain Record
+// makes them all, so these checks can fail).
+template <typename R>
+concept MakesRecordEdits = requires(R record) {
+  record.resolve_review(1, Database::Time{});
+  record.switch_learned_rule(1, true);
+};
+template <typename R>
+concept MakesLockedSaves = requires(R record) {
+  record.keep_backlog_cutoff(Database::Time{});
+} || requires(R record) {
+  record.clear_backlog_cutoff();
+} || requires(R record) {
+  record.add_learned_rule("xyz", "/", 1, Database::Time{});
+} || requires(R record) {
+  record.save_last_error({}, Database::Time{});
+};
+static_assert(MakesRecordEdits<foldaway::UnlockedRecord>);
+static_assert(!MakesLockedSaves<foldaway::UnlockedRecord>);
+static_assert(MakesLockedSaves<foldaway::Record>);
+
 // --- review resolve
 
 TEST(RecordEditsReviewResolve, ResolvingASortMoveSaysItIsNotUndoable) {

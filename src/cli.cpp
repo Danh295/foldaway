@@ -430,7 +430,7 @@ int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream&
   };
   try {
     if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      rules->add_learned_rules(session->record());
+      rules->add_learned_rules(session->record().reads());
     }
   } catch (const SessionError& e) {
     cannot_read(e);

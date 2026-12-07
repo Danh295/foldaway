@@ -17,7 +17,7 @@ Report edit_record(const std::filesystem::path& home, Report nothing_to_edit, Ed
   try {
     std::optional<UnlockedSession> session = UnlockedSession::open(home);
     if (!session) return nothing_to_edit;
-    Record record = session->record();
+    UnlockedRecord record = session->record();
     return edit(record, std::move(nothing_to_edit));
   } catch (const SessionError& e) {
     throw RecordUnreadable(e.what());
@@ -31,7 +31,7 @@ Report edit_record(const std::filesystem::path& home, Report nothing_to_edit, Ed
 ReviewResolveReport review_resolve(const std::filesystem::path& home, std::int64_t move_id, const Clock& clock) {
   ReviewResolveReport report;
   report.move_id = move_id;
-  return edit_record(home, std::move(report), [&](Record& record, ReviewResolveReport report) {
+  return edit_record(home, std::move(report), [&](UnlockedRecord& record, ReviewResolveReport report) {
     const std::optional<ReviewMove> move = record.move_for_review(move_id);
     if (!move) return report;
     report.move = *move;
@@ -58,7 +58,7 @@ ReviewResolveReport review_resolve(const std::filesystem::path& home, std::int64
 
 LearnedSwitchReport switch_learned_rule(const std::filesystem::path& home, LearnedSwitch change) {
   return edit_record(home, LearnedSwitchReport{change.id, std::nullopt},
-                     [&](Record& record, LearnedSwitchReport report) {
+                     [&](UnlockedRecord& record, LearnedSwitchReport report) {
                        report.switched = record.switch_learned_rule(change.id, change.on);
                        return report;
                      });

@@ -58,7 +58,7 @@ PreviewPlan Planner::preview(const std::filesystem::path& home, Rules& rules, co
   };
   try {
     if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      take_from_record(session->record(), planner, rules, true);
+      take_from_record(session->record().reads(), planner, rules, true);
     }
   } catch (const SessionError& e) {
     cannot_read(e);

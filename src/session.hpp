@@ -119,8 +119,8 @@ class UnlockedSession {
   // database's words, raw.
   static std::optional<UnlockedSession> open(const std::filesystem::path& home);
 
-  // foldaway's Record.
-  Record record() const { return Record(*database_); }
+  // foldaway's Record: its reads and the Record edits only (record.hpp).
+  UnlockedRecord record() const { return UnlockedRecord(*database_); }
 
  private:
   explicit UnlockedSession(std::unique_ptr<Database> database) : database_(std::move(database)) {}

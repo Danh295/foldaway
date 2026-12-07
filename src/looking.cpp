@@ -20,7 +20,7 @@ auto read_record(const std::filesystem::path& home, Read read) -> decltype(read(
   try {
     const std::optional<UnlockedSession> session = UnlockedSession::open(home);
     if (!session) return {};
-    return read(session->record());
+    return read(session->record().reads());
   } catch (const SessionError& e) {
     throw RecordUnreadable(e.what());
   } catch (const DatabaseError& e) {
