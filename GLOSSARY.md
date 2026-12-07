@@ -14,7 +14,7 @@ _Avoid_: Filter, pattern
 
 **Run**:
 One pass of the tool that changes files, either a sort run or an undo run, and either running, finished, or interrupted. A dry run is not a run, and a pass that moves nothing leaves no record.
-_Avoid_: Job, batch, session, sweep
+_Avoid_: Job, batch, sweep, session (that word belongs to the Session, which is not a Run)
 
 **Plan**:
 The list of decisions a run is about to carry out, each with its rule or skip reason. The dry run prints it.
@@ -79,6 +79,10 @@ _Avoid_: Ignore reason
 **Record**:
 Everything foldaway has saved: Runs and their Moves, Receipts, Learned rules, the Backlog cutoff and the last error.
 _Avoid_: History, log, journal
+
+**Session**:
+The only way a command reaches the Record, for as long as the command lasts. A locked Session holds the Lock (the one file-changing command at a time) and runs Recovery before anything else; an unlocked Session takes no Lock and never creates anything, so it only looks or makes a small save that touches no file (resolving a review, switching a Learned rule). A Session is not a Run: a Run is what a locked Session may carry out and leave a Receipt for, and many Sessions (every look, every `status`) make no Run at all.
+_Avoid_: Connection, context, transaction
 
 **Search history**:
 Finding a file by its current or any earlier path. The only meaning of "history" here; what foldaway has saved is the Record.
