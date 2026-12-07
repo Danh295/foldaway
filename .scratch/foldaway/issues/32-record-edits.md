@@ -16,9 +16,9 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Command groups. Read G
 
 ## Outcome (2026-12-06)
 
-543/543 tests pass with sanitizers after merging core-reshape (ticket 29). That count includes 15 new Record-edit
-tests in `tests/record_edits_test.cpp`. No existing test file was edited. Command text, order within each stream and
-exit statuses are unchanged.
+554/554 tests pass with sanitizers after merging core-reshape (tickets 29 and 31). That count includes 15 new
+Record-edit tests in `tests/record_edits_test.cpp`. No existing test file was edited. Command text, order within each
+stream and exit statuses are unchanged.
 
 - **Record edits module** (`src/record_edits.{hpp,cpp}`):
   `record_edits::review_resolve(home, move_id, const Clock&) -> ReviewResolveReport` and
@@ -37,16 +37,16 @@ exit statuses are unchanged.
   21's "still stamps with SystemClock" for this command.
 - **CLI adapter:** the printers are in `src/record_edits_text.{hpp,cpp}`: `print_review_resolve(report, home, out, err)`
   and `print_learned_switch(report, home, out, err)`. Their text was moved verbatim. "No such ..." and "does not need
-  review" go on err, as before. In `cli.cpp`, `edit(change, render, err)` and `edit_made(report)` are the one place a
-  Record edit's exit status is decided:
+  review" go on err, as before. In `cli.cpp`, the Record edits run through ticket 31's `look(look_up, render, err)`.
+  Two more `exit_status` overloads sit beside the Looking ones, the one place exit statuses are decided:
   - 0 when the review is resolved, was already resolved, or the rule was switched;
   - 1 otherwise;
-  - 1 with `foldaway: ...` when the Record cannot be read, through `look`.
+  - 1 with `foldaway: ...` when the Record cannot be read.
 - **Split by type** (orchestrator item "32/37"): `UnlockedSession::record()` now returns an `UnlockedRecord`
   (`record.hpp`). It inherits `Record` privately and exposes every read plus `resolve_review` and
   `switch_learned_rule`, but not `keep_backlog_cutoff`, `clear_backlog_cutoff`, `add_learned_rule` or
   `save_last_error`. `reads()` hands the plain `const Record&` to code that takes one: Looking's `read_record`,
-  `unsorted`'s Learned rules and the preview's `take_from_record`. Concept checks in `record_edits_test.cpp` prove it.
+  `looking::unsorted`'s Learned rules and the preview's `take_from_record`. Concept checks in `record_edits_test.cpp` prove it.
   The locked saves stay on `Record` itself, because existing tests call them on `Record(database)`. The locked Session
   still hands out a full `Record`.
 - **Proven at the seam:** the commands do not wait for a held Lock, and run no Recovery. The planned-Move test would
