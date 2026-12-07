@@ -14,7 +14,7 @@
 #include "mover.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "session.hpp"
 #include "session_report.hpp"
 #include "text.hpp"

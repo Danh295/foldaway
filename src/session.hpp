@@ -123,8 +123,8 @@ class UnlockedSession {
   // only the commands that change files). Static, since a Looking command plans whether or not there is a Record.
   static const Filesystem& filesystem();
 
-  // foldaway's Record.
-  Record record() const { return Record(*database_); }
+  // foldaway's Record: its reads and the Record edits only (record.hpp).
+  UnlockedRecord record() const { return UnlockedRecord(*database_); }
 
  private:
   explicit UnlockedSession(std::unique_ptr<Database> database) : database_(std::move(database)) {}

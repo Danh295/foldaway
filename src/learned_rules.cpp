@@ -1,12 +1,10 @@
 #include "learned_rules.hpp"
 
-#include <optional>
 #include <ostream>
 #include <vector>
 
 #include "paths.hpp"
 #include "printable.hpp"
-#include "session.hpp"
 
 namespace foldaway {
 
@@ -22,29 +20,6 @@ std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem
 void print_switched_off(const std::vector<LearnedRule>& off, const std::filesystem::path& home, std::ostream& out) {
   for (const LearnedRule& rule : off) {
     out << "Turned off " << describe_learned_rule(rule, home) << ": only one Learned rule is on for each extension.\n";
-  }
-}
-
-int switch_learned_rule_command(const std::filesystem::path& home, LearnedSwitch change, std::ostream& out,
-                                std::ostream& err) {
-  try {
-    const std::optional<UnlockedSession> session = UnlockedSession::open(home);
-    const std::optional<LearnedRuleSwitched> switched =
-        session ? session->record().switch_learned_rule(change.id, change.on) : std::nullopt;
-    if (!switched) {
-      err << "There is no Learned rule " << change.id << ". \"foldaway rules learned\" lists them.\n";
-      return 1;
-    }
-    out << describe_learned_rule(switched->rule, home) << " is now " << (switched->rule.enabled ? "on" : "off")
-        << ".\n";
-    print_switched_off(switched->switched_off, home, out);
-    return 0;
-  } catch (const SessionError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
   }
 }
 

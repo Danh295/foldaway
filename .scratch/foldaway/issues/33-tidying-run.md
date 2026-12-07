@@ -18,7 +18,8 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Command groups; CLI ad
 
 ## Outcome (2026-12-06)
 
-549/549 tests pass with sanitizers (539 on the merged base, plus 10 new Tidying tests in `tests/tidying_test.cpp`). No
+564/564 tests pass with sanitizers after merging tickets 31 and 32 (10 of them new Tidying tests in
+`tests/tidying_test.cpp`). No
 existing test file edited; command text, order within each stream and exit statuses unchanged.
 
 - **Tidying module** (`src/tidying.{hpp,cpp}`): `tidying::run(home, bool scheduled, Filesystem&, const Clock&, const
@@ -53,6 +54,7 @@ existing test file edited; command text, order within each stream and exit statu
   `question_failed` with a look (the saved cutoff) and an answer on `OpenRun`, and drop the CLI's `std::cin` use and
   `recovery_shown`.
 - **Deleted from `cli.cpp`:** the old `real_run` body, `point_to_receipt` and `nothing_at` (now in tidying.cpp).
-  `print_left_alone` exists only in tidying_text.cpp (ticket 31 already removed the dry run's copy from cli.cpp).
+  tidying_text.cpp uses looking_text's `print_source_problems`, but keeps its own `print_left_alone` for a `RunItem`
+  (looking_text's takes a `Decision`). Ticket 37 may merge the two.
 - **Not moved:** `skip_counts` stays in `receipt.cpp`. It is the Mover's finish-time save input, not part of the
   report.

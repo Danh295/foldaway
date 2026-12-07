@@ -36,12 +36,13 @@
 #include "session_report.hpp"
 #include "hooks.hpp"
 #include "undo_command.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "service_check.hpp"
 #include "looking.hpp"
 #include "looking_text.hpp"
+#include "record_edits.hpp"
+#include "record_edits_text.hpp"
 #include "fix_command.hpp"
-#include "learned_rules.hpp"
 #include "version.hpp"
 #include "text.hpp"
 
@@ -108,9 +109,19 @@ int exit_status(const LearnedRulesReport&) { return 0; }
 int exit_status(const DryRunReport& report) { return report.plan.problems.empty() ? 0 : 1; }
 int exit_status(const UnsortedReport& report) { return report.problems.empty() ? 0 : 1; }
 int exit_status(const WhyReport& report) { return report.found() ? 0 : 1; }
+// The Record edits, run through look too: 0 when the edit is made (or the review was already resolved), 1 when there
+// is nothing to edit.
+int exit_status(const ReviewResolveReport& report) {
+  return report.outcome == ReviewResolveReport::Outcome::resolved ||
+                 report.outcome == ReviewResolveReport::Outcome::already_resolved
+             ? 0
+             : 1;
+}
+int exit_status(const LearnedSwitchReport& report) { return report.switched ? 0 : 1; }
 
-// Looking (looking.hpp): runs one Looking command, renders its report and returns its exit_status; or 1 when the
-// Record cannot be read (only status, log and rules learned need it), said on err and with nothing on out.
+// Looking (looking.hpp) and Record edits (record_edits.hpp): runs one command, renders its report and returns its
+// exit_status; or 1 when the Record cannot be read (status, log, rules learned and the Record edits need it), said on
+// err and with nothing on out.
 template <typename Look, typename Render>
 int look(Look look_up, Render render, std::ostream& err) {
   try {
@@ -304,7 +315,8 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   // Runs after an on or off below it, which only says which one to switch.
   learned->callback([&] {
     if (learned_switch) {
-      status = switch_learned_rule_command(home, *learned_switch, out, err);
+      status = look([&] { return record_edits::switch_learned_rule(home, *learned_switch); },
+                    [&](const LearnedSwitchReport& report) { print_learned_switch(report, home, out, err); }, err);
       return;
     }
     status = look([&] { return looking::learned_rules(home); },
@@ -404,7 +416,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App* resolve = review->add_subcommand(
       "resolve", "Mark a Move that needs review resolved, once you have looked; never touches a file");
   resolve->add_option("id", review_move, "The Move's number, as \"foldaway log\" shows it")->required();
-  resolve->callback([&] { status = review_resolve_command(home, review_move, out, err); });
+  resolve->callback([&] {
+    status = look([&] { return record_edits::review_resolve(home, review_move, SystemClock()); },
+                  [&](const ReviewResolveReport& report) { print_review_resolve(report, home, out, err); }, err);
+  });
 
   if (args.size() <= 1) {
     out << app.help();

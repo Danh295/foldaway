@@ -3,18 +3,18 @@
 #include <ostream>
 #include <string>
 
+#include "looking_text.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "rules.hpp"
-#include "run_safety.hpp"
 #include "session_report.hpp"
 #include "text.hpp"
 
 namespace foldaway {
 namespace {
 
-// One item left alone, with its reason and any Rule.
+// One item left alone, with its reason and any Rule: looking_text.hpp's print_left_alone, for a RunItem.
 void print_left_alone(const RunItem& item, std::ostream& out) {
   out << "  " << printable(item.source.filename().string()) << ": left alone, " << describe(*item.skip);
   if (!item.detail.empty()) out << " (" << printable(item.detail) << ")";
@@ -97,7 +97,7 @@ void print_run(const RunReport& report, const std::filesystem::path& home, bool 
     err << "foldaway: could not save the last error: " << printable(*report.last_error_not_saved) << "\n";
   }
   if (report.ended == Ended::carried_out) print_items(report, home, out);
-  for (const SourceProblem& problem : report.source_problems) err << source_problem_message(problem, home) << "\n";
+  print_source_problems(report.source_problems, home, err);
   if (!report.record_error.empty()) {
     err << "foldaway: stopped because the record could not be saved: " << printable(report.record_error)
         << ". The files listed above as moved did move; the rest were not touched.\n";

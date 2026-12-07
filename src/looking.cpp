@@ -20,7 +20,7 @@ auto read_record(const std::filesystem::path& home, Read read) -> decltype(read(
   try {
     const std::optional<UnlockedSession> session = UnlockedSession::open(home);
     if (!session) return {};
-    return read(session->record());
+    return read(session->record().reads());
   } catch (const SessionError& e) {
     throw RecordUnreadable(e.what());
   } catch (const DatabaseError& e) {
@@ -125,7 +125,7 @@ UnsortedReport unsorted(const std::filesystem::path& home, Rules& rules, const C
   // A file a Learned rule matches is not unsorted.
   try {
     if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      rules.add_learned_rules(session->record());
+      rules.add_learned_rules(session->record().reads());
     }
   } catch (const SessionError& e) {
     report.learned_rules_unreadable = e.what();

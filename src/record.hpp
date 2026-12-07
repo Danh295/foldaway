@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -115,6 +116,15 @@ struct LearnedRuleSwitched {
 // put_back_by.
 using FileStory = std::vector<StoryMove>;
 
+// The Record is there but cannot be read (cannot be opened, is not a database, was made by a newer foldaway, or a
+// read failed). what() is the detail, raw (the database's words), for the caller to word and escape. "No Record yet"
+// is not this error: each report then holds what an empty Record holds. Thrown by the command groups that open an
+// unlocked Session (Looking, Record edits), which fold SessionError from opening and DatabaseError from reads into it.
+class RecordUnreadable : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 // Everything foldaway has saved (GLOSSARY.md: Record), asked about in glossary words, with Move states, Run kinds and
 // Run states as enumerations. A view: it does not own the database, which must outlive it. Reads throw DatabaseError.
 //
@@ -124,7 +134,7 @@ using FileStory = std::vector<StoryMove>;
 // The small saves never touch a file and throw DatabaseError. Each keeps its Lock rule, which the caller's Session
 // gives: resolving a review and switching a Learned rule on or off are Record edits made without the Lock (an unlocked
 // Session); keeping or clearing the Backlog cutoff, adding a Learned rule and saving the last error are made inside a
-// locked Session.
+// locked Session. The unlocked Session hands out an UnlockedRecord (below), which has no locked saves.
 class Record {
  public:
   explicit Record(Database& database) : database_(&database) {}
@@ -185,6 +195,33 @@ class Record {
 
  private:
   Database* database_;
+};
+
+// The Record as an unlocked Session gives it (session.hpp): every read and the two Record edits (resolving a review,
+// switching a Learned rule on or off), but not the saves made inside a locked Session (the Backlog cutoff, adding a
+// Learned rule, the last error), so code holding an unlocked Session cannot make them. reads() hands the plain
+// read-only Record to code that takes one.
+class UnlockedRecord : private Record {
+ public:
+  explicit UnlockedRecord(Database& database) : Record(database) {}
+
+  const Record& reads() const { return *this; }
+
+  using Record::backlog_cutoff;
+  using Record::enabled_learned_rules;
+  using Record::file_stories;
+  using Record::holds;
+  using Record::latest_undoable_run;
+  using Record::learned_rules;
+  using Record::learned_rules_added_by;
+  using Record::move_for_review;
+  using Record::move_that_left_it_here;
+  using Record::receipts;
+  using Record::run_kind;
+  using Record::status;
+
+  using Record::resolve_review;
+  using Record::switch_learned_rule;
 };
 
 }  // namespace foldaway
