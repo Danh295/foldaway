@@ -17,13 +17,6 @@ std::size_t RunReport::moved() const {
   }));
 }
 
-std::size_t UndoReport::moved_back() const {
-  return static_cast<std::size_t>(
-      std::count_if(moves.begin(), moves.end(), [](const UndoMoveOutcome& m) { return m.done; }));
-}
-
-std::size_t UndoReport::left() const { return moves.size() - moved_back() + unsettled.size(); }
-
 std::size_t RunReport::needing_review() const {
   return static_cast<std::size_t>(std::count_if(items.begin(), items.end(), [](const RunItem& item) {
     return item.result == RunItem::Result::needs_review;
@@ -273,4 +266,12 @@ UndoReport undo(const std::filesystem::path& home, std::optional<std::int64_t> r
 }
 
 }  // namespace tidying
+
+std::size_t UndoReport::moved_back() const {
+  return static_cast<std::size_t>(
+      std::count_if(moves.begin(), moves.end(), [](const UndoMoveOutcome& m) { return m.done; }));
+}
+
+std::size_t UndoReport::left() const { return moves.size() - moved_back() + unsettled.size(); }
+
 }  // namespace foldaway
