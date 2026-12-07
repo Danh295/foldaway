@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -54,6 +55,70 @@ bool FileLookup::matches(const std::filesystem::path& path) const {
 bool is_move_failure(const std::string& reason) {
   const std::string words = describe(SkipReason::move_failed);
   return reason == words || reason.starts_with(words + " (");
+}
+
+void SkipTally::add(const std::string& reason, const std::string& name, const std::string& detail) {
+  auto [it, added] = index_.try_emplace(reason, counts_.size());
+  if (added) counts_.push_back({.reason = reason, .count = 0, .examples = {}});
+  SkipCount& skip = counts_[it->second];
+  ++skip.count;
+  if (skip.examples.size() < SkipCount::kExamples) {
+    std::string example = name;
+    if (!detail.empty()) example += " (" + detail + ")";
+    skip.examples.push_back(std::move(example));
+  }
+}
+
+namespace {
+
+ReceiptFacts receipt_facts(RunRecord&& run) {
+  ReceiptFacts facts;
+  facts.id = run.id;
+  facts.kind = run.kind;
+  facts.state = run.state;
+  facts.started_at = run.started_at;
+  facts.undid = run.undid;
+  std::map<std::pair<std::string, std::filesystem::path>, std::size_t> group_of;
+  // A finished Run saved what it left alone as it finished. An unfinished one has saved only its refused Moves so
+  // far, each with its reason stored as "words (detail)", which are shown instead.
+  const bool finished = run.state == RunState::finished;
+  SkipTally refused;
+  for (MoveRecord& m : run.moves) {
+    if (m.state == MoveState::planned) ++facts.unfinished;
+    if (m.state == MoveState::undone) ++facts.put_back;
+    if (m.state == MoveState::failed && !finished) {
+      const std::size_t split = m.reason.find(" (");
+      const bool bracketed = split != std::string::npos && m.reason.ends_with(")");
+      refused.add(m.reason.substr(0, split), m.original.filename().string(),
+                  bracketed ? m.reason.substr(split + 2, m.reason.size() - split - 3) : "");
+    }
+    if (m.state == MoveState::needs_review) {
+      if (m.resolved) {
+        ++facts.resolved;
+      } else {
+        facts.needs_review.push_back(m);
+      }
+    }
+    if (!counts_as_moved(m.state)) continue;
+    ++facts.moved;
+    std::filesystem::path folder = m.destination.parent_path();
+    auto [it, added] = group_of.try_emplace({m.rule_name, folder}, facts.groups.size());
+    if (added) facts.groups.push_back({m.rule_name, std::move(folder), {}});
+    facts.groups[it->second].moves.push_back(std::move(m));
+  }
+  facts.left_alone = std::move(run.skips);
+  for (SkipCount& s : refused.take()) facts.left_alone.push_back(std::move(s));
+  // An undo Run cannot itself be undone; any other is undoable while some file is still where it put it.
+  facts.undoable = facts.kind != RunKind::undo && facts.moved > facts.put_back;
+  return facts;
+}
+
+}  // namespace
+
+std::vector<ReceiptFacts> Record::receipts() const {
+  std::vector<ReceiptFacts> receipts;
+  for (RunRecord& run : database_->runs_newest_first()) receipts.push_back(receipt_facts(std::move(run)));
+  return receipts;
 }
 
 StatusFacts Record::status() const {

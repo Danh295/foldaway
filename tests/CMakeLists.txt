@@ -3,7 +3,7 @@ add_executable(foldaway_tests cli_test.cpp harness.cpp rules_check_test.cpp rule
                recovery_test.cpp status_test.cpp fix_test.cpp start_test.cpp why_test.cpp boundaries_test.cpp
                text_test.cpp hooks_test.cpp session_test.cpp
                unlocked_session_test.cpp rules_test.cpp planner_purposes_test.cpp
-               planner_recheck_test.cpp record_test.cpp record_story_test.cpp)
+               planner_recheck_test.cpp record_test.cpp record_receipts_test.cpp record_story_test.cpp)
 target_include_directories(foldaway_tests PRIVATE .)
 target_link_libraries(foldaway_tests PRIVATE GTest::gtest_main foldaway_core foldaway_warnings sqlite3)
 # The tests run the real program as a separate process; they learn where it is built from here.

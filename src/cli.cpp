@@ -371,10 +371,10 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
 // `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
 // write it can make is bringing an older database's schema up to date, as every command that opens it does.
 int log(const std::filesystem::path& home, bool full, std::ostream& out, std::ostream& err) {
-  std::vector<RunRecord> runs;
+  std::vector<ReceiptFacts> runs;
   try {
     if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      runs = session->database().runs_newest_first();
+      runs = session->record().receipts();
     }
   } catch (const SessionError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";

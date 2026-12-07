@@ -16,7 +16,7 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Record. Read GLOSSARY.
 
 ## Outcome (2026-12-06)
 
-496/496 tests pass with sanitizers (490 before, plus 6 new Record tests in `tests/record_story_test.cpp`). No existing test file edited; command text, order within each stream and exit
+496/496 tests pass with sanitizers (490 before, plus 6 new Record tests in `tests/record_story_test.cpp`); 502/502 after merging ticket 26. No existing test file edited; command text, order within each stream and exit
 statuses unchanged.
 
 - **`FileLookup`** (`src/record.hpp`): what a story is looked up by. `FileLookup::by_name(name)` or
@@ -39,5 +39,5 @@ statuses unchanged.
   loop. `fix` keeps its own `same_file` (used by `name_on_disk` and the hold check); `record.cpp` has a private copy.
 - **Left for later tickets:** `fix` still builds `Record(*database)` from its first and second looks' raw database
   (ticket 36 gives it its Session's Record; ticket 29 may move "which Move it fixes" into the Mover, which should call
-  `move_that_left_it_here`). `Database::done_moves_of_file` stays public (the Record forwards to it).
-  `Database::runs_newest_first` is still called by `log` (ticket 26).
+  `move_that_left_it_here`). `Database::done_moves_of_file` and `Database::runs_newest_first` stay public (the Record forwards
+  to them; after ticket 26 no command calls either directly).
