@@ -56,7 +56,7 @@ once). CLI adapter: `cli` parses, asks the questions (`prompt`) and works out ex
 Milestones: M1 rules, dry run, idle check; M2 journaled move, undo, Receipt and `log`, lock (a small throwaway
 prototype of Receipt, `fix`, notification and last-opened data comes first); M3 crash recovery, `start` and Backlog,
 `status`, notifications, `fix` and Learned Rules, `unsorted`, `why`, Homebrew tap with the service timer (v0.1);
-then the core reshape (`.scratch/foldaway/spec-core-reshape.md`, done); next the TUI and GUI (ADR 0007). Ticket 17 (user
+then the core reshape (`.scratch/foldaway/spec-core-reshape.md`, done); next the TUI and GUI (ADR 0007; ADR 0008: TUI first in FTXUI, opened by bare `foldaway`, GUI route chosen after it). Ticket 17 (user
 validation) waits for them. Stretch ideas (watcher, search by old path, menu-bar app, `dupes`...) live in
 `docs/future-ideas.md`.
 
