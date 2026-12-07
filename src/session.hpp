@@ -89,10 +89,6 @@ class LockedSession {
   // way a command gets one, so the Lock is held while it works.
   Mover mover() const { return Mover(*filesystem_, *clock_, *database_); }
 
-  // Temporary until ticket 36: `fix`'s first look lets the Lock go while the user answers but still reads the
-  // database it opened (to see whether a Learned rule already sends the file's extension to the chosen folder).
-  void let_lock_go() { lock_.reset(); }
-
  private:
   LockedSession(const std::filesystem::path& home, IfNoRecord if_no_record, Lock lock, Filesystem& filesystem,
                 const Clock& clock)

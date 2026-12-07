@@ -42,7 +42,8 @@
 #include "looking_text.hpp"
 #include "record_edits.hpp"
 #include "record_edits_text.hpp"
-#include "fix_command.hpp"
+#include "tidying_fix.hpp"
+#include "tidying_fix_text.hpp"
 #include "version.hpp"
 #include "text.hpp"
 
@@ -220,6 +221,44 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   return run_exit_status(report);
 }
 
+// fix's exit status: 0 only when the file moved, its record and any Learned rule were saved, and neither look's
+// Recovery flagged a Move as needing review.
+int fix_exit_status(const FixLook& look, const FixReport& report) {
+  if (report.ended != FixReport::Ended::tried) return 1;
+  if (!report.outcome.done || !report.outcome.database_error.empty()) return 1;
+  if (report.learning == FixReport::Learning::not_saved) return 1;
+  return look.recovery.any_needs_review() || report.recovery.any_needs_review() ? 1 : 0;
+}
+
+// `fix <file>`: the look, then (the Lock let go) where the file should go and whether to learn from it, then the do
+// call. The caller has checked that a terminal answers and read the Rules for fix.
+int run_fix(const std::filesystem::path& home, const Rules& rules, const std::string& file, const Hooks& hooks,
+            std::istream& in, std::ostream& out, std::ostream& err) {
+  const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
+  SystemClock clock;
+  const FixLook found = tidying::fix_look(home, rules, file, *filesystem, clock);
+  print_fix_look(found, home, out, err);
+  if (!found.may_ask()) return 1;
+
+  out << "Where should it go? Type a folder starting with / or ~/ (nothing cancels): ";
+  const std::string typed = read_answer(in, out);
+  if (typed.empty()) {
+    out << "Nothing was moved.\n";
+    return 1;
+  }
+  const FixFolder folder = tidying::fix_folder(home, rules, found, typed, *filesystem, clock);
+  print_fix_folder(folder, typed, found, home, out, err);
+  if (folder.ended != FixFolder::Ended::usable) return 1;
+  const bool learn = folder.offer == FixFolder::Offer::ask &&
+                     ask_yes_no(in, out,
+                                "From now on, move ." + printable(found.extension) + " files to " +
+                                    display_path(folder.folder, home) + "?");
+
+  const FixReport report = tidying::fix(home, rules, found, folder.folder, learn, *filesystem, clock);
+  print_fix(report, found, folder.folder, home, out, err);
+  return fix_exit_status(found, report);
+}
+
 // `start`: first-time setup. Makes the default rules file if there is none (never replacing one), prints a dry-run
 // summary, asks the Backlog question and ends with how to start the timer. Moves no file. Needs a terminal, which it
 // checks before making anything. Holds the Lock from before the rules file is made until the answer is saved, so a
@@ -380,8 +419,7 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     }
     RealFilesystem filesystem;
     print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-    const std::unique_ptr<Filesystem> command_disk = command_filesystem(hooks);
-    status = fix_command(home, rules->file(), fix_file, *command_disk, std::cin, out, err);
+    status = run_fix(home, *rules, fix_file, hooks, std::cin, out, err);
   });
 
   std::string why_target;

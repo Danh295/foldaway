@@ -230,7 +230,8 @@ FixReport fix(const std::filesystem::path& home, const Rules& rules, const FixLo
       return report;
     }
     // The Move it fixes (the one just checked to be look.move) is worked out again by the Mover, under this Lock.
-    report.outcome = session->mover().fix(FixRequest{.source = look.path, .identity = look.identity, .folder = folder});
+    report.outcome =
+        session->mover().fix(FixRequest{.source = look.path, .identity = look.identity, .folder = folder});
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before the file is touched.
     report.ended = FixReport::Ended::record_unreadable;
