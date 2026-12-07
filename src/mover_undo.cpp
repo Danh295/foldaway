@@ -4,6 +4,7 @@
 #include <map>
 
 #include "mover.hpp"
+#include "record.hpp"
 
 namespace foldaway {
 
@@ -48,12 +49,38 @@ std::vector<SkipCount> undo_skip_counts(const UndoOutcome& outcome) {
 
 }  // namespace
 
-UndoOutcome Mover::undo(std::int64_t run_id) {
+UndoOutcome Mover::undo(std::optional<std::int64_t> run) {
   UndoOutcome outcome;
+  // Which Run: the one asked for, unless there is none or it is an undo; or the latest with files left to put back.
+  const Record record(database_);
+  std::int64_t run_id = 0;
+  if (run) {
+    const std::optional<RunKind> kind = record.run_kind(*run);
+    if (!kind) {
+      outcome.kind = UndoOutcome::Kind::no_such_run;
+      return outcome;
+    }
+    if (*kind == RunKind::undo) {
+      outcome.kind = UndoOutcome::Kind::is_an_undo;
+      return outcome;
+    }
+    run_id = *run;
+  } else {
+    const std::optional<std::int64_t> latest = record.latest_undoable_run();
+    if (!latest) {
+      outcome.kind = UndoOutcome::Kind::no_such_run;
+      return outcome;
+    }
+    run_id = *latest;
+  }
   outcome.undoing = run_id;
   UndoableMoves undoable = database_.undoable_moves(run_id);
   outcome.unsettled = std::move(undoable.unsettled);
-  if (undoable.done.empty()) return outcome;  // nothing to move back: no Run, no record
+  if (undoable.done.empty()) {
+    // Nothing to move back: no Run, no record. With nothing unsettled either, every file it moved is already back.
+    if (outcome.unsettled.empty()) outcome.kind = UndoOutcome::Kind::nothing_left;
+    return outcome;
+  }
 
   // The intent record: every reverse Move saved as planned, in one transaction, before any file is touched. Each
   // goes from where the file was put back to where it came from, expecting the identity it had when it was moved. A

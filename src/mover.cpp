@@ -49,13 +49,17 @@ std::size_t RunOutcome::moved_count() const {
   }));
 }
 
-RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
+RunOutcome Mover::carry_out(const RunPlan& run_plan) { return carry_out(run_plan.planner, run_plan.plan); }
+
+RunOutcome Mover::carry_out(const Plan& plan, const RulesFile&) { return carry_out(*planner_, plan); }
+
+RunOutcome Mover::carry_out(const Planner& planner, const Plan& plan) {
   RunOutcome outcome;
   // The intent record: every Move saved as planned, in one transaction, before any file is touched.
   std::vector<const Decision*> moving;
   std::vector<PlannedMove> planned;
   for (const Decision& d : plan.decisions) {
-    if (std::optional<PlannedMove> intent = Planner::intent(d, rules)) {
+    if (std::optional<PlannedMove> intent = Planner::intent(d)) {
       moving.push_back(&d);
       planned.push_back(std::move(*intent));
     }
@@ -70,7 +74,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   try {
     for (std::size_t i = 0; i < moving.size(); ++i) {
       outcome.moves.push_back(MoveOutcome{.decision = moving[i]});
-      move_one(outcome.moves.back(), move_ids[i], rules);
+      move_one(planner, outcome.moves.back(), move_ids[i]);
     }
     const bool any_needs_review =
         std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) { return m.needs_review; });
@@ -105,7 +109,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   return outcome;
 }
 
-void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules) {
+void Mover::move_one(const Planner& planner, MoveOutcome& outcome, std::int64_t move_id) {
   const Decision& decision = *outcome.decision;
   outcome.destination = decision.destination;
   outcome.move_id = move_id;
@@ -119,7 +123,7 @@ void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile
   // The Planner's re-check of the Decision: the file and both folders as the Plan saw them, before every attempt.
   std::string detail;
   const auto recheck = [&](Planner::RecheckDepth depth) {
-    return planner_.recheck(decision, rules, source_folders_, created_, depth, detail);
+    return planner.recheck(decision, source_folders_, created_, depth, detail);
   };
   if (const auto reason = recheck(Planner::RecheckDepth::full)) return refuse(*reason, detail);
 

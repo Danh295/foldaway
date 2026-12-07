@@ -13,7 +13,6 @@
 #include "learned_rules.hpp"
 #include "mover.hpp"
 #include "paths.hpp"
-#include "planner.hpp"
 #include "printable.hpp"
 #include "review_hint.hpp"
 #include "session.hpp"
@@ -108,31 +107,21 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
   const auto status_after_recovery = [&](int s) { return recovered_needs_review ? 1 : s; };
   UndoOutcome outcome;
   try {
-    std::int64_t target = 0;
-    if (run) {
-      const std::optional<RunKind> kind = session->record().run_kind(*run);
-      if (!kind) return no_such_run();
-      if (*kind == RunKind::undo) {
-        err << "Run " << *run << " is an undo; undoing an undo is not supported.\n";
-        return 1;
-      }
-      target = *run;
-    } else {
-      const std::optional<std::int64_t> latest = session->record().latest_undoable_run();
-      if (!latest) return status_after_recovery(nothing_to_undo());
-      target = *latest;
-    }
-    const Planner planner(filesystem, clock);
-    outcome = session->mover(planner).undo(target);
+    outcome = session->mover().undo(run);
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before any file is touched.
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     return 1;
   }
-
-  if (outcome.moves.empty() && outcome.unsettled.empty()) {
-    out << "Nothing left to undo in Run " << outcome.undoing << ": its files are already put back.\n";
-    return status_after_recovery(0);
+  switch (outcome.kind) {
+    case UndoOutcome::Kind::no_such_run: return status_after_recovery(nothing_to_undo());
+    case UndoOutcome::Kind::is_an_undo:
+      err << "Run " << *run << " is an undo; undoing an undo is not supported.\n";
+      return 1;
+    case UndoOutcome::Kind::nothing_left:
+      out << "Nothing left to undo in Run " << outcome.undoing << ": its files are already put back.\n";
+      return status_after_recovery(0);
+    case UndoOutcome::Kind::tried: break;
   }
   const std::size_t left = report(outcome, home, out);
   if (outcome.run_id && outcome.database_error.empty()) {

@@ -286,15 +286,8 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
           << ". Nothing was moved.\n";
       return 1;
     }
-    FixRequest request{.source = path, .identity = *state, .folder = *folder, .put_back = std::nullopt,
-                       .fixes = std::nullopt};
-    if (found.move) {
-      request.put_back = found.move->put_back;
-      request.fixes = found.move->id;
-    }
-    // fix needs no Planner, but the Mover is made with one until ticket 29.
-    const Planner planner(filesystem, clock);
-    outcome = second_look->mover(planner).fix(request);
+    // The Move it fixes (the one just checked to be found.move) is worked out again by the Mover, under this Lock.
+    outcome = second_look->mover().fix(FixRequest{.source = path, .identity = *state, .folder = *folder});
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before the file is touched.
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
