@@ -36,12 +36,22 @@ database, never the rules file). `foldaway start` does first-time setup (dry-run
 Backlog); a 30-minute `brew services` timer runs `foldaway run`, which never prompts. Language stays C++ and the platform
 macOS only. Budget 1-2 months.
 
-Modules: Cli; Config; Planner (deep: scan, readiness, idle check, RuleEngine, collision naming); Mover (the
-only module that changes files; owns the whole intent-record move protocol, reused by undo and recovery); Journal;
-Receipt; Database (the only module touching SQLite); Filesystem (real seam: real adapter plus a test-build
-fault-injecting adapter); Lock (one Run at a time). Stretch: Watcher (FSEventsWatcher plus FakeWatcher). Rules at
-`~/.config/foldaway/rules.toml`; database under `~/Library/Application Support/Foldaway/`. The spec is
-`.scratch/foldaway/spec.md`.
+Modules (ADR 0007, `.scratch/foldaway/spec-core-reshape.md`): command groups that take plain inputs and return
+reports, never touching streams or standard input: Looking (`looking`: dry run, `why`, `unsorted`, `status`, `log`,
+`rules learned`), Tidying (`tidying`, `tidying_questions`, `tidying_fix`: `run`, `run --backlog`, `undo`, `start`,
+`fix`) and Record edits (`record_edits`: `review resolve`, `rules learned on/off`). Session (unlocked or locked by the
+Lock; the only way to the Record; the locked one runs Recovery first and makes the Mover); Rules (one read per purpose,
+over the Config parser and the RuleEngine); Planner (deep: scan, readiness, idle check, collision naming, holds, the
+re-check before each rename); Record (typed reads and small saves of everything saved; Journal types in `journal.hpp`);
+Mover (the only module that changes files, through the Filesystem; owns the intent-record protocol for carry out,
+undo, fix and recovery); Database (the only module touching SQLite; private adapter of the Record and the Mover);
+Filesystem (real seam: real adapter plus a test-build fault-injecting adapter); Lock; Hooks (every test hook, read
+once). CLI adapter: `cli` parses, asks the questions (`prompt`) and works out exit statuses; the `*_text` renderers
+(`looking_text`, `tidying_text`, `tidying_fix_text`, `questions_text`, `record_edits_text`, `receipt_text`,
+`learned_rules_text`, `session_report`) print reports through the text kit (`text`, `printable`, `paths`).
+`tests/boundaries_test.cpp` enforces the SQLite, Database, file-changing and stream boundaries. Stretch: Watcher
+(FSEventsWatcher plus FakeWatcher). Rules at `~/.config/foldaway/rules.toml`; database under
+`~/Library/Application Support/Foldaway/`. The spec is `.scratch/foldaway/spec.md`.
 
 Milestones: M1 rules, dry run, idle check; M2 journaled move, undo, Receipt and `log`, lock (a small throwaway
 prototype of Receipt, `fix`, notification and last-opened data comes first); M3 crash recovery, `start` and Backlog,
