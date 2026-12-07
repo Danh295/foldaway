@@ -131,6 +131,10 @@ same text and returns the same exit status as today, and every existing test pas
 - The failure rule for every new module: a failure before any file is touched comes back as an error the caller must
   handle; a failure after some files moved is a field in the report, next to what did move. This replaces bool-plus-print
   helpers, "a null database means empty", and the Mover's double channel (a thrown error plus an error string).
+  Exception for the Tidying commands (user decision, 2026-12-06, ticket 33): their endings before any file is touched
+  (Lock held, rules unusable, Session failed, intent record not saved, ...) come back as a report kind the caller must
+  switch on, not as a thrown error, because notices and Recovery's outcome gathered before the failure must still be
+  shown.
 - Each step adds the new module beside the old code, moves callers over, then deletes the old code. Every existing test
   passes at each step.
 
