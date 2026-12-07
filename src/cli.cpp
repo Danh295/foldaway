@@ -36,7 +36,8 @@
 #include "undo_command.hpp"
 #include "review_command.hpp"
 #include "service_check.hpp"
-#include "status_command.hpp"
+#include "looking.hpp"
+#include "looking_text.hpp"
 #include "fix_command.hpp"
 #include "learned_rules.hpp"
 #include "why_command.hpp"
@@ -377,30 +378,17 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
   return source_problems ? 1 : 0;
 }
 
-// `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
-// write it can make is bringing an older database's schema up to date, as every command that opens it does.
-int log(const std::filesystem::path& home, bool full, std::ostream& out, std::ostream& err) {
-  std::vector<ReceiptFacts> runs;
+// Looking (looking.hpp): runs one Looking command and renders its report on out. The exit status for every Looking
+// command, in one place: 0, or 1 when the Record cannot be read, said on err and with nothing on out.
+template <typename Look, typename Render>
+int look(Look look_up, Render render, std::ostream& err) {
   try {
-    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      runs = session->record().receipts();
-    }
-  } catch (const SessionError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  }
-  if (runs.empty()) {
-    out << "No Receipts yet: no Run has moved a file.\n";
+    render(look_up());
     return 0;
+  } catch (const RecordUnreadable& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
   }
-  for (std::size_t i = 0; i < runs.size(); ++i) {
-    if (i > 0) out << "\n";
-    print_receipt(runs[i], home, full, out);
-  }
-  return 0;
 }
 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
@@ -467,7 +455,14 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     change->callback([&, on] { learned_switch = LearnedSwitch{learned_id, on}; });
   }
   // Runs after an on or off below it, which only says which one to switch.
-  learned->callback([&] { status = rules_learned_command(home, learned_switch, out, err); });
+  learned->callback([&] {
+    if (learned_switch) {
+      status = switch_learned_rule_command(home, *learned_switch, out, err);
+      return;
+    }
+    status = look([&] { return looking::learned_rules(home); },
+                  [&](const LearnedRulesReport& report) { print_learned_rules(report, home, out); }, err);
+  });
 
   bool dry = false;
   CLI::App* run = app.add_subcommand("run", "Tidy the Source folders now");
@@ -495,7 +490,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   bool full = false;
   CLI::App* log_command = app.add_subcommand("log", "List Receipts of the Runs that moved files, newest first");
   log_command->add_flag("--full", full, "List every file each Run moved");
-  log_command->callback([&] { status = log(home, full, out, err); });
+  log_command->callback([&] {
+    status = look([&] { return looking::log(home); },
+                  [&](const LogReport& report) { print_log(report, home, full, out); }, err);
+  });
 
   std::optional<std::int64_t> undo_run;
   CLI::App* undo = app.add_subcommand("undo", "Put back the files of the last Run that moved files, or of Run N");
@@ -547,7 +545,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "
                                "what needs review")
-      ->callback([&] { status = status_command(home, hooks.launchctl.value_or(kLaunchctlProgram), out, err); });
+      ->callback([&] {
+        status = look([&] { return looking::status(home, hooks.launchctl.value_or(kLaunchctlProgram)); },
+                      [&](const StatusReport& report) { print_status(report, home, out); }, err);
+      });
 
   CLI::App* review = app.add_subcommand("review", "Close a Move that needs review");
   review->require_subcommand(1);

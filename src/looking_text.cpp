@@ -1,16 +1,12 @@
-#include "status_command.hpp"
+#include "looking_text.hpp"
 
-#include <filesystem>
-#include <optional>
 #include <ostream>
 #include <string>
 
-#include "database.hpp"
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
-#include "record.hpp"
-#include "session.hpp"
+#include "receipt.hpp"
 #include "review_command.hpp"
 #include "service_check.hpp"
 #include "text.hpp"
@@ -18,8 +14,8 @@
 namespace foldaway {
 namespace {
 
-void print_service(const std::string& launchctl, std::ostream& out) {
-  switch (service_state(launchctl)) {
+void print_timer(ServiceState timer, std::ostream& out) {
+  switch (timer) {
     case ServiceState::loaded:
       out << "Timer: loaded (the Homebrew service " << kServiceLabel << " runs foldaway every 30 minutes)\n";
       break;
@@ -32,21 +28,6 @@ void print_service(const std::string& launchctl, std::ostream& out) {
           << " is loaded (\"brew services list\" may say).\n";
       break;
   }
-}
-
-// Worked out from the disk each time, not from the record: before setup a timer Run saves nothing, and the file may
-// have gone since the last Run. Left out when the last error already says so, so it is said once.
-void print_rules_file(const StatusFacts& status, const std::filesystem::path& home, std::ostream& out) {
-  const std::filesystem::path path = rules_file_path(home);
-  std::error_code error;
-  if (std::filesystem::symlink_status(path, error).type() != std::filesystem::file_type::not_found) return;
-  if (status.last_error) {
-    for (const std::string& line : status.last_error->lines) {
-      if (line.starts_with("No rules file yet at ")) return;
-    }
-  }
-  out << "Rules: no rules file yet at " << display_path(path, home)
-      << ", so nothing is tidied. Run \"foldaway start\" to set up.\n";
 }
 
 void print_last_run(const StatusFacts& status, const std::filesystem::path& home, std::ostream& out) {
@@ -98,30 +79,44 @@ void print_needs_review(const StatusFacts& status, const std::filesystem::path& 
 
 }  // namespace
 
-int status_command(const std::filesystem::path& home, const std::string& launchctl, std::ostream& out,
-                   std::ostream& err) {
-  StatusFacts status;
-  try {
-    const std::optional<UnlockedSession> session = UnlockedSession::open(home);
-    if (session) status = session->record().status();
-  } catch (const SessionError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
+void print_status(const StatusReport& report, const std::filesystem::path& home, std::ostream& out) {
+  print_timer(report.timer, out);
+  if (report.no_rules_file) {
+    out << "Rules: no rules file yet at " << display_path(*report.no_rules_file, home)
+        << ", so nothing is tidied. Run \"foldaway start\" to set up.\n";
   }
-  print_service(launchctl, out);
-  print_rules_file(status, home, out);
-  print_last_run(status, home, out);
-  print_last_error(status, out);
-  print_needs_review(status, home, out);
+  print_last_run(report.record, home, out);
+  print_last_error(report.record, out);
+  print_needs_review(report.record, home, out);
   // Only when setup's Backlog question was answered No: files that were idle then are never moved.
-  if (status.backlog_cutoff) {
-    out << "Backlog: left alone for good since " << local_time(*status.backlog_cutoff)
+  if (report.record.backlog_cutoff) {
+    out << "Backlog: left alone for good since " << local_time(*report.record.backlog_cutoff)
         << "; \"foldaway run --backlog\" asks again\n";
   }
-  return 0;
+}
+
+void print_log(const LogReport& report, const std::filesystem::path& home, bool full, std::ostream& out) {
+  if (report.receipts.empty()) {
+    out << "No Receipts yet: no Run has moved a file.\n";
+    return;
+  }
+  for (std::size_t i = 0; i < report.receipts.size(); ++i) {
+    if (i > 0) out << "\n";
+    print_receipt(report.receipts[i], home, full, out);
+  }
+}
+
+void print_learned_rules(const LearnedRulesReport& report, const std::filesystem::path& home, std::ostream& out) {
+  if (report.rules.empty()) {
+    out << "No Learned rules yet. \"foldaway fix <file>\" can add one.\n";
+    return;
+  }
+  for (const LearnedRule& rule : report.rules) {
+    out << rule.id << "  " << (rule.enabled ? "on " : "off") << "  ." << printable(rule.extension) << " -> "
+        << display_path(rule.destination, home) << "  (added by Run " << rule.created_by_run << ")\n";
+  }
+  out << "Learned rules come after the Rules in your rules file and use its top-level idle_hours. Turn one off "
+         "with \"foldaway rules learned off <id>\".\n";
 }
 
 }  // namespace foldaway
