@@ -3,11 +3,53 @@
 // only match on that text is here (and in the status query the database runs with these words).
 #include "record.hpp"
 
+#include <algorithm>
+#include <map>
+#include <set>
+#include <system_error>
 #include <utility>
 
 #include "planner.hpp"
+#include "text.hpp"
 
 namespace foldaway {
+namespace {
+
+// A path as a Mac disk compares it: the folder above with its links followed (so /var and /private/var agree) and
+// the name folded. Never looks at the file itself, which may be gone.
+std::string path_key(const std::filesystem::path& path) {
+  const std::filesystem::path normal = path.lexically_normal();
+  std::error_code ec;
+  std::filesystem::path folder = std::filesystem::weakly_canonical(normal.parent_path(), ec);
+  if (ec) folder = normal.parent_path();
+  return fold_name((folder / normal.filename()).string());
+}
+
+// The same file: the same disk and inode. Size and modified time are not compared, so a file the user edited after
+// foldaway moved it still counts as the one foldaway moved.
+bool same_file(const std::optional<FileState>& a, const FileState& b) {
+  return a && a->disk == b.disk && a->inode == b.inode;
+}
+
+}  // namespace
+
+FileLookup FileLookup::by_name(const std::string& name) {
+  FileLookup lookup;
+  lookup.folded_name_ = fold_name(name);
+  return lookup;
+}
+
+FileLookup FileLookup::by_path(const std::filesystem::path& absolute) {
+  FileLookup lookup;
+  lookup.folded_name_ = fold_name(absolute.filename().string());
+  lookup.path_key_ = path_key(absolute);
+  return lookup;
+}
+
+bool FileLookup::matches(const std::filesystem::path& path) const {
+  if (fold_name(path.filename().string()) != folded_name_) return false;
+  return !path_key_ || path_key(path) == *path_key_;
+}
 
 bool is_move_failure(const std::string& reason) {
   const std::string words = describe(SkipReason::move_failed);
@@ -56,5 +98,81 @@ std::optional<Database::Time> Record::backlog_cutoff() const { return database_-
 std::optional<RunKind> Record::run_kind(std::int64_t run_id) const { return database_->run_kind(run_id); }
 
 std::optional<std::int64_t> Record::latest_undoable_run() const { return database_->latest_undoable_run(); }
+
+std::vector<FileStory> Record::file_stories(const FileLookup& lookup) const {
+  const std::vector<RunRecord> runs = database_->runs_newest_first();
+  // Every Move of a sort or fix Run, oldest first. An undo Run's Moves are told through "put back by Run N".
+  struct Step {
+    const RunRecord* run = nullptr;
+    const MoveRecord* move = nullptr;
+  };
+  std::vector<Step> moves;
+  for (const RunRecord& run : runs) {
+    if (run.kind == RunKind::undo) continue;
+    for (const MoveRecord& m : run.moves) moves.push_back({&run, &m});
+  }
+  std::sort(moves.begin(), moves.end(), [](const Step& a, const Step& b) { return a.move->id < b.move->id; });
+
+  // A Move that carried the file to its destination. An undone one counts: a fix can only start from a done Move's
+  // destination (fix refuses any other file outside a Source folder), and undoing that fix later marks the Move it
+  // replaced undone too, so the chain must still pass through it.
+  const auto happened = [](const MoveRecord& m) { return counts_as_moved(m.state); };
+
+  // previous[i]: the Move a fix Move i carried on from (the latest earlier Move that happened and ended where i
+  // started); next is the reverse.
+  std::vector<std::optional<std::size_t>> previous(moves.size());
+  std::map<std::size_t, std::size_t> next;
+  for (std::size_t i = 0; i < moves.size(); ++i) {
+    // A fix Move that did not happen (failed, unfinished, needs review) stands as its own story, so it never takes
+    // the place of a later fix of the same file that did.
+    if (moves[i].run->kind != RunKind::fix || !happened(*moves[i].move)) continue;
+    // Names are compared first and whole paths (which look at the disk) only when the names agree, so a long history
+    // costs little.
+    const std::string name = fold_name(moves[i].move->original.filename().string());
+    std::optional<std::string> start;
+    for (std::size_t j = i; j-- > 0;) {
+      if (!happened(*moves[j].move) || fold_name(moves[j].move->destination.filename().string()) != name) continue;
+      if (!start) start = path_key(moves[i].move->original);
+      if (path_key(moves[j].move->destination) != *start) continue;
+      if (next.contains(j)) break;  // already carried on by a later fix: the chain cannot fork
+      previous[i] = j;
+      next[j] = i;
+      break;
+    }
+  }
+
+  // The first Move of each story that touches the file, newest story first.
+  std::set<std::size_t> starts;
+  for (std::size_t i = 0; i < moves.size(); ++i) {
+    if (!lookup.matches(moves[i].move->original) && !lookup.matches(moves[i].move->destination)) continue;
+    std::size_t start = i;
+    while (previous[start]) start = *previous[start];
+    starts.insert(start);
+  }
+  std::vector<FileStory> stories;
+  for (auto it = starts.rbegin(); it != starts.rend(); ++it) {
+    FileStory& story = stories.emplace_back();
+    for (std::optional<std::size_t> at = *it; at;) {
+      const Step& step = moves[*at];
+      story.push_back({step.run->id, step.run->kind, step.run->started_at, *step.move});
+      const auto found = next.find(*at);
+      at = found == next.end() ? std::nullopt : std::optional<std::size_t>(found->second);
+    }
+  }
+  return stories;
+}
+
+std::optional<MoveOfFile> Record::move_that_left_it_here(const Filesystem& filesystem,
+                                                         const std::filesystem::path& path,
+                                                         const FileState& state) const {
+  const std::optional<FolderIdentity> here = filesystem.folder_identity(path.parent_path());
+  for (MoveOfFile& m : database_->done_moves_of_file(state.disk, state.inode)) {
+    if (!same_file(filesystem.file_state(m.destination), state)) continue;
+    if (!here || filesystem.folder_identity(m.destination.parent_path()) != here) continue;
+    if (lowercase(m.destination.filename().string()) != lowercase(path.filename().string())) continue;
+    return std::move(m);
+  }
+  return std::nullopt;
+}
 
 }  // namespace foldaway

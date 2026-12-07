@@ -1,10 +1,12 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "database.hpp"
+#include "filesystem.hpp"
 #include "journal.hpp"
 #include "rule.hpp"
 
@@ -35,11 +37,39 @@ struct StatusFacts {
   std::optional<Database::Time> backlog_cutoff;
 };
 
+// What a file's story is looked up by: a path (current or earlier, absolute) or a bare name. Names compare as a Mac
+// disk compares them (letter case and how an accent is written aside); a path also compares its folder above with
+// links followed (so /var and /private/var agree), never looking at the file itself, which may be gone.
+class FileLookup {
+ public:
+  static FileLookup by_name(const std::string& name);
+  static FileLookup by_path(const std::filesystem::path& absolute);
+  // Whether a path is the one looked up (or has the name looked up).
+  bool matches(const std::filesystem::path& path) const;
+
+ private:
+  FileLookup() = default;
+  std::string folded_name_;
+  std::optional<std::string> path_key_;  // for a path
+};
+
+// One Move in a file's story, with its Run.
+struct StoryMove {
+  std::int64_t run_id = 0;
+  RunKind run_kind = RunKind::sort;
+  Database::Time run_started_at;
+  MoveRecord move;
+};
+// A file's story: the Moves of sort and fix Runs that carried one file, oldest first, joined where a fix Move starts
+// from the destination of an earlier Move that counts as moved. An undo Run's Moves are told through the Move's
+// put_back_by.
+using FileStory = std::vector<StoryMove>;
+
 // Everything foldaway has saved (GLOSSARY.md: Record), asked about in glossary words, with Move states, Run kinds and
 // Run states as enumerations. A view: it does not own the database, which must outlive it. Reads throw DatabaseError.
 //
-// This ticket (25) covers status, `review resolve`'s lookup, the holds, the Learned rules, the Backlog cutoff and the
-// Run undo takes; the Receipts (26), a file's story (27) and the small saves (28) follow.
+// Ticket 25 covers status, `review resolve`'s lookup, the holds, the Learned rules, the Backlog cutoff and the Run undo
+// takes; ticket 27 a file's story and "a file foldaway moved"; the Receipts (26) and the small saves (28) follow.
 class Record {
  public:
   explicit Record(Database& database) : database_(&database) {}
@@ -66,6 +96,16 @@ class Record {
   std::optional<RunKind> run_kind(std::int64_t run_id) const;
   // The Run a bare `undo` reverses: the newest sort or fix Run with a done Move no earlier undo left unsettled.
   std::optional<std::int64_t> latest_undoable_run() const;
+
+  // Every story with a Move from or to the file looked up, newest story first (the story whose first Move is newest).
+  std::vector<FileStory> file_stories(const FileLookup& lookup) const;
+
+  // Whether the file at path (with this state, as the Filesystem gives it) is one foldaway moved: the newest done Move
+  // of a sort or fix Run that put this very file (same disk and inode) where it is now. The path must be that Move's
+  // destination too, in the same folder under the same name (letter case aside), so a hard link elsewhere or under
+  // another name is not taken for the file foldaway moved. Nothing if there is no such Move.
+  std::optional<MoveOfFile> move_that_left_it_here(const Filesystem& filesystem, const std::filesystem::path& path,
+                                                   const FileState& state) const;
 
  private:
   Database* database_;
