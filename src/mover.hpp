@@ -60,7 +60,15 @@ struct UndoMoveOutcome {
 };
 
 struct UndoOutcome {
-  std::int64_t undoing = 0;            // the Run being undone
+  // Whether undo took a Run, or why it took none (or found nothing in it to do).
+  enum class Kind {
+    tried,         // it tried to put back what it could of Run undoing: see moves and unsettled
+    no_such_run,   // there is no Run with the number asked for; or, with none asked, no Run has files left to put back
+    is_an_undo,    // the Run asked for is itself an undo, and undoing an undo is not supported
+    nothing_left,  // Run undoing has nothing left to put back: every file it moved is already back
+  };
+  Kind kind = Kind::tried;
+  std::int64_t undoing = 0;            // the Run being undone (for tried and nothing_left)
   std::optional<std::int64_t> run_id;  // the undo Run; empty when nothing moved back and nothing needs review
   std::vector<UndoMoveOutcome> moves;  // one per done Move it tried, in the order they were planned
   // Moves of the Run being undone whose outcome is unknown, and why: never touched.
@@ -80,15 +88,12 @@ struct RunOutcome {
   std::size_t moved_count() const;
 };
 
-// One file `fix` moves where the user said (ticket 14).
+// One file `fix` moves where the user said (ticket 14). Where undo puts it back and which Move it fixes are worked out
+// by the Mover from the Record.
 struct FixRequest {
   std::filesystem::path source;  // where the file is now
   FileState identity;            // what the file was when the user was asked; it must still be exactly this
   std::filesystem::path folder;  // where the user said it goes; made if missing
-  // Where undo puts it back, when that is not source: where foldaway first found a file it moved (story 43).
-  std::optional<std::filesystem::path> put_back;
-  // The done Move that put the file where it is now, which this fix replaces: none for a file still in a Source folder.
-  std::optional<std::int64_t> fixes;
 };
 
 struct FixOutcome {
@@ -130,48 +135,65 @@ struct RecoveryOutcome {
 // all Moves are saved as planned in one transaction, then for each one it checks the file and both folders again,
 // makes any missing destination folder, renames the file without ever replacing anything (a taken name gives
 // "name (2)"), and marks the Move done or failed. Every change goes through the Filesystem, one call each.
+//
+// It is made by a locked Session (LockedSession::mover), so the Lock is held and Recovery has run. It asks a Planner
+// only where it re-checks (carry_out); recover, undo and fix need none.
+//
+// Every verb fails one way: a failure before any file is touched (reading the Record, saving the intent record) is
+// thrown as DatabaseError, with nothing moved and nothing half-saved; a failure after (a record that cannot be written
+// mid-Run) is the outcome's database_error, next to what did move, and the Run stays "running" for Recovery.
 class Mover {
  public:
   // The highest "name (N)" counter tried before giving up on a name.
   static constexpr int kMaxCounter = Planner::kMaxCounter;
 
-  Mover(Filesystem& filesystem, const Clock& clock, const Planner& planner, Database& database)
-      : filesystem_(filesystem), clock_(clock), planner_(planner), database_(database) {}
+  // Carries out the Plan's moves, asking run_plan's Planner to re-check each one just before its rename. The idle
+  // times are the ones the Plan saw.
+  RunOutcome carry_out(const RunPlan& run_plan);
 
-  // Carries out the Plan's moves. rules is the RulesFile the Plan was made from (for idle times).
-  RunOutcome carry_out(const Plan& plan, const RulesFile& rules);
-
-  // Undoes a Run: a new Run of kind undo whose Moves are the reverse of the given Run's done Moves, through the same
-  // protocol (all saved as planned first, then each file checked and renamed back without replacing anything). A
-  // file whose identity changed, or whose original path is taken, is left where it is and the rest carry on. Each
-  // original Move becomes undone in the same write that marks its reverse done. The caller holds the Lock and has
-  // checked that run_id is not itself an undo Run.
-  UndoOutcome undo(std::int64_t run_id);
+  // Undoes Run run, or with none the latest Run with files left to put back (the newest that is not an undo): a new
+  // Run of kind undo whose Moves are the reverse of that Run's done Moves, through the same protocol (all saved as
+  // planned first, then each file checked and renamed back without replacing anything). A file whose identity
+  // changed, or whose original path is taken, is left where it is and the rest carry on. Each original Move becomes
+  // undone in the same write that marks its reverse done. kind says when it took no Run, or found nothing left in it.
+  UndoOutcome undo(std::optional<std::int64_t> run);
 
   // Recovery (ADR 0001): settles the Moves of Runs (sort or undo) that stopped part way, comparing each planned
   // Move's recorded identity with the file at its original path and at its recorded destination. Only one unchanged
   // copy, at the original path, makes it failed (interrupted); only one, at the destination, makes it done (for an
   // undo's Move, through mark_reversed); anything else makes it needs review. It only looks: no file is ever changed. Then each stopped Run with nothing left planned is
-  // marked interrupted. The caller holds the Lock, so no Run is still at work. Throws DatabaseError if the record
-  // cannot be written; what was settled before stays settled, and the rest is settled next time.
+  // marked interrupted. No Run is still at work, as the Lock is held. Throws DatabaseError if the record cannot be
+  // written; what was settled before stays settled, and the rest is settled next time. Called by the locked Session.
   RecoveryOutcome recover();
 
   // fix (ticket 14): a new Run of kind fix with one Move, through the same protocol (saved as planned first, the file
   // checked again, missing folders made, renamed without ever replacing anything, "name (2)" when taken). The Move's
-  // original path is where the file is now, which recovery compares; request.put_back is where undo puts it. The
-  // caller holds the Lock and has checked the folder (Planner::fix_folder_problem).
+  // original path is where the file is now, which recovery compares. If a done Move of foldaway's left the file where
+  // it is (Record::move_that_left_it_here), the fix replaces that Move, and undo puts the file back where foldaway
+  // first found it (story 43). The caller has checked the folder (Planner::fix_folder_problem).
   FixOutcome fix(const FixRequest& request);
 
+  // Kept only for the existing mover_test and recovery_test (ticket 37): a Mover made by hand, with the Planner its
+  // carry_out(plan, rules) re-checks with. rules is not read: the Plan's Decisions carry their idle times.
+  Mover(Filesystem& filesystem, const Clock& clock, const Planner& planner, Database& database)
+      : filesystem_(filesystem), clock_(clock), database_(database), planner_(&planner) {}
+  RunOutcome carry_out(const Plan& plan, const RulesFile& rules);
+
  private:
+  friend class LockedSession;
+  Mover(Filesystem& filesystem, const Clock& clock, Database& database)
+      : filesystem_(filesystem), clock_(clock), database_(database) {}
+
+  RunOutcome carry_out(const Planner& planner, const Plan& plan);
   // Carries out one Move, filling in outcome (whose decision is set).
-  void move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules);
+  void move_one(const Planner& planner, MoveOutcome& outcome, std::int64_t move_id);
   // Moves one file back for undo, filling in outcome.
   void move_back(UndoMoveOutcome& outcome, const DoneMove& original, std::int64_t move_id);
 
   Filesystem& filesystem_;
   const Clock& clock_;
-  const Planner& planner_;
   Database& database_;
+  const Planner* planner_ = nullptr;  // only for the hand-made Mover's carry_out(plan, rules)
   std::set<FolderIdentity> created_;  // destination folders this Run made, which the Plan could not have seen
   SourceFolders source_folders_;  // the Plan's Source folders, which no file may be moved into
 };
