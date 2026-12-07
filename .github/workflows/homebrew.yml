@@ -45,16 +45,18 @@ jobs:
         run: |
           formula=packaging/homebrew/foldaway.rb
           # Only the release's own url and sha256 sit at two spaces' indent; the resources' are at four.
-          # The tarball keeps the name the formula's url ends in (v0.1.0.tar.gz), so Homebrew reads the same version.
+          # The tarball is named after the version in CMakeLists.txt (vX.Y.Z.tar.gz), so Homebrew reads the version this
+          # commit builds: a version bump is tested before its tag exists, while the formula still names the old tag.
           release=https://github.com/Danh295/foldaway/archive/refs/tags
-          name=$(sed -nE "s|^  url \"$release/(v[^\"]+)\"$|\\1|p" "$formula")
-          test -n "$name" || { echo "::error::cannot find the release url in $formula"; exit 1; }
-          version=${name%.tar.gz}
-          git archive --format=tar.gz --prefix="foldaway-${version#v}/" -o "$RUNNER_TEMP/$name" HEAD
+          grep -qE "^  url \"$release/v[^\"]+\"$" "$formula" || { echo "::error::cannot find the release url in $formula"; exit 1; }
+          version=$(sed -nE 's/^project\(foldaway VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          test -n "$version" || { echo "::error::cannot find the version in CMakeLists.txt"; exit 1; }
+          name="v$version.tar.gz"
+          git archive --format=tar.gz --prefix="foldaway-$version/" -o "$RUNNER_TEMP/$name" HEAD
           sha=$(shasum -a 256 "$RUNNER_TEMP/$name" | cut -d' ' -f1)
           brew tap-new --no-git local/foldaway-ci
           tap="$(brew --repository)/Library/Taps/local/homebrew-foldaway-ci"
-          sed -E -e "s|^  url \"$release/$name\"$|  url \"file://$RUNNER_TEMP/$name\"|" \
+          sed -E -e "s|^  url \"$release/v[^\"]+\"$|  url \"file://$RUNNER_TEMP/$name\"|" \
                  -e "s|^  sha256 \"[0-9a-f]{64}\"$|  sha256 \"$sha\"|" \
                  "$formula" > "$tap/Formula/foldaway.rb"
           grep -qF "file://$RUNNER_TEMP/$name" "$tap/Formula/foldaway.rb"
