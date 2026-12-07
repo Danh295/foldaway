@@ -1,0 +1,13 @@
+# 41: `fix` finds a bare file name the way `why` does
+
+**What to build:** `fix` reads its argument as a path from the current folder, while `why` also accepts a bare file name. Run from `$HOME`, `foldaway fix todo.txt` prints `There is no file at ~/todo.txt. "foldaway fix" takes one file.`, even though `todo.txt` is in the Source folder (checked by hand, 2026-12-06).
+
+**Blocked by:** none
+
+**Status:** ready-for-agent
+
+- [ ] Decide with the user (AskUserQuestion): `fix` looks a bare name up the same way `why` does (current folder first, then Source folders and the Record), and what happens when more than one file matches.
+- [ ] Uses the same lookup code as `why`, not a copy.
+- [ ] Tests: a bare name found in a Source folder, one found by the Record after it moved, no match, and more than one match.
+
+Found by the ticket 18 demo worker (2026-12-06).
