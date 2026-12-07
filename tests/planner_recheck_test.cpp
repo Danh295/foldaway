@@ -202,7 +202,7 @@ TEST(PlannerIntent, MovingDecisionGivesWhatTheIntentRecordHolds) {
   world.rules.idle_hours = 5;
   const Plan plan = world.plan_moving();
 
-  const auto intent = world.planner.intent(plan.decisions.at(0), world.rules);
+  const auto intent = world.planner.intent(plan.decisions.at(0));
 
   ASSERT_TRUE(intent);
   EXPECT_EQ(intent->original, world.file());
@@ -222,7 +222,7 @@ TEST(PlannerIntent, DecisionLeftAloneGivesNone) {
   ASSERT_EQ(plan.decisions.size(), 2u);
   ASSERT_EQ(plan.decisions.at(1).skip, SkipReason::no_matching_rule);
 
-  EXPECT_FALSE(world.planner.intent(plan.decisions.at(1), world.rules));
+  EXPECT_FALSE(world.planner.intent(plan.decisions.at(1)));
 }
 
 namespace {
