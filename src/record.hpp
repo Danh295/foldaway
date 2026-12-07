@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,6 +18,44 @@ constexpr bool counts_as_moved(MoveState state) { return state == MoveState::don
 // Whether a failed Move's stored reason is "move failed" (the system refused the rename), alone or followed by its
 // words in brackets. Skip reasons are stored as their display words; this is the only match on that text.
 bool is_move_failure(const std::string& reason);
+
+// What a Run left alone, tallied one SkipCount per Skip reason in order of first appearance, each with at most
+// SkipCount::kExamples examples: a file's name, then its detail in brackets when there is one.
+class SkipTally {
+ public:
+  void add(const std::string& reason, const std::string& name, const std::string& detail);
+  std::vector<SkipCount> take() { return std::move(counts_); }
+
+ private:
+  std::vector<SkipCount> counts_;
+  std::map<std::string, std::size_t> index_;
+};
+
+// One Run's Receipt facts: what the Receipt printer renders.
+struct ReceiptFacts {
+  // Moves that count as moved, of one Rule into one folder, in the order they were planned.
+  struct Group {
+    std::string rule_name;
+    std::filesystem::path folder;
+    std::vector<MoveRecord> moves;
+  };
+  std::int64_t id = 0;
+  RunKind kind = RunKind::sort;
+  RunState state = RunState::running;
+  Database::Time started_at;
+  std::optional<std::int64_t> undid;  // for an undo Run: the Run its Moves moved back
+  std::vector<Group> groups;          // in the order each group's first Move was planned
+  std::int64_t moved = 0;             // Moves that count as moved, those since put back included
+  std::int64_t put_back = 0;          // of those, put back by an undo (still listed, so the history stays whole)
+  std::int64_t unfinished = 0;        // planned, not yet recorded as moved
+  // What it left alone: for a finished Run, what it saved as it finished; for an unfinished one, its refused Moves
+  // so far.
+  std::vector<SkipCount> left_alone;
+  std::vector<MoveRecord> needs_review;  // needs-review Moves not yet resolved
+  std::int64_t resolved = 0;             // needs-review Moves a person marked resolved (`review resolve`)
+  // Whether `undo --run` may take it: not an undo Run, and some file is still where it put it.
+  bool undoable = false;
+};
 
 // What `status` shows from the Record.
 struct StatusFacts {
@@ -38,11 +78,15 @@ struct StatusFacts {
 // Everything foldaway has saved (GLOSSARY.md: Record), asked about in glossary words, with Move states, Run kinds and
 // Run states as enumerations. A view: it does not own the database, which must outlive it. Reads throw DatabaseError.
 //
-// This ticket (25) covers status, `review resolve`'s lookup, the holds, the Learned rules, the Backlog cutoff and the
-// Run undo takes; the Receipts (26), a file's story (27) and the small saves (28) follow.
+// Ticket 25 covered status, `review resolve`'s lookup, the holds, the Learned rules, the Backlog cutoff and the Run
+// undo takes; ticket 26 the Receipts. A file's story (27) and the small saves (28) follow.
 class Record {
  public:
   explicit Record(Database& database) : database_(&database) {}
+
+  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, as its
+  // Receipt facts. A Run none of whose Moves happened has no Receipt.
+  std::vector<ReceiptFacts> receipts() const;
 
   // What `status` shows, read as today: the Run, failed Moves, last error and needs-review Moves in one go, then the
   // Backlog cutoff.
