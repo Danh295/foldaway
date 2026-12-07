@@ -123,4 +123,49 @@ RunReport run(const std::filesystem::path& home, bool scheduled, Filesystem& fil
               const Hooks& hooks);
 
 }  // namespace tidying
+
+// `undo`: what an undo put back and what it left, or why it took no Run. Every ending is a kind, as for a Run: Recovery
+// runs first, and its outcome must still be shown when the undo then stops.
+struct UndoReport {
+  enum class Ended {
+    tried,            // it tried to put back what it could of Run undoing: see moves and unsettled
+    no_such_run,      // Run asked does not exist; or, with none asked, no Run has files left (or there is no Record)
+    is_an_undo,       // Run asked is itself an undo, and undoing an undo is not supported
+    nothing_left,     // every file Run undoing moved is already back
+    session_failed,   // session_error: taking the Lock, opening the Record or saving Recovery failed
+    not_started,      // reading the Record or saving the intent record failed (database_error); nothing was moved
+  };
+  Ended ended = Ended::tried;
+  std::optional<std::int64_t> asked;  // the Run asked for (`--run N`), if any
+
+  std::optional<SessionError> session_error;
+  RecoveryOutcome recovery;    // what Recovery settled first
+  std::string database_error;  // the database's words, raw, for not_started
+
+  std::int64_t undoing = 0;               // the Run being undone (tried, nothing_left)
+  std::optional<std::int64_t> run_id;     // the undo Run; empty when nothing moved back and nothing needs review
+  std::vector<UndoMoveOutcome> moves;     // one per Move it tried, in the order they were planned
+  std::vector<UnsettledMove> unsettled;   // Moves of Run undoing whose outcome is unknown: never touched
+  // Set when the record could not be written part way: the files listed as put back did move, the rest were not
+  // touched.
+  std::string record_error;
+  // The enabled Learned rules Run undoing added: undo never changes rules, so they stay (tried only).
+  std::vector<LearnedRule> learned_rules_kept;
+  // The database's words, raw, when those Learned rules could not be read.
+  std::optional<std::string> learned_rules_unreadable;
+
+  std::size_t moved_back() const;
+  // How many files were left where they are: not put back, needing review, or with an unknown outcome.
+  std::size_t left() const;
+};
+
+namespace tidying {
+
+// `undo [--run N]`: puts back the files of Run N, or of the latest sort or fix Run that still has files to put back
+// (never an undo Run). With no Record there is no Run to undo, and nothing is made, not even the data folder. Takes
+// the Lock (refusing if it is held), runs Recovery first, and lets the Lock go before it returns.
+UndoReport undo(const std::filesystem::path& home, std::optional<std::int64_t> run, Filesystem& filesystem,
+                const Clock& clock);
+
+}  // namespace tidying
 }  // namespace foldaway

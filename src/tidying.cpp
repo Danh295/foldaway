@@ -17,6 +17,13 @@ std::size_t RunReport::moved() const {
   }));
 }
 
+std::size_t UndoReport::moved_back() const {
+  return static_cast<std::size_t>(
+      std::count_if(moves.begin(), moves.end(), [](const UndoMoveOutcome& m) { return m.done; }));
+}
+
+std::size_t UndoReport::left() const { return moves.size() - moved_back() + unsettled.size(); }
+
 std::size_t RunReport::needing_review() const {
   return static_cast<std::size_t>(std::count_if(items.begin(), items.end(), [](const RunItem& item) {
     return item.result == RunItem::Result::needs_review;
@@ -211,6 +218,58 @@ RunReport run(const std::filesystem::path& home, bool scheduled, Filesystem& fil
   std::variant<OpenRun, RunReport> begun = begin_run(home, scheduled, filesystem, clock, hooks);
   if (RunReport* ended = std::get_if<RunReport>(&begun)) return std::move(*ended);
   return std::move(std::get<OpenRun>(begun)).finish();
+}
+
+UndoReport undo(const std::filesystem::path& home, std::optional<std::int64_t> run, Filesystem& filesystem,
+                const Clock& clock) {
+  UndoReport report;
+  report.asked = run;
+  std::optional<LockedSession> session;
+  try {
+    // A Run that stopped part way is settled first, so a file it did move can be put back.
+    auto opened = LockedSession::open(home, LockedSession::IfNoRecord::open_only_if_exists,
+                                      LockedSession::WhenHeld::refuse, filesystem, clock);
+    if (std::holds_alternative<LockedSession::NotOpened>(opened)) {
+      report.ended = UndoReport::Ended::no_such_run;
+      return report;
+    }
+    session.emplace(std::move(std::get<LockedSession>(opened)));
+  } catch (const SessionError& e) {
+    report.ended = UndoReport::Ended::session_failed;
+    report.session_error = e;
+    return report;
+  }
+  report.recovery = session->recovery();
+  UndoOutcome outcome;
+  try {
+    outcome = session->mover().undo(run);
+  } catch (const DatabaseError& e) {
+    // Only reading the record or saving the intent record can fail this way, before any file is touched.
+    report.ended = UndoReport::Ended::not_started;
+    report.database_error = e.what();
+    return report;
+  }
+  report.undoing = outcome.undoing;
+  switch (outcome.kind) {
+    case UndoOutcome::Kind::no_such_run: report.ended = UndoReport::Ended::no_such_run; return report;
+    case UndoOutcome::Kind::is_an_undo: report.ended = UndoReport::Ended::is_an_undo; return report;
+    case UndoOutcome::Kind::nothing_left: report.ended = UndoReport::Ended::nothing_left; return report;
+    case UndoOutcome::Kind::tried: break;
+  }
+  report.ended = UndoReport::Ended::tried;
+  report.run_id = outcome.run_id;
+  report.moves = std::move(outcome.moves);
+  report.unsettled = std::move(outcome.unsettled);
+  report.record_error = std::move(outcome.database_error);
+  // Undo reverses file moves, never rules: a Learned rule the undone fix Run added stays, and the report says so.
+  try {
+    for (LearnedRule& rule : session->record().learned_rules_added_by(report.undoing)) {
+      if (rule.enabled) report.learned_rules_kept.push_back(std::move(rule));
+    }
+  } catch (const DatabaseError& e) {
+    report.learned_rules_unreadable = e.what();
+  }
+  return report;
 }
 
 }  // namespace tidying
