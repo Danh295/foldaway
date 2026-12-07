@@ -2,10 +2,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <map>
 #include <system_error>
 
-#include "idle.hpp"
-#include "receipt.hpp"
+#include "record.hpp"
 
 namespace foldaway {
 namespace {
@@ -15,6 +15,25 @@ std::string reason_text(SkipReason reason, const std::string& detail) {
   std::string text = describe(reason);
   if (!detail.empty()) text += " (" + detail + ")";
   return text;
+}
+
+// What a Run left alone, one SkipCount per Skip reason in order of first appearance: the items the Plan left alone
+// and the Moves the Mover's last check refused. Saved with the Run (finish_run), since a rescan cannot recover it.
+std::vector<SkipCount> skip_counts(const Plan& plan, const RunOutcome& outcome) {
+  std::map<const Decision*, const MoveOutcome*> by_decision;
+  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
+  SkipTally tally;
+  for (const Decision& d : plan.decisions) {
+    if (d.skip) {
+      tally.add(describe(*d.skip), d.source.filename().string(), d.detail);
+      continue;
+    }
+    const auto it = by_decision.find(&d);
+    if (it != by_decision.end() && it->second->skip) {
+      tally.add(describe(*it->second->skip), d.source.filename().string(), it->second->detail);
+    }
+  }
+  return tally.take();
 }
 
 }  // namespace
@@ -50,22 +69,21 @@ std::size_t RunOutcome::moved_count() const {
   }));
 }
 
-RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
+RunOutcome Mover::carry_out(const RunPlan& run_plan) { return carry_out(run_plan.planner, run_plan.plan); }
+
+RunOutcome Mover::carry_out(const Planner& planner, const Plan& plan) {
   RunOutcome outcome;
+  // The intent record: every Move saved as planned, in one transaction, before any file is touched.
   std::vector<const Decision*> moving;
+  std::vector<PlannedMove> planned;
   for (const Decision& d : plan.decisions) {
-    // A Decision that moves always has these from the Planner; one without them is left out rather than guessed at.
-    if (d.moves() && d.rule && d.settled_as) moving.push_back(&d);
+    if (std::optional<PlannedMove> intent = Planner::intent(d)) {
+      moving.push_back(&d);
+      planned.push_back(std::move(*intent));
+    }
   }
   if (moving.empty()) return outcome;  // nothing to move: no Run, no record
 
-  // The intent record: every Move saved as planned, in one transaction, before any file is touched.
-  std::vector<PlannedMove> planned;
-  for (const Decision* d : moving) {
-    planned.push_back({d->source, d->destination, d->rule_name,
-                       frozen_rule(*d->rule, idle_hours_for(*d->rule, rules)), *d->settled_as, std::nullopt, std::nullopt,
-                       std::nullopt});
-  }
   std::vector<std::int64_t> move_ids;
   const std::int64_t run_id = database_.start_run(RunKind::sort, clock_.now(), planned, move_ids);
 
@@ -74,7 +92,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   try {
     for (std::size_t i = 0; i < moving.size(); ++i) {
       outcome.moves.push_back(MoveOutcome{.decision = moving[i]});
-      move_one(outcome.moves.back(), move_ids[i], rules);
+      move_one(planner, outcome.moves.back(), move_ids[i]);
     }
     const bool any_needs_review =
         std::any_of(outcome.moves.begin(), outcome.moves.end(), [](const MoveOutcome& m) { return m.needs_review; });
@@ -109,63 +127,7 @@ RunOutcome Mover::carry_out(const Plan& plan, const RulesFile& rules) {
   return outcome;
 }
 
-std::optional<SkipReason> Mover::changed_since_plan(const Decision& decision, const RulesFile& rules, Depth depth,
-                                                    std::string& detail) const {
-  // The Source folder: a folder swapped in under the same name holds other files, whatever their names.
-  if (const auto now = filesystem_.folder_identity(decision.source_folder); now != decision.source_folder_seen) {
-    detail = now ? "the Source folder" : "the Source folder is gone";
-    return SkipReason::folder_changed;
-  }
-  // The file itself: still there, with the size, modified time and identity the readiness check saw. Asked first for
-  // the plainest reason (a changed file is also no longer idle), and again last, just before the rename.
-  if (!filesystem_.file_state(decision.source)) {
-    detail = "gone or unreadable";
-    return SkipReason::unreadable_file;
-  }
-  if (!planner_.still_settled(decision)) {
-    detail = "changed since it was checked";
-    return SkipReason::still_downloading;
-  }
-  // Still idle, with its dates read again (it may have been opened since). Skipped between "name (N)" attempts, as
-  // reading the last-opened date asks Spotlight, which is slow, and a few milliseconds cannot make a file not idle
-  // unless it is touched, which the settled check below sees.
-  if (depth == Depth::full) {
-    const std::optional<FileDates> dates = filesystem_.file_dates(decision.source);
-    if (!dates) {
-      detail = "gone or unreadable";
-      return SkipReason::unreadable_file;
-    }
-    IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(*decision.rule, rules), clock_.now());
-    if (verdict.state != IdleState::idle) {
-      detail = std::move(verdict.detail);
-      return verdict.state == IdleState::waiting ? SkipReason::not_idle_yet : SkipReason::date_in_future;
-    }
-  }
-  // The destination: the Plan's own checks again, then the folder itself.
-  const std::filesystem::path folder = decision.destination.parent_path();
-  if (const auto problem = planner_.destination_problem(
-          decision.source_folder_seen, filesystem_.disk_of(decision.source_folder), folder, source_folders_, detail)) {
-    return problem;
-  }
-  // The nearest folder that exists at or above the destination must be the one the Plan saw (so a replaced
-  // "~/Sorted" is noticed even while "~/Sorted/PDFs" does not exist yet), unless this Run made it.
-  const Planner::ExistingFolder now = planner_.nearest_existing_folder(folder);
-  const bool same = (now.path == decision.destination_anchor && now.identity == decision.destination_anchor_seen) ||
-                    (now.identity && created_.contains(*now.identity));
-  if (!same) {
-    detail = "the destination folder";
-    return SkipReason::folder_changed;
-  }
-  // Last, so nothing slow comes between it and the rename: the file still has the size, modified time and identity
-  // the readiness check saw, which the intent record holds.
-  if (!planner_.still_settled(decision)) {
-    detail = "changed since it was checked";
-    return SkipReason::still_downloading;
-  }
-  return std::nullopt;
-}
-
-void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile& rules) {
+void Mover::move_one(const Planner& planner, MoveOutcome& outcome, std::int64_t move_id) {
   const Decision& decision = *outcome.decision;
   outcome.destination = decision.destination;
   outcome.move_id = move_id;
@@ -176,8 +138,12 @@ void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile
     database_.mark_failed(move_id, reason_text(reason, outcome.detail), clock_.now());
   };
 
+  // The Planner's re-check of the Decision: the file and both folders as the Plan saw them, before every attempt.
   std::string detail;
-  if (const auto reason = changed_since_plan(decision, rules, Depth::full, detail)) return refuse(*reason, detail);
+  const auto recheck = [&](Planner::RecheckDepth depth) {
+    return planner.recheck(decision, source_folders_, created_, depth, detail);
+  };
+  if (const auto reason = recheck(Planner::RecheckDepth::full)) return refuse(*reason, detail);
 
   // Missing destination folders are made, never removed. Every folder this Run made is remembered, so its later
   // Moves into it, or into a folder above it, are not taken for a change since planning. A folder someone else made
@@ -202,7 +168,7 @@ void Mover::move_one(MoveOutcome& outcome, std::int64_t move_id, const RulesFile
       database_.set_destination(move_id, candidate);
       outcome.destination = candidate;
     }
-    if (const auto reason = changed_since_plan(decision, rules, Depth::quick, detail)) return refuse(*reason, detail);
+    if (const auto reason = recheck(Planner::RecheckDepth::quick)) return refuse(*reason, detail);
     const std::error_code error = filesystem_.rename_exclusive(decision.source, candidate);
     if (!error) {
       outcome.done = true;  // before the record, so a failing write still reports the file as moved

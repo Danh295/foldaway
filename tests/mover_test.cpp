@@ -9,6 +9,7 @@
 #include <functional>
 #include <sstream>
 #include <string>
+#include <variant>
 
 #include "database.hpp"
 #include "db_reader.hpp"
@@ -16,6 +17,7 @@
 #include "harness.hpp"
 #include "mover.hpp"
 #include "planner.hpp"
+#include "session.hpp"
 
 namespace {
 namespace fs = std::filesystem;
@@ -106,14 +108,16 @@ struct World {
   fs::path sorted() const { return sandbox.root() / "Sorted"; }
   fs::path db_path() const { return sandbox.database_path(); }
 
+  // The Mover comes only from a locked Session (which runs Recovery first: nothing to settle in these tests).
+  foldaway::LockedSession session() {
+    return std::get<foldaway::LockedSession>(foldaway::LockedSession::open(
+        sandbox.root(), foldaway::LockedSession::IfNoRecord::create, foldaway::LockedSession::WhenHeld::refuse, disk,
+        clock));
+  }
   foldaway::RunOutcome carry_out(const foldaway::Plan& plan) {
-    foldaway::Database database(db_path());
-    return foldaway::Mover(disk, clock, planner, database).carry_out(plan, rules);
+    return session().mover().carry_out(foldaway::RunPlan{planner, plan});
   }
-  foldaway::UndoOutcome undo(std::int64_t run_id) {
-    foldaway::Database database(db_path());
-    return foldaway::Mover(disk, clock, planner, database).undo(run_id);
-  }
+  foldaway::UndoOutcome undo(std::int64_t run_id) { return session().mover().undo(run_id); }
   std::vector<harness::Row> moves() const { return harness::query(db_path(), "SELECT * FROM moves ORDER BY id"); }
   std::vector<harness::Row> runs() const { return harness::query(db_path(), "SELECT * FROM runs"); }
 };

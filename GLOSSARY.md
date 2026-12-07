@@ -14,7 +14,7 @@ _Avoid_: Filter, pattern
 
 **Run**:
 One pass of the tool that changes files, either a sort run or an undo run, and either running, finished, or interrupted. A dry run is not a run, and a pass that moves nothing leaves no record.
-_Avoid_: Job, batch, session, sweep
+_Avoid_: Job, batch, sweep, session (that word belongs to the Session, which is not a Run)
 
 **Plan**:
 The list of decisions a run is about to carry out, each with its rule or skip reason. The dry run prints it.
@@ -76,8 +76,16 @@ _Avoid_: Existing files, legacy files
 The stated reason a file was left alone: still downloading, not idle yet (with the time left), date is in the future (not moved while it is, unless the idle time is 0), file cannot be read, no matching rule, excluded (Finder's own files such as `.DS_Store`, `.localized` and `Icon\r`), name collision unresolved, wrong kind of item, different disk, already in its destination folder, destination is not a folder, destination is foldaway's own data folder, destination cannot be checked (foldaway may not look at the destination folder or inside it, so it cannot tell its disk or which names are taken), destination is a Source folder (another Source folder reached by another spelling or a link), needs review (the item is at the original or destination path of a needs-review Move not yet resolved, so it may be that Move's file), in the Backlog (already idle at the Backlog cutoff saved when setup's question was answered No; `run --backlog` asks again), or no permission to read the Source folder. Only the check just before a move can also give: folder changed since planning (the Source or destination folder was replaced, or a destination folder appeared that this Run did not make), or move failed (the system refused the rename, with its words).
 _Avoid_: Ignore reason
 
+**Record**:
+Everything foldaway has saved: Runs and their Moves, Receipts, Learned rules, the Backlog cutoff and the last error.
+_Avoid_: History, log, journal
+
+**Session**:
+The only way a command reaches the Record, for as long as the command lasts. A locked Session holds the Lock (the one file-changing command at a time) and runs Recovery before anything else; an unlocked Session takes no Lock and never creates anything, so it only looks or makes a small save that touches no file (resolving a review, switching a Learned rule). A Session is not a Run: a Run is what a locked Session may carry out and leave a Receipt for, and many Sessions (every look, every `status`) make no Run at all.
+_Avoid_: Connection, context, transaction
+
 **Search history**:
-Finding a file by its current or any earlier path.
+Finding a file by its current or any earlier path. The only meaning of "history" here; what foldaway has saved is the Record.
 _Avoid_: Time travel, version history
 
 **Checkpoint**:

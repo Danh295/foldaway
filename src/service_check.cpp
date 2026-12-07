@@ -8,7 +8,6 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -23,18 +22,9 @@ constexpr int kWaitMilliseconds = 3000;
 // launchctl's exit status for "Could not find service".
 constexpr int kNoSuchService = 113;
 
-// The program to ask. Only in a build with test hooks, FOLDAWAY_TEST_LAUNCHCTL names a stand-in, so the service on the
-// machine running the tests never changes what they see. A Release build never reads it.
-std::string launchctl_program() {
-#ifdef FOLDAWAY_TEST_HOOKS
-  if (const char* program = std::getenv("FOLDAWAY_TEST_LAUNCHCTL"); program && *program) return program;
-#endif
-  return "/bin/launchctl";
-}
-
 }  // namespace
 
-ServiceState service_state() {
+ServiceState service_state(const std::string& launchctl) {
   posix_spawn_file_actions_t actions;
   if (posix_spawn_file_actions_init(&actions) != 0) return ServiceState::unknown;
   posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
@@ -47,7 +37,7 @@ ServiceState service_state() {
   }
   // Only the three opened above reach launchctl: no other open file of foldaway's (such as the database) does.
   posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
-  std::vector<std::string> storage{launchctl_program(), "print",
+  std::vector<std::string> storage{launchctl, "print",
                                    "gui/" + std::to_string(getuid()) + "/" + kServiceLabel};
   std::vector<char*> argv;
   for (std::string& s : storage) argv.push_back(s.data());

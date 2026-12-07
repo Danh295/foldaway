@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -14,12 +13,6 @@
 struct sqlite3;
 
 namespace foldaway {
-
-// Anything the database refused, with a message fit to print.
-class DatabaseError : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
-};
 
 // The only module that talks to SQLite. It owns the schema and its ordered migrations (the schema version is the
 // database's user-version), and writes the Journal's Runs and Moves. Every write is its own transaction with a
@@ -40,7 +33,7 @@ class Database {
   // The schema version this program writes.
   static int schema_version();
 
-  using Time = std::chrono::system_clock::time_point;
+  using Time = foldaway::Time;
 
   // Starts a Run and saves all its Moves as planned, in one transaction: the intent record. Returns the Run's id
   // and fills move_ids with each Move's id, in the same order as moves.
@@ -58,8 +51,8 @@ class Database {
   // An undo Run's Move is done: in one transaction it is marked done and the Move it reverses marked undone, so the
   // two never disagree. Throws if either is not in the state expected (planned, and done).
   void mark_reversed(std::int64_t reverse_move_id, std::int64_t original_move_id, Time at);
-  // A Run's kind ("sort", "undo" or "fix"), or nothing if there is no such Run.
-  std::optional<std::string> run_kind(std::int64_t run_id);
+  // A Run's kind, or nothing if there is no such Run.
+  std::optional<RunKind> run_kind(std::int64_t run_id);
   // The newest sort or fix Run, in any state, that still has a done Move no earlier undo left unsettled: what a
   // bare `undo` reverses.
   std::optional<std::int64_t> latest_undoable_run();
@@ -71,9 +64,6 @@ class Database {
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
-  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with
-  // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
-  std::vector<RunRecord> runs_newest_first();
 
   // Recovery (tickets 10 and 11). Every planned Move, of any kind of Run, oldest first; an undo Run's Move names the
   // Move it reverses, so settling it as done can go through mark_reversed.
@@ -92,13 +82,7 @@ class Database {
   // one whose outcome is unknown, so a Run leaves it alone until a person looks.
   std::vector<ReviewHold> paths_needing_review();
 
-  // Status (ticket 12). The last error a Run met (such as a Source folder it may not read, or a rules file it could
-  // not use), as lines of plain text exactly as they were (never escaped: `status` escapes them as it prints), with
-  // its time. A later error replaces it.
-  struct LastError {
-    std::vector<std::string> lines;
-    Time at;
-  };
+  // Status (ticket 12). The last error a Run met (LastError in journal.hpp); a later one replaces it.
   void record_last_error(const std::vector<std::string>& lines, Time at);
   // Forgets the last error, once a Run has read every Source folder. Writes nothing when there is none.
   void clear_last_error();
@@ -121,8 +105,8 @@ class Database {
   struct StatusRecord {
     struct LastRun {
       std::int64_t id = 0;
-      std::string kind;   // "sort", "undo" or "fix"
-      std::string state;  // "running", "finished" or "interrupted"
+      RunKind kind = RunKind::sort;
+      RunState state = RunState::running;
       Time started_at;
       std::int64_t moved = 0;           // done Moves, counting those an undo since put back
       std::int64_t undone = 0;          // of those, put back by an undo
@@ -137,9 +121,6 @@ class Database {
   StatusRecord status(const std::string& failure_words);
 
   // fix and Learned rules (ticket 14).
-  // The done Moves of sort and fix Runs whose file had this disk and inode, newest first: the candidates for "foldaway
-  // moved this file". The caller checks that the file is still at the Move's destination.
-  std::vector<MoveOfFile> done_moves_of_file(std::uint64_t disk, std::uint64_t inode);
   // Adds an enabled Learned rule made by a fix Run and returns its id. In the same transaction every other enabled
   // Learned rule for that extension is switched off (and listed in switched_off), so at most one is on per extension.
   std::int64_t add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
@@ -153,6 +134,15 @@ class Database {
   std::optional<LearnedRule> switch_learned_rule(std::int64_t id, bool on, std::vector<LearnedRule>& switched_off);
 
  private:
+  // Read only by the Record, which answers in glossary words from them.
+  friend class Record;
+  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with
+  // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
+  std::vector<RunRecord> runs_newest_first();
+  // The done Moves of sort and fix Runs whose file had this disk and inode, newest first: the candidates for "foldaway
+  // moved this file". The caller checks that the file is still at the Move's destination.
+  std::vector<MoveOfFile> done_moves_of_file(std::uint64_t disk, std::uint64_t inode);
+
   enum class IfMissing { create, fail };
   Database(const std::filesystem::path& path, IfMissing if_missing);
   void exec(const char* sql);

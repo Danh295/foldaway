@@ -3,9 +3,7 @@
 #include <CLI/CLI.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -13,16 +11,16 @@
 #include <optional>
 #include <ostream>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "clock.hpp"
 #include "config.hpp"
-#include "database.hpp"
+#include "rules.hpp"
+#include "journal.hpp"
 #include "filesystem.hpp"
-#include "lock.hpp"
 #include "mover.hpp"
 #include "notify.hpp"
 #include "paths.hpp"
@@ -30,479 +28,330 @@
 #include "printable.hpp"
 #include "prompt.hpp"
 #include "run_safety.hpp"
-#include "start_command.hpp"
-#include "receipt.hpp"
-#include "command_setup.hpp"
-#include "fault_filesystem.hpp"
-#include "undo_command.hpp"
-#include "review_command.hpp"
-#include "status_command.hpp"
-#include "fix_command.hpp"
-#include "learned_rules.hpp"
-#include "why_command.hpp"
+#include "tidying.hpp"
+#include "tidying_text.hpp"
+#include "questions_text.hpp"
+#include "session.hpp"
+#include "session_report.hpp"
+#include "hooks.hpp"
+#include "review_hint.hpp"
+#include "service_check.hpp"
+#include "looking.hpp"
+#include "looking_text.hpp"
+#include "record_edits.hpp"
+#include "record_edits_text.hpp"
+#include "tidying_fix.hpp"
+#include "tidying_fix_text.hpp"
 #include "version.hpp"
+#include "text.hpp"
 
 namespace foldaway {
 namespace {
 
-// "1 file", "2 files".
-std::string count(std::size_t n, const std::string& one, const std::string& many) {
-  return std::to_string(n) + " " + (n == 1 ? one : many);
+// Prints what the Rules module found worth saying: a default rules file made goes to stdout; the default Rules used in
+// memory and a Source folder left out go to stderr (a notice about the setup, not part of the result: stdout holds
+// only the Plan or the list).
+void print_rules_notices(const std::vector<RulesNotice>& notices, const std::filesystem::path& home,
+                         std::ostream& out, std::ostream& err) {
+  for (const RulesNotice& notice : notices) {
+    switch (notice.kind) {
+      case RulesNotice::Kind::created_default_file:
+        out << "Created a default rules file at " << printable(notice.path.string()) << "\n";
+        break;
+      case RulesNotice::Kind::using_default_rules:
+        err << "No rules file yet at " << printable(notice.path.string())
+            << "; using the default Rules. Run \"foldaway rules check\" to create it.\n";
+        break;
+      case RulesNotice::Kind::data_folder_left_out:
+        err << "Source folder " << display_path(notice.path, home)
+            << " is foldaway's own data folder, so it is never tidied.\n";
+        break;
+    }
+  }
 }
 
-enum class IfMissing { create_default, use_default_in_memory, refuse };
-
-// Loads the rules file. When there is none, `rules check` creates the default one (first use), while read-only
-// commands such as a dry run use the default Rules in memory and write nothing. Prints every problem and returns
-// nothing if the rules cannot be used; then, if given, problems receives the same lines as plain text (not escaped),
-// for a timer Run to save as the last error.
-// What a command that needs the rules file says when there is none.
-std::string no_rules_file_text(const std::filesystem::path& path) {
-  return "No rules file yet at " + path.string() +
-         ". Run \"foldaway rules check\" to create the default one, and \"foldaway run --dry-run\" to see what it "
-         "would move.";
-}
-
-std::optional<LoadResult> load_rules(const std::filesystem::path& home, IfMissing if_missing, std::ostream& out,
-                                     std::ostream& err, std::vector<std::string>* problems = nullptr) {
-  const auto problem = [&](const std::string& line) {
-    err << printable(line) << "\n";
-    if (problems) problems->push_back(line);
-  };
-  const std::filesystem::path path = rules_file_path(home);
-  LoadResult loaded;
-  std::error_code ec;
-  // Not following links: a rules file that is a broken link is a broken rules file, not a missing one.
-  const bool missing = std::filesystem::symlink_status(path, ec).type() == std::filesystem::file_type::not_found;
-  if (missing && if_missing == IfMissing::refuse) {
-    // Files are moved only by Rules the user has a file for, never by defaults they have not seen.
-    problem(no_rules_file_text(path));
-    return std::nullopt;
-  }
-  if (missing && if_missing == IfMissing::use_default_in_memory) {
-    // A notice about the setup, not part of the result, so on stderr: stdout holds only the Plan or the list.
-    err << "No rules file yet at " << printable(path.string())
-        << "; using the default Rules. Run \"foldaway rules check\" to create it.\n";
-    loaded = load_rules_text(default_rules_text(), "default rules", home);
-  } else {
-    if (if_missing == IfMissing::create_default) {
-      try {
-        if (ensure_default_rules_file(path)) {
-          out << "Created a default rules file at " << printable(path.string()) << "\n";
-        }
-      } catch (const std::system_error& e) {
-        problem(e.what());
-        return std::nullopt;
-      }
-    }
-    loaded = load_rules_file(path, home);
-  }
-  if (if_missing == IfMissing::create_default) {
-    // `rules check` also looks at the disk, which Config never does: a destination at or below foldaway's own data
-    // folder, by any spelling or link, is a mistake (a run would refuse every file for it).
-    RealFilesystem filesystem;
-    const std::filesystem::path data = data_folder(home);
-    for (const Rule& rule : loaded.file.rules) {
-      if (rule.destination.empty() || !at_or_below(filesystem, rule.destination, data)) continue;
-      loaded.problems.push_back({rule.destination_line, rule.name,
-                                 "the destination \"" + tilde_path(rule.destination, home) +
-                                     "\" is in foldaway's own data folder (" + tilde_path(data, home) +
-                                     "), where nothing may be moved"});
-    }
-    std::stable_sort(loaded.problems.begin(), loaded.problems.end(),
-                     [](const Problem& a, const Problem& b) { return a.line < b.line; });
-  }
-  if (!loaded.ok()) {
-    for (const Problem& p : loaded.problems) {
-      std::string line = path.string();
-      if (p.line > 0) line += ":" + std::to_string(p.line);
-      line += ": ";
-      if (!p.rule_name.empty()) line += "Rule \"" + p.rule_name + "\": ";
-      problem(line + p.message);
-    }
-    problem(count(loaded.problems.size(), "problem", "problems") + " found in " + path.string());
-    return std::nullopt;
-  }
-  return loaded;
+// Reads the Rules for purpose and prints its notices, then each problem, escaped. Returns nothing if the Rules cannot
+// be used.
+std::optional<Rules> read_rules(const std::filesystem::path& home, RulesPurpose purpose, std::ostream& out,
+                                std::ostream& err) {
+  Rules rules = Rules::read(home, purpose);
+  print_rules_notices(rules.notices(), home, out, err);
+  for (const std::string& line : rules.problems()) err << printable(line) << "\n";
+  if (!rules.usable()) return std::nullopt;
+  return rules;
 }
 
 // `rules check`: make sure a rules file exists, then report whether it is valid. Returns the exit status.
 int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
-  if (!loaded) return 1;
+  const std::optional<Rules> rules = read_rules(home, RulesPurpose::check, out, err);
+  if (!rules) return 1;
   out << "Rules file " << printable(rules_file_path(home).string()) << " is valid: "
-      << count(loaded->file.rules.size(), "Rule", "Rules") << "\n";
-  for (const auto& source : loaded->file.sources) out << "Source folder: " << printable(source.string()) << "\n";
+      << count(rules->file().rules.size(), "Rule", "Rules") << "\n";
+  for (const auto& source : rules->file().sources) out << "Source folder: " << printable(source.string()) << "\n";
   return 0;
 }
 
-// The readiness check's wait. Only in a build with test hooks (the CMake option FOLDAWAY_TEST_HOOKS),
-// FOLDAWAY_TEST_SETTLE_SECONDS (a whole number up to 60) replaces it so the test harness need not wait seconds on
-// every call; anything else in it is ignored. A Release build such as Homebrew's never reads it.
-std::chrono::seconds settle_wait() {
-#ifndef FOLDAWAY_TEST_HOOKS
-  return Planner::kSettleWait;
-#else
-  const char* text = std::getenv("FOLDAWAY_TEST_SETTLE_SECONDS");
-  if (!text) return Planner::kSettleWait;
-  const std::string_view value(text);
-  unsigned seconds = 0;
-  const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), seconds);
-  if (error != std::errc() || end != value.data() + value.size() || value.empty() || seconds > 60) {
-    return Planner::kSettleWait;
-  }
-  return std::chrono::seconds(seconds);
-#endif
-}
+// Whether the questions can be asked: standard input is a terminal, or a test hook says to take it as one.
+bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is_terminal(); }
 
-// Prints each Source folder that could not be read. Returns true if there were any.
-bool report_source_problems(const Plan& plan, const std::filesystem::path& home, std::ostream& err) {
-  for (const SourceProblem& p : plan.problems) err << source_problem_message(p, home) << "\n";
-  return !plan.problems.empty();
+// The exit status of each Looking command, worked out from its report: the rules for every Looking command, in one
+// place (with look below). A Source folder that could not be read makes it 1; `why` is 1 when it found nothing.
+int exit_status(const StatusReport&) { return 0; }
+int exit_status(const LogReport&) { return 0; }
+int exit_status(const LearnedRulesReport&) { return 0; }
+int exit_status(const DryRunReport& report) { return report.plan.problems.empty() ? 0 : 1; }
+int exit_status(const UnsortedReport& report) { return report.problems.empty() ? 0 : 1; }
+int exit_status(const WhyReport& report) { return report.found() ? 0 : 1; }
+// The Record edits, run through look too: 0 when the edit is made (or the review was already resolved), 1 when there
+// is nothing to edit.
+int exit_status(const ReviewResolveReport& report) {
+  return report.outcome == ReviewResolveReport::Outcome::resolved ||
+                 report.outcome == ReviewResolveReport::Outcome::already_resolved
+             ? 0
+             : 1;
 }
+int exit_status(const LearnedSwitchReport& report) { return report.switched ? 0 : 1; }
 
-// Prints one item the Plan or the Mover left alone, with its reason and any Rule.
-void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out) {
-  out << "  " << printable(d.source.filename().string()) << ": left alone, " << describe(reason);
-  if (!detail.empty()) out << " (" << printable(detail) << ")";
-  if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
-  out << "\n";
-}
-
-// Takes foldaway's own data folder (the database and the lock file) out of the Source folders, whatever name or link
-// the rules file reaches it by: moving the lock file would let a second Run start beside the first.
-void leave_out_own_data_folder(RulesFile& rules, const std::filesystem::path& home, const Filesystem& filesystem,
-                               std::ostream& err) {
-  const std::optional<FolderIdentity> own = filesystem.folder_identity(data_folder(home));
-  if (!own) return;
-  std::erase_if(rules.sources, [&](const std::filesystem::path& source) {
-    if (filesystem.folder_identity(source) != own) return false;
-    err << "Source folder " << display_path(source, home)
-        << " is foldaway's own data folder, so it is never tidied.\n";
-    return true;
-  });
-}
-
-// The Plan a Run would make now, for the commands that only look (the dry run and `why`): the same Rules (the
-// enabled Learned rules after the hand-written ones), the same holds for Moves that need review and for the Backlog,
-// and the same reserved data folder. Never makes a database, takes no Lock and runs no recovery. A database that cannot be read does not
-// stop it: the Plan is made without the holds and the Learned rules, with a warning naming who (as in "the dry run").
-Plan preview_plan(const std::filesystem::path& home, RulesFile& rules, const Filesystem& filesystem, const Clock& clock,
-                  const std::string& who, std::ostream& err) {
-  leave_out_own_data_folder(rules, home, filesystem, err);
-  Planner planner(filesystem, clock, settle_wait());
-  planner.reserve_folder(data_folder(home));
+// Looking (looking.hpp) and Record edits (record_edits.hpp): runs one command, renders its report and returns its
+// exit_status; or 1 when the Record cannot be read (status, log, rules learned and the Record edits need it), said on
+// err and with nothing on out.
+template <typename Look, typename Render>
+int look(Look look_up, Render render, std::ostream& err) {
   try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      hold_files_needing_review(*database, planner);
-      append_learned_rules(*database, rules);
-      if (const auto cutoff = database->backlog_cutoff()) planner.leave_backlog_before(*cutoff);
-    }
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "; " << who
-        << " cannot tell which files a Move needing review or the Backlog holds back, so it may show them moving, "
-           "and it leaves out any Learned rules.\n";
+    const auto report = look_up();
+    render(report);
+    return exit_status(report);
+  } catch (const RecordUnreadable& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
   }
-  return planner.plan(rules);
 }
 
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
-int dry_run(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
-  if (!loaded) return 1;
-  RealFilesystem filesystem;
+int dry_run(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
+  std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
+  if (!rules) return 1;
   SystemClock clock;
-  const Plan plan = preview_plan(home, loaded->file, filesystem, clock, "the dry run", err);
+  return look([&] { return looking::dry_run(home, *rules, clock, hooks); },
+              [&](const DryRunReport& report) {
+                print_rules_notices(report.left_out, home, out, err);
+                print_dry_run(report, home, out, err);
+              },
+              err);
+}
 
-  out << "Dry run: nothing is moved and nothing is recorded.\n";
-  std::size_t moving = 0;
-  // Every Source folder that was read gets its heading, an empty one too, so an empty folder is told apart from one
-  // that could not be read (which is reported after, and has no heading).
-  std::size_t next = 0;
-  for (const std::filesystem::path& folder : plan.folders_read) {
-    out << "Source folder " << display_path(folder, home) << "\n";
-    if (next == plan.decisions.size() || plan.decisions[next].source_folder != folder) out << "  (empty)\n";
-    for (; next < plan.decisions.size() && plan.decisions[next].source_folder == folder; ++next) {
-      const Decision& d = plan.decisions[next];
-      if (d.moves()) {
-        ++moving;
-        out << "  " << printable(d.source.filename().string()) << " -> " << display_path(d.destination, home)
-            << " (Rule \"" << printable(d.rule_name) << "\")\n";
-      } else {
-        print_left_alone(d, *d.skip, d.detail, out);
-      }
-    }
+// The exit status of a real `run`, from its report: today's rules, in one place. A Run that stopped before planning
+// exits 1, except a timer Run before setup or with the Lock held (0), and a timer Run whose unusable rules file was
+// saved as the last error (0; 1 only if it could not be saved). A Run that carried out its Plan exits 1 when the last
+// error could not be saved or the record could not be finished. A manual Run also exits 1 when Recovery flagged a
+// Move as needing review (as for one of its own Moves), a Source folder could not be read, or a Move ended in "move
+// failed" or needs review. A timer Run exits 0 for what is already in the record (the last error, failed and
+// needs-review Moves), so the timer's log is not filled with failures nobody reads.
+int run_exit_status(const RunReport& report) {
+  using Ended = RunReport::Ended;
+  switch (report.ended) {
+    case Ended::before_setup:
+    case Ended::lock_held:
+      return 0;
+    case Ended::rules_unusable:
+      return report.scheduled && !report.last_error_not_saved ? 0 : 1;
+    case Ended::session_failed:
+    case Ended::record_unreadable:
+    case Ended::intent_not_saved:
+    case Ended::question_failed:
+      return 1;
+    case Ended::carried_out:
+      break;
   }
-  out << count(moving, "file", "files") << " would move; "
-      << count(plan.decisions.size() - moving, "item", "items") << " left alone.\n";
-  return report_source_problems(plan, home, err) ? 1 : 0;
+  if (report.last_error_not_saved) return 1;
+  if (report.recovery.any_needs_review() && !report.scheduled) return 1;
+  if (!report.record_error.empty()) return 1;
+  if (report.scheduled) return 0;
+  const bool move_failed = std::any_of(report.items.begin(), report.items.end(), [](const RunItem& item) {
+    return item.skip == SkipReason::move_failed || item.result == RunItem::Result::needs_review;
+  });
+  return report.source_problems.empty() && !move_failed ? 0 : 1;
 }
 
-// After a Run that moved files and finished its record (which saved its Receipt), says how to see and undo it.
-void point_to_receipt(const RunOutcome& outcome, std::ostream& out) {
-  if (!outcome.run_id || outcome.moved_count() == 0 || !outcome.database_error.empty()) return;
-  out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *outcome.run_id
-      << "\" puts these files back.\n";
+// `run --backlog`, the CLI's part: the look (tidying.hpp), Recovery's outcome, the Backlog question asked at the
+// terminal (with no cutoff saved, nothing to ask), the answer, then the Run. All under the Lock: after Recovery and
+// before planning, so a Yes tidies the Backlog in this same Run.
+RunReport backlog_run(const std::filesystem::path& home, Filesystem& filesystem, const Clock& clock,
+                      const Hooks& hooks, std::ostream& out) {
+  std::variant<tidying::BacklogQuestion, RunReport> looked = tidying::look_backlog(home, filesystem, clock, hooks);
+  if (RunReport* ended = std::get_if<RunReport>(&looked)) {
+    // Recovery's outcome is shown here as on every other path (the caller's rendering leaves it out): it is empty
+    // unless the cutoff could not be read after Recovery ran.
+    print_recovery(ended->recovery, home, out);
+    return std::move(*ended);
+  }
+  tidying::BacklogQuestion& question = std::get<tidying::BacklogQuestion>(looked);
+  print_recovery(question.report().recovery, home, out);
+  const bool asked = question.cutoff().has_value();
+  bool tidy = false;
+  if (!asked) {
+    print_no_backlog(out);
+  } else {
+    print_backlog_intro_again(*question.cutoff(), out);
+    tidy = ask_yes_no(std::cin, out, kBacklogQuestion);
+  }
+  std::variant<tidying::OpenRun, RunReport> answered = std::move(question).answer(tidy);
+  if (RunReport* ended = std::get_if<RunReport>(&answered)) return std::move(*ended);
+  if (asked) print_backlog_answer_again(tidy, out);
+  return std::move(std::get<tidying::OpenRun>(answered)).finish();
 }
 
-// Whether nothing at all is at this path: not a file, folder or link (even a broken one), and no error looking.
-bool nothing_at(const std::filesystem::path& path) {
-  std::error_code error;
-  return std::filesystem::symlink_status(path, error).type() == std::filesystem::file_type::not_found;
+// `undo`'s exit status: 0 when everything asked for went back (or there was nothing to do), 1 when anything was left
+// where it is, the undo could not start or finish, or Run N cannot be undone. Once Recovery has run, a Move it flagged
+// as needing review makes it 1, as one of undo's own would.
+int undo_exit_status(const UndoReport& report) {
+  using Ended = UndoReport::Ended;
+  switch (report.ended) {
+    case Ended::session_failed:
+    case Ended::not_started:
+    case Ended::is_an_undo:
+      return 1;
+    case Ended::no_such_run:
+      if (report.asked) return 1;
+      break;
+    case Ended::nothing_left:
+      break;
+    case Ended::tried:
+      if (report.left() > 0 || !report.record_error.empty()) return 1;
+      break;
+  }
+  return report.recovery.any_needs_review() ? 1 : 0;
 }
 
-// `run`: carry out the Plan. Never asks a question, except that backlog (`--backlog`) asks the Backlog question
-// again first, which needs a terminal. Holds the Lock from before planning until the last Move is recorded, so two
-// file-changing commands never overlap. scheduled is `--scheduled`, given only by the timer (never with backlog).
-int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, std::ostream& out, std::ostream& err) {
-  if (backlog && !input_is_terminal()) {
+// `run`: carry out the Plan (tidying.hpp), render the report and show the banner. Never asks a question, except that
+// backlog (`--backlog`) asks the Backlog question again first, which needs a terminal. scheduled is `--scheduled`,
+// given only by the timer (never with backlog).
+int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, const Hooks& hooks, std::ostream& out,
+             std::ostream& err) {
+  if (backlog && !has_terminal(hooks)) {
     err << needs_terminal_message("foldaway run --backlog") << "\n";
     return 1;
   }
-  // A timer Run takes the Lock before reading the rules file, so if another command is at work it exits quietly
-  // whatever state the rules file is in meanwhile (the other command may be `start` rewriting it). A manual Run
-  // reads the rules first, so a missing rules file makes nothing on disk.
-  std::optional<LoadResult> loaded;
-  if (!scheduled) {
-    loaded = load_rules(home, IfMissing::refuse, out, err);
-    if (!loaded) return 1;
-  }
-  // A timer Run before setup ever ran (no rules file and no data folder) has no Rules to tidy by and no record to save
-  // that in, so it makes nothing at all and exits 0, printing why for the service's log; `status` works the reason
-  // out from the disk. Checked before the Lock, which lives in the data folder: with no data folder, no other command
-  // can be holding it. Anything else there (even a link or a path that cannot be looked at) counts as set up, so the
-  // run goes on and reports it. Once the data folder exists, a missing rules file is saved as the last error below.
-  if (scheduled && nothing_at(rules_file_path(home)) && nothing_at(data_folder(home))) {
-    err << printable(no_rules_file_text(rules_file_path(home))) << "\n";
-    return 0;
-  }
-
-  std::error_code error;
-  std::filesystem::create_directories(data_folder(home), error);
-  if (error) {
-    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
-    return 1;
-  }
-  // A timer Run that finds the Lock held says nothing: the timer tries again in 30 minutes.
-  int status = 0;
-  std::optional<Lock> lock = take_command_lock(home, scheduled, err, status);
-  if (!lock) return status;
-
-  const std::unique_ptr<Filesystem> disk = command_filesystem();
-  Filesystem& filesystem = *disk;
+  const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
   SystemClock clock;
-  std::unique_ptr<Database> database;
-  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
-  // A timer Run opens the database before reading the rules file, so a rules file it cannot use is saved as the last
-  // error and `status` can say why the timer did nothing (nobody reads the timer's own output). Once it is in the
-  // record the timer's run exits 0, as for every other problem already recorded; 1 only if it could not be saved.
-  if (scheduled) {
-    std::vector<std::string> problems;
-    loaded = load_rules(home, IfMissing::refuse, out, err, &problems);
-    if (!loaded) return update_last_error(*database, problems, clock.now(), err) ? 0 : 1;
-  }
-  leave_out_own_data_folder(loaded->file, home, filesystem, err);
-  // Any Run that stopped part way is settled before this one plans anything, so a file it left where it was is
-  // planned again below, and one it moved is not.
-  bool recovered_needs_review = false;
-  if (!recover_first(filesystem, *database, home, out, err, recovered_needs_review)) return 1;
-  // Asked under the Lock and before planning, so a Yes tidies the Backlog in this same Run.
   if (backlog) {
-    try {
-      ask_backlog_again(*database, std::cin, out);
-    } catch (const DatabaseError& e) {
-      err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-      return 1;
-    }
+    const RunReport report = backlog_run(home, *filesystem, clock, hooks, out);
+    print_run_after_question(report, home, out, err);
+    if (report.moved() > 0) notify_moved(report.moved(), report.record_error.empty(), hooks.notify_file);
+    return run_exit_status(report);
   }
-  Planner planner(filesystem, clock, settle_wait());
-  planner.reserve_folder(data_folder(home));
-  // A file at a path of a Move that needs review (one recovery just flagged too) is left alone until a person looks,
-  // and a file in the Backlog for good. The Learned rules come after the hand-written Rules, so they lose every tie.
-  try {
-    hold_files_needing_review(*database, planner);
-    append_learned_rules(*database, loaded->file);
-    if (const auto cutoff = database->backlog_cutoff()) planner.leave_backlog_before(*cutoff);
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-    update_last_error(*database, {std::string(e.what()) + "; nothing was moved."}, clock.now(), err);
-    return 1;
-  }
-  const Plan plan = planner.plan(loaded->file);
-  RunOutcome outcome;
-  try {
-    outcome = Mover(filesystem, clock, planner, *database).carry_out(plan, loaded->file);
-  } catch (const DatabaseError& e) {
-    // Only the intent record can fail this way, before any file is touched. A Source folder that could not be read
-    // is still reported, and saved as the last error if the database takes it.
-    err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-    std::vector<std::string> lines = source_problem_lines(plan, home);
-    lines.push_back(std::string(e.what()) + "; nothing was moved.");
-    update_last_error(*database, lines, clock.now(), err);
-    report_source_problems(plan, home, err);
-    return 1;
-  }
-  // The last error: what this Run could not read, and a record it could not finish. A Run that read every Source
-  // folder and recorded everything clears it, so `status` never shows an error that is over.
-  std::vector<std::string> error_lines = source_problem_lines(plan, home);
-  if (!outcome.database_error.empty()) {
-    error_lines.push_back("stopped because the record could not be saved: " + outcome.database_error);
-  }
-  const bool last_error_saved = update_last_error(*database, error_lines, clock.now(), err);
+  const RunReport report = tidying::run(home, scheduled, *filesystem, clock, hooks);
+  print_run(report, home, out, err);
+  // Last, and best effort: it never changes the outcome. The Run has let the Lock go, so waiting on the banner never
+  // turns another Run away.
+  if (report.moved() > 0) notify_moved(report.moved(), report.record_error.empty(), hooks.notify_file);
+  return run_exit_status(report);
+}
 
-  // Every item in Plan order, under its Source folder: what moved, and what was left alone and why (by the Plan, by
-  // the last check, or because the Run stopped first).
-  std::map<const Decision*, const MoveOutcome*> by_decision;
-  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
-  std::size_t moved = 0;
-  std::size_t review = 0;  // Moves whose outcome is unknown (an unexpected rename error): the file may have moved
-  const std::filesystem::path* heading = nullptr;
-  for (const Decision& d : plan.decisions) {
-    if (!heading || *heading != d.source_folder) {
-      heading = &d.source_folder;
-      out << "Source folder " << display_path(d.source_folder, home) << "\n";
-    }
-    const auto it = by_decision.find(&d);
-    const MoveOutcome* m = it == by_decision.end() ? nullptr : it->second;
-    if (m && m->moved()) {
-      ++moved;
-      out << "  " << printable(d.source.filename().string()) << " -> " << display_path(m->destination, home)
-          << " (Rule \"" << printable(d.rule_name) << "\")\n";
-    } else if (m && m->needs_review) {
-      ++review;
-      out << "  " << printable(d.source.filename().string()) << ": needs review, " << printable(m->detail)
-          << "; it may now be at " << display_path(m->destination, home) << " (Rule \"" << printable(d.rule_name)
-          << "\"); " << review_resolve_hint(m->move_id) << "\n";
-    } else if (m && m->skip) {
-      print_left_alone(d, *m->skip, m->detail, out);
-    } else if (d.skip) {
-      print_left_alone(d, *d.skip, d.detail, out);
-    } else {
-      out << "  " << printable(d.source.filename().string()) << ": left alone, not tried (the Run stopped first)";
-      if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
-      out << "\n";
-    }
+// fix's exit status: 0 only when the file moved, its record and any Learned rule were saved, and neither look's
+// Recovery flagged a Move as needing review.
+int fix_exit_status(const FixLook& look, const FixReport& report) {
+  if (report.ended != FixReport::Ended::tried) return 1;
+  if (!report.outcome.done || !report.outcome.database_error.empty()) return 1;
+  if (report.learning == FixReport::Learning::not_saved) return 1;
+  return look.recovery.any_needs_review() || report.recovery.any_needs_review() ? 1 : 0;
+}
+
+// `fix <file>`: the look, then (the Lock let go) where the file should go and whether to learn from it, then the do
+// call. The caller has checked that a terminal answers and read the Rules for fix.
+int run_fix(const std::filesystem::path& home, const Rules& rules, const std::string& file, const Hooks& hooks,
+            std::istream& in, std::ostream& out, std::ostream& err) {
+  const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
+  SystemClock clock;
+  const FixLook found = tidying::fix_look(home, rules, file, *filesystem, clock);
+  print_fix_look(found, home, out, err);
+  if (!found.may_ask()) return 1;
+
+  out << "Where should it go? Type a folder starting with / or ~/ (nothing cancels): ";
+  const std::string typed = read_answer(in, out);
+  if (typed.empty()) {
+    out << "Nothing was moved.\n";
+    return 1;
   }
-  const std::size_t left = plan.decisions.size() - moved - review;
-  out << (moved == 0 ? std::string("Nothing moved") : "Moved " + count(moved, "file", "files"));
-  if (review > 0) out << "; " << count(review, "file needs", "files need") << " review";
-  if (left > 0) out << "; " << count(left, "item", "items") << " left alone";
-  out << ".\n";
-  point_to_receipt(outcome, out);
-  report_source_problems(plan, home, err);
-  if (!outcome.database_error.empty()) {
-    err << "foldaway: stopped because the record could not be saved: " << printable(outcome.database_error)
-        << ". The files listed above as moved did move; the rest were not touched.\n";
+  const FixFolder folder = tidying::fix_folder(home, rules, found, typed, *filesystem, clock);
+  print_fix_folder(folder, typed, found, home, out, err);
+  if (folder.ended != FixFolder::Ended::usable) return 1;
+  const bool learn = folder.offer == FixFolder::Offer::ask &&
+                     ask_yes_no(in, out,
+                                "From now on, move ." + printable(found.extension) + " files to " +
+                                    display_path(folder.folder, home) + "?");
+
+  const FixReport report = tidying::fix(home, rules, found, folder.folder, learn, *filesystem, clock);
+  print_fix(report, found, folder.folder, home, out, err);
+  return fix_exit_status(found, report);
+}
+
+// The exit status of `start`, from its report: 1 when setup stopped before the question or the answer could not be
+// saved; otherwise 1 when a Source folder could not be read (as for a dry run), else 0.
+int start_exit_status(const StartReport& report) {
+  if (report.ended != StartReport::Ended::answered) return 1;
+  return report.plan->problems.empty() ? 0 : 1;
+}
+
+// `start`, what is shown before the question: the rules notices and problems, a session error, the data folder left
+// out, the dry-run summary and the Source folders not read; or how setup stopped before the question.
+void print_start_look(const StartReport& report, const std::filesystem::path& home, std::ostream& out,
+                      std::ostream& err) {
+  print_rules_notices(report.rules_notices, home, out, err);
+  for (const std::string& line : report.rules_problems) err << printable(line) << "\n";
+  if (report.session_error) err << session_error_line(*report.session_error, home) << "\n";
+  print_rules_notices(report.left_out, home, out, err);
+  if (report.plan) {
+    print_plan_summary(*report.plan, home, out);
+    print_source_problems(report.plan->problems, home, err);
   }
-  // Last, and best effort: it never changes the outcome. The Lock is let go first, since every Move is recorded and
-  // waiting on the banner must not turn another Run away.
-  lock.reset();
-  if (moved > 0) notify_moved(moved, outcome.database_error.empty());
-  if (!last_error_saved) return 1;
-  // A manual Run exits 1 when recovery flagged a Move as needing review, as for one of its own Moves.
-  if (recovered_needs_review && !scheduled) return 1;
-  return run_exit_status(plan, outcome, scheduled);
+  if (report.ended == StartReport::Ended::record_unreadable) {
+    err << "foldaway: " << printable(report.database_error) << "\n";
+  }
 }
 
 // `start`: first-time setup. Makes the default rules file if there is none (never replacing one), prints a dry-run
 // summary, asks the Backlog question and ends with how to start the timer. Moves no file. Needs a terminal, which it
-// checks before making anything. Holds the Lock from before the rules file is made until the answer is saved, so a
-// timer Run cannot move the Backlog while the question waits.
-int start(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  if (!input_is_terminal()) {
+// checks before making anything. The look holds the Lock from before the rules file is made until the answer is
+// saved, so a timer Run cannot move the Backlog while the question waits; the timer advice comes after.
+int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
+  if (!has_terminal(hooks)) {
     err << needs_terminal_message("foldaway start") << "\n";
     return 1;
   }
-  std::error_code error;
-  std::filesystem::create_directories(data_folder(home), error);
-  if (error) {
-    err << "Cannot make the folder " << display_path(data_folder(home), home) << ": " << error.message() << "\n";
-    return 1;
-  }
-  int status = 0;
-  std::optional<Lock> lock = take_command_lock(home, false, err, status);
-  if (!lock) return status;
-  std::optional<LoadResult> loaded = load_rules(home, IfMissing::create_default, out, err);
-  if (!loaded) return 1;
-  std::unique_ptr<Database> database;
-  if (!open_command_database(home, IfNoDatabase::create, database, err)) return 1;
-
-  // The summary shows every file the rules would move now, the Backlog included: the question is about them.
+  // Its Filesystem is the plain disk (the test-steered one reaches only `run`, `undo` and `fix`).
   RealFilesystem filesystem;
   SystemClock clock;
-  leave_out_own_data_folder(loaded->file, home, filesystem, err);
-  Planner planner(filesystem, clock, settle_wait());
-  planner.reserve_folder(data_folder(home));
-  // A Source folder that could not be read is reported (its files are not in the summary) and makes the exit status
-  // 1, as for a dry run; the question is still asked, about the folders that were read.
-  bool source_problems = false;
-  try {
-    hold_files_needing_review(*database, planner);
-    append_learned_rules(*database, loaded->file);  // the summary shows what a Run would do, Learned rules included
-    const Plan plan = planner.plan(loaded->file);
-    print_plan_summary(plan, home, out);
-    source_problems = report_source_problems(plan, home, err);
-    ask_backlog_at_start(*database, plan.planned_at, std::cin, out);
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
+  std::variant<tidying::StartQuestion, StartReport> looked = tidying::look_start(home, filesystem, clock, hooks);
+  if (const StartReport* ended = std::get_if<StartReport>(&looked)) {
+    print_start_look(*ended, home, out, err);
+    return start_exit_status(*ended);
   }
-  lock.reset();
+  tidying::StartQuestion& question = std::get<tidying::StartQuestion>(looked);
+  print_start_look(question.report(), home, out, err);
+  print_backlog_intro_at_start(out);
+  const bool tidy = ask_yes_no(std::cin, out, kBacklogQuestion);
+  const StartReport report = std::move(question).answer(tidy);
+  if (report.ended == StartReport::Ended::answer_not_saved) {
+    err << "foldaway: " << printable(report.database_error) << "\n";
+    return start_exit_status(report);
+  }
+  print_backlog_answer_at_start(tidy, out);
   print_timer_advice(out);
-  return source_problems ? 1 : 0;
+  return start_exit_status(report);
 }
 
-// `log [--full]`: every Receipt, newest first. Moves no file and makes no database when there is none yet; the one
-// write it can make is bringing an older database's schema up to date, as every command that opens it does.
-int log(const std::filesystem::path& home, bool full, std::ostream& out, std::ostream& err) {
-  std::vector<RunRecord> runs;
-  try {
-    if (std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      runs = database->runs_newest_first();
-    }
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  }
-  if (runs.empty()) {
-    out << "No Receipts yet: no Run has moved a file.\n";
-    return 0;
-  }
-  for (std::size_t i = 0; i < runs.size(); ++i) {
-    if (i > 0) out << "\n";
-    print_receipt(runs[i], home, full, out);
-  }
-  return 0;
-}
-
-// `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
-// so they are not listed. Reads only. The list is for people, not scripts: paths are shortened with "~" and escaped
-// (see printable), so a line is not a path a script can use as it is.
+// `unsorted`: list the Unsorted files, the plain files no Rule matches. Reads only.
 int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
-  std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
-  if (!loaded) return 1;
-  RealFilesystem filesystem;
+  std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
+  if (!rules) return 1;
   SystemClock clock;
-  // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
-  leave_out_own_data_folder(loaded->file, home, filesystem, err);
-  // A file a Learned rule matches is not unsorted. A database that cannot be read leaves them out, with a warning.
-  try {
-    if (const std::unique_ptr<Database> database = Database::open_existing(database_file_path(home))) {
-      append_learned_rules(*database, loaded->file);
-    }
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "; the list leaves out any Learned rules.\n";
-  }
-  const Plan plan = Planner(filesystem, clock).plan(loaded->file, PlanDepth::match_only);
-
-  std::size_t found = 0;
-  for (const Decision& d : plan.decisions) {
-    if (d.skip != SkipReason::no_matching_rule) continue;
-    ++found;
-    out << display_path(d.source, home) << "\n";
-  }
-  out << "No Rule matches " << count(found, "file", "files") << ".\n";
-  return report_source_problems(plan, home, err) ? 1 : 0;
+  return look([&] { return looking::unsorted(home, *rules, clock); },
+              [&](const UnsortedReport& report) {
+                print_rules_notices(report.left_out, home, out, err);
+                print_unsorted(report, home, out, err);
+              },
+              err);
 }
 
 }  // namespace
@@ -517,6 +366,7 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
 
   int status = 0;
   const std::filesystem::path home = home_folder();
+  const Hooks hooks = read_hooks();
   CLI::App* rules = app.add_subcommand("rules", "Work with the rules file");
   rules->require_subcommand(1);
   rules->add_subcommand("check", "Check the rules file for mistakes")->callback([&] {
@@ -533,7 +383,15 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
     change->callback([&, on] { learned_switch = LearnedSwitch{learned_id, on}; });
   }
   // Runs after an on or off below it, which only says which one to switch.
-  learned->callback([&] { status = rules_learned_command(home, learned_switch, out, err); });
+  learned->callback([&] {
+    if (learned_switch) {
+      status = look([&] { return record_edits::switch_learned_rule(home, *learned_switch); },
+                    [&](const LearnedSwitchReport& report) { print_learned_switch(report, home, out, err); }, err);
+      return;
+    }
+    status = look([&] { return looking::learned_rules(home); },
+                  [&](const LearnedRulesReport& report) { print_learned_rules(report, home, out); }, err);
+  });
 
   bool dry = false;
   CLI::App* run = app.add_subcommand("run", "Tidy the Source folders now");
@@ -547,12 +405,12 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
       ->excludes("--dry-run")
       ->excludes("--scheduled");
   run->callback([&] {
-    status = dry ? dry_run(home, out, err) : real_run(home, scheduled, backlog, out, err);
+    status = dry ? dry_run(home, hooks, out, err) : real_run(home, scheduled, backlog, hooks, out, err);
   });
 
   app.add_subcommand("start", "First-time setup: make the rules file, show what would move, and ask about the "
                               "Backlog")
-      ->callback([&] { status = start(home, out, err); });
+      ->callback([&] { status = start(home, hooks, out, err); });
 
   app.add_subcommand("unsorted", "List files no Rule matches")->callback([&] {
     status = unsorted(home, out, err);
@@ -561,32 +419,41 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   bool full = false;
   CLI::App* log_command = app.add_subcommand("log", "List Receipts of the Runs that moved files, newest first");
   log_command->add_flag("--full", full, "List every file each Run moved");
-  log_command->callback([&] { status = log(home, full, out, err); });
+  log_command->callback([&] {
+    status = look([&] { return looking::log(home); },
+                  [&](const LogReport& report) { print_log(report, home, full, out); }, err);
+  });
 
   std::optional<std::int64_t> undo_run;
   CLI::App* undo = app.add_subcommand("undo", "Put back the files of the last Run that moved files, or of Run N");
   // Any whole number is taken: one that names no Run (0, a negative) gets the same plain "There is no Run N".
   undo->add_option("--run", undo_run, "The number of the Run to undo, as \"foldaway log\" shows it");
-  undo->callback([&] { status = undo_command(home, undo_run, out, err); });
+  undo->callback([&] {
+    const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
+    SystemClock clock;
+    const UndoReport report = tidying::undo(home, undo_run, *filesystem, clock);
+    print_undo(report, home, out, err);
+    status = undo_exit_status(report);
+  });
 
   std::string fix_file;
   CLI::App* fix = app.add_subcommand("fix", "Move one file where it should have gone, and maybe learn from it");
   fix->add_option("file", fix_file, "The file: one foldaway moved, or one still in a Source folder")->required();
   fix->callback([&] {
     // The questions need a terminal; without one nothing is read, looked at or made.
-    if (!input_is_terminal()) {
+    if (!has_terminal(hooks)) {
       err << "\"foldaway fix\" asks where the file should go, so it needs a terminal. Run it in Terminal.\n";
       status = 1;
       return;
     }
-    std::optional<LoadResult> loaded = load_rules(home, IfMissing::refuse, out, err);
-    if (!loaded) {
+    std::optional<Rules> rules = read_rules(home, RulesPurpose::fix, out, err);
+    if (!rules) {
       status = 1;
       return;
     }
     RealFilesystem filesystem;
-    leave_out_own_data_folder(loaded->file, home, filesystem, err);
-    status = fix_command(home, loaded->file, fix_file, std::cin, out, err);
+    print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
+    status = run_fix(home, *rules, fix_file, hooks, std::cin, out, err);
   });
 
   std::string why_target;
@@ -594,20 +461,26 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   why->add_option("file", why_target, "A path, or just a file name, current or from before foldaway moved it")
       ->required();
   why->callback([&] {
-    std::optional<LoadResult> loaded = load_rules(home, IfMissing::use_default_in_memory, out, err);
-    if (!loaded) {
+    std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
+    if (!rules) {
       status = 1;
       return;
     }
-    RealFilesystem filesystem;
     SystemClock clock;
-    const Plan plan = preview_plan(home, loaded->file, filesystem, clock, "\"foldaway why\"", err);
-    status = why_command(home, plan, loaded->file, why_target, out, err);
+    status = look([&] { return looking::why(home, *rules, why_target, clock, hooks); },
+                  [&](const WhyReport& report) {
+                    print_rules_notices(report.left_out, home, out, err);
+                    print_why(report, home, why_target, out, err);
+                  },
+                  err);
   });
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "
                                "what needs review")
-      ->callback([&] { status = status_command(home, out, err); });
+      ->callback([&] {
+        status = look([&] { return looking::status(home, hooks.launchctl.value_or(kLaunchctlProgram)); },
+                      [&](const StatusReport& report) { print_status(report, home, out); }, err);
+      });
 
   CLI::App* review = app.add_subcommand("review", "Close a Move that needs review");
   review->require_subcommand(1);
@@ -615,7 +488,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App* resolve = review->add_subcommand(
       "resolve", "Mark a Move that needs review resolved, once you have looked; never touches a file");
   resolve->add_option("id", review_move, "The Move's number, as \"foldaway log\" shows it")->required();
-  resolve->callback([&] { status = review_resolve_command(home, review_move, out, err); });
+  resolve->callback([&] {
+    status = look([&] { return record_edits::review_resolve(home, review_move, SystemClock()); },
+                  [&](const ReviewResolveReport& report) { print_review_resolve(report, home, out, err); }, err);
+  });
 
   if (args.size() <= 1) {
     out << app.help();

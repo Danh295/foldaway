@@ -8,9 +8,10 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <cstdlib>
 #include <fstream>
 #include <vector>
+
+#include "text.hpp"
 
 extern char** environ;
 
@@ -65,20 +66,19 @@ void show_banner(const std::string& text) {
 }  // namespace
 
 std::string moved_notification_text(std::size_t moved, bool receipt_saved) {
-  const std::string moved_text = "Moved " + std::to_string(moved) + (moved == 1 ? " file" : " files");
+  const std::string moved_text = "Moved " + count(moved, "file", "files");
   if (!receipt_saved) return moved_text + ", but the record of the Run could not be fully saved.";
   return moved_text + ". Run \"foldaway log\" to see " + (moved == 1 ? "it." : "them.");
 }
 
-void notify_moved(std::size_t moved, bool receipt_saved) noexcept {
+void notify_moved(std::size_t moved, bool receipt_saved,
+                  const std::optional<std::filesystem::path>& words_file) noexcept {
   try {
     const std::string text = moved_notification_text(moved, receipt_saved);
-#ifdef FOLDAWAY_TEST_HOOKS
-    if (const char* file = std::getenv("FOLDAWAY_TEST_NOTIFY_FILE"); file && *file) {
-      std::ofstream(file, std::ios::app) << "foldaway: " << text << "\n";
+    if (words_file) {
+      std::ofstream(*words_file, std::ios::app) << "foldaway: " << text << "\n";
       return;
     }
-#endif
     show_banner(text);
   } catch (...) {
     // Best effort: a notification that cannot be shown changes nothing.

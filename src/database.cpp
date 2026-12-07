@@ -118,13 +118,26 @@ std::int64_t microseconds(Database::Time t) {
   return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count();
 }
 
-const char* kind_text(RunKind kind) {
-  switch (kind) {
-    case RunKind::sort: return "sort";
-    case RunKind::undo: return "undo";
-    case RunKind::fix: return "fix";
+std::string_view kind_text(RunKind kind) { return word(kind); }
+
+// A stored word read back as its value. The schema's CHECKs allow only these words, so anything else is a damaged
+// database.
+template <typename Value, std::size_t N>
+Value from_word(const std::string& text, const Value (&values)[N]) {
+  for (const Value v : values) {
+    if (word(v) == text) return v;
   }
-  throw DatabaseError("database write failed: unknown Run kind");
+  throw DatabaseError("database read failed: unknown word \"" + text + "\"");
+}
+RunKind run_kind_from(const std::string& text) {
+  return from_word(text, {RunKind::sort, RunKind::undo, RunKind::fix});
+}
+RunState run_state_from(const std::string& text) {
+  return from_word(text, {RunState::running, RunState::finished, RunState::interrupted});
+}
+MoveState move_state_from(const std::string& text) {
+  return from_word(text, {MoveState::planned, MoveState::done, MoveState::failed, MoveState::needs_review,
+                          MoveState::undone});
 }
 
 // One prepared statement, finalized when it goes out of scope.
@@ -400,11 +413,11 @@ void Database::mark_reversed(std::int64_t reverse_move_id, std::int64_t original
   transaction.commit();
 }
 
-std::optional<std::string> Database::run_kind(std::int64_t run_id) {
+std::optional<RunKind> Database::run_kind(std::int64_t run_id) {
   Statement row(db_, "SELECT kind FROM runs WHERE id = ?");
   row.bind(1, run_id);
   if (!row.next_row()) return std::nullopt;
-  return row.text(0);
+  return run_kind_from(row.text(0));
 }
 
 std::optional<std::int64_t> Database::latest_undoable_run() {
@@ -550,12 +563,14 @@ std::optional<ReviewMove> Database::move_for_review(std::int64_t move_id) {
   ReviewMove m;
   m.id = row.number(0);
   m.run_id = row.number(1);
-  m.state = row.text(2);
+  m.state = move_state_from(row.text(2));
   m.resolved = row.number(3) != 0;
   m.original = row.text(4);
   m.destination = row.text(5);
-  if (!row.text(6).empty()) m.reversed_run = row.number(6);
-  m.reversed_state = row.text(7);
+  if (!row.text(6).empty()) {
+    m.reversed_run = row.number(6);
+    m.reversed_state = move_state_from(row.text(7));
+  }
   return m;
 }
 
@@ -651,8 +666,8 @@ Database::StatusRecord Database::status(const std::string& failure_words) {
   if (run.next_row()) {
     StatusRecord::LastRun last;
     last.id = run.number(0);
-    last.kind = run.text(1);
-    last.state = run.text(2);
+    last.kind = run_kind_from(run.text(1));
+    last.state = run_state_from(run.text(2));
     last.started_at = Time(std::chrono::microseconds(run.number(3)));
     last.moved = run.number(4);
     last.undone = run.number(5);
@@ -661,7 +676,7 @@ Database::StatusRecord Database::status(const std::string& failure_words) {
                      "WHERE run_id = ? AND state = 'failed' ORDER BY id");
     failed.bind(1, last.id);
     while (failed.next_row()) {
-      last.failed.push_back({failed.number(0), failed.text(1), failed.text(2), failed.text(3), "failed",
+      last.failed.push_back({failed.number(0), failed.text(1), failed.text(2), failed.text(3), MoveState::failed,
                              failed.text(4), std::nullopt, false});
     }
     status.last_run = std::move(last);
@@ -671,7 +686,7 @@ Database::StatusRecord Database::status(const std::string& failure_words) {
                    "WHERE state = 'needs_review' AND resolved_at IS NULL ORDER BY id");
   while (review.next_row()) {
     status.needs_review.push_back({review.number(0), review.text(1), review.text(2), review.text(3),
-                                   "needs_review", review.text(4), std::nullopt, false});
+                                   MoveState::needs_review, review.text(4), std::nullopt, false});
   }
   Statement error(db_, "SELECT message, at FROM last_error WHERE id = 1");
   if (error.next_row()) {
@@ -710,10 +725,10 @@ std::vector<RunRecord> Database::runs_newest_first() {
   while (run_rows.next_row()) {
     RunRecord run;
     run.id = run_rows.number(0);
-    run.kind = run_rows.text(1);
-    run.state = run_rows.text(2);
+    run.kind = run_kind_from(run_rows.text(1));
+    run.state = run_state_from(run_rows.text(2));
     run.started_at = Time(std::chrono::microseconds(run_rows.number(3)));
-    if (run.kind == "undo" && !run_rows.text(4).empty()) run.undid = run_rows.number(4);
+    if (run.kind == RunKind::undo && !run_rows.text(4).empty()) run.undid = run_rows.number(4);
     runs.push_back(std::move(run));
   }
   Statement move_rows(db_,
@@ -726,7 +741,8 @@ std::vector<RunRecord> Database::runs_newest_first() {
     move_rows.reset();
     move_rows.bind(1, run.id);
     while (move_rows.next_row()) {
-      MoveRecord m{move_rows.number(6), move_rows.text(0), move_rows.text(1), move_rows.text(2), move_rows.text(3),
+      MoveRecord m{move_rows.number(6), move_rows.text(0), move_rows.text(1), move_rows.text(2),
+                   move_state_from(move_rows.text(3)),
                    move_rows.text(4), std::nullopt, move_rows.number(7) != 0};
       if (!move_rows.text(5).empty()) m.put_back_by = move_rows.number(5);
       run.moves.push_back(std::move(m));

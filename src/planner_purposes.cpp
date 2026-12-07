@@ -1,0 +1,83 @@
+// The Planner asked for a Plan by purpose: today's deliberate differences between a Run, a preview, `start`'s setup
+// summary and `unsorted`, in one place, so no command configures the Planner step by step.
+#include <optional>
+#include <string>
+
+#include "journal.hpp"
+#include "record.hpp"
+#include "hooks.hpp"
+#include "paths.hpp"
+#include "planner.hpp"
+#include "review_hint.hpp"
+#include "rules.hpp"
+#include "session.hpp"
+
+namespace foldaway {
+namespace {
+
+// The readiness check's wait: Planner::kSettleWait, unless a test hook shortens it.
+std::chrono::seconds settle_wait(const Hooks& hooks) { return hooks.settle_wait.value_or(Planner::kSettleWait); }
+
+// Every path of a needs-review Move not yet resolved, so a file there is left alone as "needs review" until a person
+// resolves it. Throws DatabaseError.
+void hold_files_needing_review(const Record& record, Planner& planner) {
+  for (const ReviewHold& hold : record.holds()) {
+    planner.hold_for_review(hold.path, review_resolve_hint(hold.move_id));
+  }
+}
+
+// What a Run and a preview take from the Record, in this order, each applied as soon as it is read (so a read that
+// fails part way leaves what came before it in place): the holds, the Learned rules, and (when wanted) the Backlog
+// cutoff. Throws DatabaseError.
+void take_from_record(const Record& record, Planner& planner, Rules& rules, bool hold_backlog) {
+  hold_files_needing_review(record, planner);
+  rules.add_learned_rules(record);  // after the rules file's own, so they lose every tie
+  if (!hold_backlog) return;
+  if (const auto cutoff = record.backlog_cutoff()) planner.leave_backlog_before(*cutoff);
+}
+
+}  // namespace
+
+RunPlan Planner::for_run(const LockedSession& session, Rules& rules, const Hooks& hooks) {
+  Planner planner(session.filesystem(), session.clock(), settle_wait(hooks));
+  planner.reserve_folder(data_folder(session.home()));
+  take_from_record(session.record(), planner, rules, true);
+  Plan plan = planner.plan(rules.file());
+  return RunPlan{std::move(planner), std::move(plan)};
+}
+
+PreviewPlan Planner::preview(const std::filesystem::path& home, Rules& rules, const Filesystem& filesystem,
+                             const Clock& clock, const Hooks& hooks, const std::string& who) {
+  Planner planner(filesystem, clock, settle_wait(hooks));
+  planner.reserve_folder(data_folder(home));
+  PreviewPlan preview;
+  const auto cannot_read = [&](const std::exception& e) {
+    preview.warning = std::string(e.what()) + "; " + who +
+                      " cannot tell which files a Move needing review or the Backlog holds back, so it may show "
+                      "them moving, and it leaves out any Learned rules.";
+  };
+  try {
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      take_from_record(session->record().reads(), planner, rules, true);
+    }
+  } catch (const SessionError& e) {
+    cannot_read(e);
+  } catch (const DatabaseError& e) {
+    cannot_read(e);
+  }
+  preview.plan = planner.plan(rules.file());
+  return preview;
+}
+
+Plan Planner::setup_summary(const LockedSession& session, Rules& rules, const Hooks& hooks) {
+  Planner planner(session.filesystem(), session.clock(), settle_wait(hooks));
+  planner.reserve_folder(data_folder(session.home()));
+  take_from_record(session.record(), planner, rules, false);
+  return planner.plan(rules.file());
+}
+
+Plan Planner::match_only(const RulesFile& rules, const Filesystem& filesystem, const Clock& clock) {
+  return Planner(filesystem, clock).plan(rules, PlanDepth::match_only);
+}
+
+}  // namespace foldaway

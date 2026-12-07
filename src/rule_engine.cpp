@@ -1,4 +1,5 @@
 #include "rule_engine.hpp"
+#include "text.hpp"
 
 #include <fnmatch.h>
 
@@ -7,15 +8,6 @@
 #include <string>
 
 namespace foldaway {
-namespace {
-
-std::string lowercase(std::string text) {
-  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
-  return text;
-}
-
-}  // namespace
-
 // A dot at the very start of the name begins a hidden file's name (".bashrc"), so it is not an extension.
 std::string extension_of(const std::string& name) {
   const auto dot = name.rfind('.');

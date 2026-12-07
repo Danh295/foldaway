@@ -11,7 +11,7 @@ option(FOLDAWAY_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanit
 # write the notification to the file FOLDAWAY_TEST_NOTIFY_FILE instead of showing a banner, and swap in the
 # fault-injecting Filesystem (src/fault_filesystem.hpp) that stops the program at a chosen rename for the crash-point
 # tests. They are on for development and test builds and off by default for an optimised build such as Homebrew's
-# Release, so the shipped program never reads them. The tests need them.
+# Release, so the shipped program never reads them. The tests need them. All are read in one place, src/hooks.cpp.
 string(TOLOWER "${CMAKE_BUILD_TYPE}" foldaway_build_type)
 set(foldaway_optimised_build OFF)
 if(foldaway_build_type MATCHES "^(release|relwithdebinfo|minsizerel)$")
@@ -42,14 +42,17 @@ target_compile_options(foldaway_warnings INTERFACE -Wall -Wextra -Wpedantic -Wer
 add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/rule_engine.cpp src/filesystem.cpp src/planner.cpp src/idle.cpp
                           src/database.cpp src/lock.cpp src/mover.cpp
                           src/printable.cpp src/run_safety.cpp
-                          src/receipt.cpp
+                          src/receipt_text.cpp
                           src/notify.cpp
-                          src/mover_undo.cpp src/undo_command.cpp src/review_command.cpp src/command_setup.cpp
-                          src/mover_recovery.cpp src/fault_filesystem.cpp
-                          src/local_time.cpp src/service_check.cpp src/status_command.cpp
-                          src/mover_fix.cpp src/fix_command.cpp src/learned_rules.cpp
-                          src/prompt.cpp src/start_command.cpp
-                          src/why_command.cpp)
+                          src/mover_undo.cpp src/review_hint.cpp src/planner_purposes.cpp
+                          src/mover_recovery.cpp
+                          src/local_time.cpp src/service_check.cpp
+                          src/mover_fix.cpp src/learned_rules_text.cpp src/rules.cpp
+                          src/prompt.cpp src/questions_text.cpp
+                          src/text.cpp src/hooks.cpp src/session.cpp src/session_report.cpp
+                          src/record.cpp src/looking.cpp src/looking_text.cpp
+                          src/record_edits.cpp src/record_edits_text.cpp src/tidying.cpp src/tidying_text.cpp
+                          src/tidying_questions.cpp src/tidying_fix.cpp src/tidying_fix_text.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # SQLite is reached only from src/database.cpp (the Database module).
@@ -64,6 +67,9 @@ target_link_libraries(foldaway_core PUBLIC "-framework CoreServices")
 if(FOLDAWAY_TEST_HOOKS)
   target_compile_definitions(foldaway_core PRIVATE
                              $<$<NOT:$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:FOLDAWAY_TEST_HOOKS>)
+  # The fault-injecting Filesystem is made only by src/hooks.cpp with the hooks on, so it is built only then.
+  target_sources(foldaway_core PRIVATE
+                 $<$<NOT:$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:${PROJECT_SOURCE_DIR}/src/fault_filesystem.cpp>)
 endif()
 
 add_executable(foldaway src/main.cpp)

@@ -6,8 +6,8 @@ namespace foldaway {
 
 // Questions to the person at the terminal. Only `start`, `run --backlog` and `fix` ask; `run` itself never does.
 
-// Whether the questions can be asked: standard input is a terminal. Only in a build with test hooks,
-// FOLDAWAY_TEST_ASSUME_TERMINAL=1 says yes for a pipe, so the tests can give answers; a shipped build never reads it.
+// Whether the questions can be asked: standard input is a terminal. A test hook may say yes for a pipe instead
+// (Hooks::assume_terminal in hooks.hpp); the caller asks both.
 bool input_is_terminal();
 
 // The message for a command that needs to ask but has no terminal, naming it, such as "foldaway start".

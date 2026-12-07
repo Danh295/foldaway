@@ -1,22 +1,16 @@
 #include "prompt.hpp"
+#include "text.hpp"
 
 #include <unistd.h>
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <istream>
 #include <ostream>
-#include <string_view>
 
 namespace foldaway {
 
 bool input_is_terminal() {
-#ifdef FOLDAWAY_TEST_HOOKS
-  if (const char* value = std::getenv("FOLDAWAY_TEST_ASSUME_TERMINAL"); value && std::string_view(value) == "1") {
-    return true;
-  }
-#endif
   return ::isatty(STDIN_FILENO) == 1;
 }
 
@@ -39,8 +33,7 @@ std::string read_answer(std::istream& in, std::ostream& out) {
 
 bool ask_yes_no(std::istream& in, std::ostream& out, const std::string& question) {
   out << question << " [y/N] ";
-  std::string line = read_answer(in, out);
-  std::transform(line.begin(), line.end(), line.begin(), [](unsigned char c) { return std::tolower(c); });
+  const std::string line = lowercase(read_answer(in, out));
   return line == "y" || line == "yes";
 }
 
