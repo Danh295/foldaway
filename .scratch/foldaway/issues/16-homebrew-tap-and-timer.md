@@ -48,5 +48,6 @@ Not done, so these criteria stay open:
 - The wizard's own timer file (`foldaway-timer-check.txt`, stage 7) was never sorted. The stage did not finish, and the check Rule was taken out again, so the file is still in Downloads.
 - No Downloads prompt or System Settings entry was recorded.
 - No `tccutil reset`, so no denied-permission `status` under the real service. "A first terminal run restores the grant" was answered yes, but nothing had been reset, so this proves nothing.
-- Upgrade: the wizard ran `brew upgrade`, but there is only 0.1.0 ("already installed"), so nothing was upgraded. This needs a 0.1.1 release.
 - `brew services stop` and `brew uninstall`: not run. The service is still installed and running on the development Mac.
+
+Upgrade check (2026-12-07, development Mac, run by Claude at the user's request): `brew upgrade danh295/foldaway/foldaway` went from 0.1.0 to 0.1.1 (the v0.1.1 release). With no `brew services restart`, `launchctl kickstart -k gui/$UID/sh.brew.foldaway` ran the job at once. launchd's program is `/opt/homebrew/opt/foldaway/bin/foldaway`, so it now runs the 0.1.1 binary from a new Cellar folder. The Run exited 0, the log (written 00:36) lists the 15 items in Downloads ("Nothing moved; 15 items left alone"), and `status` says last error none. No prompt appeared. On this Mac the upgrade kept Downloads access, so the README needs no after-upgrade note. The same caveat applies as above: the terminal here already had Downloads access, so a clean Mac could still behave differently.
