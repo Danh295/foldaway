@@ -39,7 +39,7 @@ The recording was made in a throwaway home folder, with `idle_hours = 0` so file
 
 ## Install
 
-With Homebrew (v0.1.0 is the current release):
+With Homebrew (v0.1.1 is the current release):
 
 ```
 brew install danh295/foldaway/foldaway
