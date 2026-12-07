@@ -35,7 +35,6 @@
 #include "session.hpp"
 #include "session_report.hpp"
 #include "hooks.hpp"
-#include "undo_command.hpp"
 #include "review_hint.hpp"
 #include "service_check.hpp"
 #include "looking.hpp"
@@ -178,6 +177,28 @@ int run_exit_status(const RunReport& report) {
     return item.skip == SkipReason::move_failed || item.result == RunItem::Result::needs_review;
   });
   return report.source_problems.empty() && !move_failed ? 0 : 1;
+}
+
+// `undo`'s exit status: 0 when everything asked for went back (or there was nothing to do), 1 when anything was left
+// where it is, the undo could not start or finish, or Run N cannot be undone. Once Recovery has run, a Move it flagged
+// as needing review makes it 1, as one of undo's own would.
+int undo_exit_status(const UndoReport& report) {
+  using Ended = UndoReport::Ended;
+  switch (report.ended) {
+    case Ended::session_failed:
+    case Ended::not_started:
+    case Ended::is_an_undo:
+      return 1;
+    case Ended::no_such_run:
+      if (report.asked) return 1;
+      break;
+    case Ended::nothing_left:
+      break;
+    case Ended::tried:
+      if (report.left() > 0 || !report.record_error.empty()) return 1;
+      break;
+  }
+  return report.recovery.any_needs_review() ? 1 : 0;
 }
 
 // `run`: carry out the Plan (tidying.hpp), render the report and show the banner. Never asks a question, except that
@@ -360,7 +381,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   undo->add_option("--run", undo_run, "The number of the Run to undo, as \"foldaway log\" shows it");
   undo->callback([&] {
     const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
-    status = undo_command(home, undo_run, *filesystem, out, err);
+    SystemClock clock;
+    const UndoReport report = tidying::undo(home, undo_run, *filesystem, clock);
+    print_undo(report, home, out, err);
+    status = undo_exit_status(report);
   });
 
   std::string fix_file;

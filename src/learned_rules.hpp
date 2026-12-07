@@ -22,9 +22,4 @@ std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem
 // One line for each Learned rule switched off because another for its extension was switched on or added.
 void print_switched_off(const std::vector<LearnedRule>& off, const std::filesystem::path& home, std::ostream& out);
 
-// After an undo of Run run_id: one line for each enabled Learned rule that Run added, saying it stays and how to turn
-// it off (story 43). Prints nothing for other Runs.
-void print_learned_rules_kept(const Record& record, std::int64_t run_id, const std::filesystem::path& home,
-                              std::ostream& out, std::ostream& err);
-
 }  // namespace foldaway

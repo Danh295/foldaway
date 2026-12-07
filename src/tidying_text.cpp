@@ -3,6 +3,7 @@
 #include <ostream>
 #include <string>
 
+#include "learned_rules.hpp"
 #include "looking_text.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
@@ -101,6 +102,100 @@ void print_run(const RunReport& report, const std::filesystem::path& home, bool 
   if (!report.record_error.empty()) {
     err << "foldaway: stopped because the record could not be saved: " << printable(report.record_error)
         << ". The files listed above as moved did move; the rest were not touched.\n";
+  }
+}
+
+namespace {
+
+// What became of each file the undo meant to put back, then the summary line. Names and the system's words go through
+// printable; paths through display_path, which escapes them itself.
+void print_undo_moves(const UndoReport& report, const std::filesystem::path& home, std::ostream& out) {
+  for (const UndoMoveOutcome& m : report.moves) {
+    const std::string name = printable(m.from.filename().string());
+    if (m.done) {
+      out << "  " << display_path(m.from, home) << " -> " << display_path(m.to, home) << "\n";
+      continue;
+    }
+    if (m.needs_review) {
+      out << "  " << name << ": needs review, " << printable(m.detail) << "; it may now be at "
+          << display_path(m.to, home) << " or still at " << display_path(m.from, home) << "; "
+          << review_resolve_hint(m.move_id) << "\n";
+      continue;
+    }
+    out << "  " << name << ": left where it is, " << describe(*m.skip);
+    if (m.skip == UndoSkip::original_taken) {
+      out << " (" << display_path(m.to, home) << ")";
+    } else if (m.skip == UndoSkip::original_folder_gone) {
+      out << " (" << display_path(m.to.parent_path(), home) << ")";
+    } else if (!m.detail.empty()) {
+      out << " (" << printable(m.detail) << ")";
+    }
+    out << "\n";
+  }
+  for (const UnsettledMove& m : report.unsettled) {
+    out << "  " << printable(m.original.filename().string()) << ": left alone, ";
+    switch (m.why) {
+      case UnsettledMove::Why::never_finished: out << "its move was never recorded as finished"; break;
+      case UnsettledMove::Why::needs_review:
+        out << "its move needs review (" << review_resolve_hint(m.id) << ")";
+        break;
+      case UnsettledMove::Why::undo_unsettled: out << "an earlier undo of it stopped or needs review"; break;
+    }
+    out << "; it may be at " << display_path(m.original, home) << " or " << display_path(m.destination, home)
+        << "\n";
+  }
+  const std::size_t left = report.left();
+  if (report.moves.empty()) {
+    out << "Nothing could be put back from Run " << report.undoing << ": "
+        << (left == 1 ? "its one remaining file has" : "its remaining files have") << " an unknown outcome.\n";
+    return;
+  }
+  out << "Put back " << count(report.moved_back(), "file", "files") << " from Run " << report.undoing;
+  if (left > 0) out << "; " << count(left, "left where it is", "left where they are");
+  out << ".\n";
+}
+
+}  // namespace
+
+void print_undo(const UndoReport& report, const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  using Ended = UndoReport::Ended;
+  if (report.ended == Ended::session_failed) {
+    err << session_error_line(*report.session_error, home) << "\n";
+    return;
+  }
+  print_recovery(report.recovery, home, out);
+  switch (report.ended) {
+    case Ended::session_failed: return;
+    case Ended::not_started:
+      err << "foldaway: " << printable(report.database_error) << "; nothing was moved.\n";
+      return;
+    case Ended::no_such_run:
+      if (report.asked) {
+        err << "There is no Run " << *report.asked << ". \"foldaway log\" lists the Runs that moved files.\n";
+      } else {
+        out << "Nothing to undo: no Run has files left to put back.\n";
+      }
+      return;
+    case Ended::is_an_undo:
+      err << "Run " << *report.asked << " is an undo; undoing an undo is not supported.\n";
+      return;
+    case Ended::nothing_left:
+      out << "Nothing left to undo in Run " << report.undoing << ": its files are already put back.\n";
+      return;
+    case Ended::tried: break;
+  }
+  print_undo_moves(report, home, out);
+  if (report.run_id && report.record_error.empty()) {
+    out << "Recorded as Run " << *report.run_id << ": \"foldaway log\" shows it.\n";
+  }
+  for (const LearnedRule& rule : report.learned_rules_kept) {
+    out << describe_learned_rule(rule, home) << " stays: undo never changes rules. "
+        << "\"foldaway rules learned off " << rule.id << "\" turns it off.\n";
+  }
+  if (report.learned_rules_unreadable) err << "foldaway: " << printable(*report.learned_rules_unreadable) << "\n";
+  if (!report.record_error.empty()) {
+    err << "foldaway: stopped because the record could not be saved: " << printable(report.record_error)
+        << ". The files listed above as put back did move; the rest were not touched.\n";
   }
 }
 
