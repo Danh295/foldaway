@@ -40,7 +40,6 @@
 #include "looking_text.hpp"
 #include "fix_command.hpp"
 #include "learned_rules.hpp"
-#include "why_command.hpp"
 #include "version.hpp"
 #include "text.hpp"
 
@@ -106,6 +105,7 @@ int exit_status(const LogReport&) { return 0; }
 int exit_status(const LearnedRulesReport&) { return 0; }
 int exit_status(const DryRunReport& report) { return report.plan.problems.empty() ? 0 : 1; }
 int exit_status(const UnsortedReport& report) { return report.problems.empty() ? 0 : 1; }
+int exit_status(const WhyReport& report) { return report.found() ? 0 : 1; }
 
 // Looking (looking.hpp): runs one Looking command, renders its report and returns its exit_status; or 1 when the
 // Record cannot be read (only status, log and rules learned need it), said on err and with nothing on out.
@@ -491,12 +491,13 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
       status = 1;
       return;
     }
-    RealFilesystem filesystem;
     SystemClock clock;
-    print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-    const PreviewPlan preview = Planner::preview(home, *rules, filesystem, clock, hooks, "\"foldaway why\"");
-    if (preview.warning) err << "foldaway: " << printable(*preview.warning) << "\n";
-    status = why_command(home, preview.plan, rules->file(), why_target, out, err);
+    status = look([&] { return looking::why(home, *rules, why_target, clock, hooks); },
+                  [&](const WhyReport& report) {
+                    print_rules_notices(report.left_out, home, out, err);
+                    print_why(report, home, why_target, out, err);
+                  },
+                  err);
   });
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "

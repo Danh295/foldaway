@@ -156,4 +156,92 @@ TEST(LookingUnsorted, WithNoRecordNothingIsMade) {
   EXPECT_FALSE(fs::exists(world.home.data_folder()));
 }
 
+// A finished sort Run that moved ~/Downloads/name to ~/Documents/name (the file itself is not made).
+void add_sort_move(World& world, const std::string& name) {
+  fs::create_directories(world.home.data_folder());
+  foldaway::Database database(world.home.database_path());
+  const auto now = std::chrono::system_clock::now();
+  std::vector<foldaway::PlannedMove> moves(1);
+  moves[0].original = world.home.downloads() / name;
+  moves[0].destination = world.home.root() / "Documents" / name;
+  moves[0].rule_name = "PDFs";
+  std::vector<std::int64_t> ids;
+  const std::int64_t run = database.start_run(foldaway::RunKind::sort, now, moves, ids);
+  database.mark_done(ids[0], now);
+  database.finish_run(run, now, {});
+}
+
+TEST(LookingWhy, TheReportHoldsOnlyTheMatchingItemsAndStories) {
+  World world;
+  touch(world.home.downloads() / "a.pdf");
+  touch(world.home.downloads() / "other.pdf");
+  add_sort_move(world, "a.pdf");
+  add_sort_move(world, "moved.pdf");
+  Rules rules = read_rules(world);
+
+  const foldaway::WhyReport report = foldaway::looking::why(world.home.root(), rules, "A.PDF", world.clock, Hooks{});
+
+  ASSERT_EQ(report.items.size(), 1u);
+  EXPECT_EQ(report.items[0].decision.source, world.home.downloads() / "a.pdf");
+  EXPECT_TRUE(report.items[0].decision.moves());
+  EXPECT_FALSE(report.items[0].stuck_learned_rule);
+  ASSERT_EQ(report.stories.size(), 1u);
+  EXPECT_EQ(report.stories[0].front().move.original, world.home.downloads() / "a.pdf");
+  EXPECT_TRUE(report.found());
+  EXPECT_FALSE(report.history_unreadable);
+  ASSERT_EQ(report.problems.size(), 1u);
+}
+
+TEST(LookingWhy, APathFindsAFileFoldawayMovedAway) {
+  World world;
+  add_sort_move(world, "moved.pdf");
+  Rules rules = read_rules(world);
+
+  const foldaway::WhyReport report =
+      foldaway::looking::why(world.home.root(), rules, "~/Documents/moved.pdf", world.clock, Hooks{});
+
+  EXPECT_TRUE(report.items.empty());
+  ASSERT_EQ(report.stories.size(), 1u);
+  EXPECT_TRUE(report.found());
+}
+
+TEST(LookingWhy, NothingFoundWithNoRecord) {
+  World world;
+  Rules rules = read_rules(world);
+
+  const foldaway::WhyReport report = foldaway::looking::why(world.home.root(), rules, "x.pdf", world.clock, Hooks{});
+
+  EXPECT_FALSE(report.found());
+  EXPECT_FALSE(report.history_unreadable);
+  EXPECT_FALSE(fs::exists(world.home.data_folder()));
+}
+
+TEST(LookingWhy, ARecordThatCannotBeReadIsAFactNotAnError) {
+  World world;
+  make_unreadable(world);
+  Rules rules = read_rules(world);
+
+  const foldaway::WhyReport report = foldaway::looking::why(world.home.root(), rules, "x.pdf", world.clock, Hooks{});
+
+  EXPECT_FALSE(report.found());
+  EXPECT_TRUE(report.history_unreadable);
+  EXPECT_TRUE(report.warning);
+}
+
+TEST(LookingWhy, ALearnedRuleThatCannotUseItsFolderIsNamed) {
+  World world;
+  touch(world.home.downloads() / "b.zip");
+  add_learned_rule(world, "zip");
+  touch(world.home.root() / "Documents");  // a file where the Learned rule's folder should be
+  Rules rules = read_rules(world);
+
+  const foldaway::WhyReport report = foldaway::looking::why(world.home.root(), rules, "b.zip", world.clock, Hooks{});
+
+  ASSERT_EQ(report.items.size(), 1u);
+  EXPECT_EQ(report.items[0].decision.skip, SkipReason::destination_not_a_folder);
+  ASSERT_TRUE(report.items[0].stuck_learned_rule);
+  EXPECT_EQ(report.items[0].stuck_learned_rule->extension, "zip");
+  EXPECT_EQ(report.items[0].stuck_learned_rule->destination, world.home.root() / "Documents");
+}
+
 }  // namespace

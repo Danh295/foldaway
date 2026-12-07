@@ -109,6 +109,14 @@ DryRunReport dry_run(const std::filesystem::path& home, Rules& rules, const Cloc
 // not files to sort, so they are not listed. rules gains the Learned rules (when the Record can be read).
 UnsortedReport unsorted(const std::filesystem::path& home, Rules& rules, const Clock& clock);
 
+// target is a path when it holds a "/" ("~/" is expanded, a relative path is taken from the working directory), and
+// otherwise a bare name, which matches any Move or Source folder item with that name. Both compare names as a Mac
+// disk does (letter case and accents folded). A fix chain (a file foldaway moved, then `fix` moved again) is one
+// story, found by any of its paths. The Plan is made as the dry run's (rules gains the Learned rules); the Record is
+// opened again for the stories, so each read can fail on its own.
+WhyReport why(const std::filesystem::path& home, Rules& rules, const std::string& target, const Clock& clock,
+              const Hooks& hooks);
+
 // The Record is read first, then the rules file, then the timer (launchctl is the program asked; service_check.hpp).
 // Throws RecordUnreadable.
 StatusReport status(const std::filesystem::path& home, const std::string& launchctl);

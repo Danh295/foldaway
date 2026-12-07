@@ -3,6 +3,7 @@
 #include <ostream>
 #include <string>
 
+#include "learned_rules.hpp"
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
@@ -168,6 +169,87 @@ void print_unsorted(const UnsortedReport& report, const std::filesystem::path& h
   for (const std::filesystem::path& file : report.files) out << display_path(file, home) << "\n";
   out << "No Rule matches " << count(report.files.size(), "file", "files") << ".\n";
   print_source_problems(report.problems, home, err);
+}
+
+namespace {
+
+void print_story_move(const StoryMove& step, const std::filesystem::path& home, std::ostream& out) {
+  const MoveRecord& m = step.move;
+  out << "  Run " << step.run_id << ", " << local_time(step.run_started_at) << ": " << display_path(m.original, home)
+      << " -> " << display_path(m.destination, home);
+  if (step.run_kind == RunKind::fix) {
+    out << " (moved by \"foldaway fix\")";
+  } else {
+    out << " (Rule \"" << printable(m.rule_name) << "\")";
+  }
+  if (m.state == MoveState::undone) {
+    out << "; put back";
+    if (m.put_back_by) out << " by Run " << *m.put_back_by;
+  } else if (m.state == MoveState::needs_review) {
+    out << "; outcome unknown, needs review" << (m.resolved ? " (marked resolved)" : "");
+  } else if (m.state == MoveState::planned) {
+    out << "; not finished (the Run stopped before recording it)";
+  } else if (m.state == MoveState::failed) {
+    out << "; not moved: " << printable(m.reason);
+  }
+  out << "\n";
+}
+
+void print_why_item(const WhyItem& item, const std::filesystem::path& home, std::ostream& out) {
+  const Decision& d = item.decision;
+  out << "  " << printable(d.source.filename().string()) << ": ";
+  if (d.moves()) {
+    out << "the next Run would move it to " << display_path(d.destination, home) << " (Rule \""
+        << printable(d.rule_name) << "\")\n";
+    return;
+  }
+  out << "left alone, " << describe(*d.skip);
+  if (!d.detail.empty()) out << " (" << printable(d.detail) << ")";
+  if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
+  out << "\n";
+  if (item.stuck_learned_rule) {
+    out << "  " << describe_learned_rule(*item.stuck_learned_rule, home)
+        << " cannot use its folder now, so every Run leaves these files alone. Make the folder usable again, or "
+           "turn the Learned rule off with \"foldaway rules learned off "
+        << item.stuck_learned_rule->id << "\".\n";
+  }
+}
+
+}  // namespace
+
+void print_why(const WhyReport& report, const std::filesystem::path& home, const std::string& target,
+               std::ostream& out, std::ostream& err) {
+  if (report.warning) err << "foldaway: " << printable(*report.warning) << "\n";
+  if (report.history_unreadable) {
+    err << "foldaway: " << printable(*report.history_unreadable) << "; what foldaway moved cannot be read.\n";
+  }
+  std::size_t printed = 0;
+  for (const FileStory& story : report.stories) {
+    if (printed++ > 0) out << "\n";
+    out << "Moved by foldaway:\n";
+    for (const StoryMove& step : story) print_story_move(step, home, out);
+  }
+  const std::filesystem::path* heading = nullptr;
+  for (const WhyItem& item : report.items) {
+    const std::filesystem::path& folder = item.decision.source_folder;
+    if (!heading || *heading != folder) {
+      if (!heading && !report.stories.empty()) out << "\n";
+      heading = &folder;
+      out << "Now in Source folder " << display_path(folder, home) << ":\n";
+    }
+    print_why_item(item, home, out);
+  }
+  // A Source folder that could not be read may hold the file, so it is always reported.
+  print_source_problems(report.problems, home, err);
+  if (report.found()) return;
+  if (report.history_unreadable) {
+    // Not "no record": the record could not be read at all.
+    err << "\"" << printable(target) << "\" is not in a Source folder it could read, and foldaway's record cannot be "
+           "read to tell whether it moved it.\n";
+    return;
+  }
+  err << "foldaway has no record of moving \"" << printable(target)
+      << "\", and it is not in a Source folder it could read.\n";
 }
 
 }  // namespace foldaway
