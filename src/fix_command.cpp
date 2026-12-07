@@ -73,15 +73,8 @@ std::string name_on_disk(const Filesystem& filesystem, const std::filesystem::pa
 Found classify(const Filesystem& filesystem, Database* database, const RulesFile& rules,
                const std::filesystem::path& path, const FileState& state) {
   if (database) {
-    // The newest done Move of this file that put it where it is now (by whatever spelling the user typed).
-    // The path typed must be that destination too, in the same folder under the same name (letter case aside), so a
-    // hard link elsewhere or under another name is not taken for the file foldaway moved.
-    const std::optional<FolderIdentity> here = filesystem.folder_identity(path.parent_path());
-    for (const MoveOfFile& m : database->done_moves_of_file(state.disk, state.inode)) {
-      if (!same_file(filesystem.file_state(m.destination), state)) continue;
-      if (!here || filesystem.folder_identity(m.destination.parent_path()) != here) continue;
-      if (lowercase(m.destination.filename().string()) != lowercase(path.filename().string())) continue;
-      return {Found::Where::moved_by_foldaway, m};
+    if (std::optional<MoveOfFile> move = Record(*database).move_that_left_it_here(filesystem, path, state)) {
+      return {Found::Where::moved_by_foldaway, std::move(move)};
     }
   }
   const std::optional<FolderIdentity> folder = filesystem.folder_identity(path.parent_path());
