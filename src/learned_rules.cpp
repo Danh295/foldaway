@@ -23,17 +23,4 @@ void print_switched_off(const std::vector<LearnedRule>& off, const std::filesyst
   }
 }
 
-void print_learned_rules_kept(const Record& record, std::int64_t run_id, const std::filesystem::path& home,
-                              std::ostream& out, std::ostream& err) {
-  try {
-    for (const LearnedRule& rule : record.learned_rules_added_by(run_id)) {
-      if (!rule.enabled) continue;
-      out << describe_learned_rule(rule, home) << " stays: undo never changes rules. "
-          << "\"foldaway rules learned off " << rule.id << "\" turns it off.\n";
-    }
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-  }
-}
-
 }  // namespace foldaway
