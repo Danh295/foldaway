@@ -41,6 +41,55 @@ std::optional<std::filesystem::path> missing_rules_file(const std::filesystem::p
   return path;
 }
 
+// What the user asked `why` about: a path (with "~/" expanded, relative from the working directory) or a bare name.
+FileLookup read_target(const std::string& text, const std::filesystem::path& home) {
+  if (text.find('/') == std::string::npos) return FileLookup::by_name(text);
+  std::filesystem::path path = expand_home(text, home);
+  std::error_code ec;
+  if (path.is_relative()) {
+    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    if (!ec) path = absolute;
+  }
+  path = path.lexically_normal();
+  if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
+  return FileLookup::by_path(path);
+}
+
+// A Skip reason that says the Rule's destination cannot be used at all, whatever file comes along.
+bool unusable_destination(SkipReason reason) {
+  switch (reason) {
+    case SkipReason::different_disk:
+    case SkipReason::already_in_destination:
+    case SkipReason::destination_not_a_folder:
+    case SkipReason::destination_reserved:
+    case SkipReason::destination_unchecked:
+    case SkipReason::destination_is_source:
+      return true;
+    default:
+      return false;
+  }
+}
+
+// The Rule a Decision names: the first by that name, as the RuleEngine tries them in order.
+const Rule* rule_named(const RulesFile& rules, const std::string& name) {
+  for (const Rule& rule : rules.rules) {
+    if (rule.name == name) return &rule;
+  }
+  return nullptr;
+}
+
+// The Learned rule that left d alone because its destination cannot be used at all, if that is why.
+std::optional<LearnedRule> stuck_learned_rule(const Decision& d, const RulesFile& rules) {
+  if (!d.skip || !unusable_destination(*d.skip) || d.rule_name.empty()) return std::nullopt;
+  const Rule* rule = rule_named(rules, d.rule_name);
+  if (!rule || !rule->learned_id) return std::nullopt;
+  LearnedRule learned;
+  learned.id = *rule->learned_id;
+  learned.extension = rule->extensions.empty() ? std::string() : rule->extensions.front();
+  learned.destination = rule->destination;
+  return learned;
+}
+
 }  // namespace
 
 StatusReport status(const std::filesystem::path& home, const std::string& launchctl) {
@@ -57,6 +106,62 @@ LogReport log(const std::filesystem::path& home) {
 
 LearnedRulesReport learned_rules(const std::filesystem::path& home) {
   return LearnedRulesReport{read_record(home, [](const Record& record) { return record.learned_rules(); })};
+}
+
+DryRunReport dry_run(const std::filesystem::path& home, Rules& rules, const Clock& clock, const Hooks& hooks) {
+  DryRunReport report;
+  const Filesystem& filesystem = UnlockedSession::filesystem();
+  report.left_out = rules.leave_out_own_data_folder(filesystem);
+  PreviewPlan preview = Planner::preview(home, rules, filesystem, clock, hooks, "the dry run");
+  report.warning = std::move(preview.warning);
+  report.plan = std::move(preview.plan);
+  return report;
+}
+
+UnsortedReport unsorted(const std::filesystem::path& home, Rules& rules, const Clock& clock) {
+  UnsortedReport report;
+  const Filesystem& filesystem = UnlockedSession::filesystem();
+  report.left_out = rules.leave_out_own_data_folder(filesystem);
+  // A file a Learned rule matches is not unsorted.
+  try {
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      rules.add_learned_rules(session->record());
+    }
+  } catch (const SessionError& e) {
+    report.learned_rules_unreadable = e.what();
+  } catch (const DatabaseError& e) {
+    report.learned_rules_unreadable = e.what();
+  }
+  Plan plan = Planner::match_only(rules.file(), filesystem, clock);
+  for (const Decision& d : plan.decisions) {
+    if (d.skip == SkipReason::no_matching_rule) report.files.push_back(d.source);
+  }
+  report.problems = std::move(plan.problems);
+  return report;
+}
+
+WhyReport why(const std::filesystem::path& home, Rules& rules, const std::string& target, const Clock& clock,
+              const Hooks& hooks) {
+  WhyReport report;
+  const Filesystem& filesystem = UnlockedSession::filesystem();
+  report.left_out = rules.leave_out_own_data_folder(filesystem);
+  PreviewPlan preview = Planner::preview(home, rules, filesystem, clock, hooks, "\"foldaway why\"");
+  report.warning = std::move(preview.warning);
+  const FileLookup lookup = read_target(target, home);
+  try {
+    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
+      report.stories = session->record().file_stories(lookup);
+    }
+  } catch (const SessionError& e) {
+    report.history_unreadable = e.what();
+  } catch (const DatabaseError& e) {
+    report.history_unreadable = e.what();
+  }
+  for (const Decision& d : preview.plan.decisions) {
+    if (lookup.matches(d.source)) report.items.push_back(WhyItem{d, stuck_learned_rule(d, rules.file())});
+  }
+  report.problems = std::move(preview.plan.problems);
+  return report;
 }
 
 }  // namespace foldaway::looking

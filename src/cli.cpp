@@ -42,7 +42,6 @@
 #include "looking_text.hpp"
 #include "fix_command.hpp"
 #include "learned_rules.hpp"
-#include "why_command.hpp"
 #include "version.hpp"
 #include "text.hpp"
 
@@ -97,52 +96,44 @@ bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is
 
 // Prints each Source folder that could not be read. Returns true if there were any.
 bool report_source_problems(const Plan& plan, const std::filesystem::path& home, std::ostream& err) {
-  for (const SourceProblem& p : plan.problems) err << source_problem_message(p, home) << "\n";
+  print_source_problems(plan.problems, home, err);
   return !plan.problems.empty();
 }
 
-// Prints one item the Plan or the Mover left alone, with its reason and any Rule.
-void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out) {
-  out << "  " << printable(d.source.filename().string()) << ": left alone, " << describe(reason);
-  if (!detail.empty()) out << " (" << printable(detail) << ")";
-  if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
-  out << "\n";
+// The exit status of each Looking command, worked out from its report: the rules for every Looking command, in one
+// place (with look below). A Source folder that could not be read makes it 1; `why` is 1 when it found nothing.
+int exit_status(const StatusReport&) { return 0; }
+int exit_status(const LogReport&) { return 0; }
+int exit_status(const LearnedRulesReport&) { return 0; }
+int exit_status(const DryRunReport& report) { return report.plan.problems.empty() ? 0 : 1; }
+int exit_status(const UnsortedReport& report) { return report.problems.empty() ? 0 : 1; }
+int exit_status(const WhyReport& report) { return report.found() ? 0 : 1; }
+
+// Looking (looking.hpp): runs one Looking command, renders its report and returns its exit_status; or 1 when the
+// Record cannot be read (only status, log and rules learned need it), said on err and with nothing on out.
+template <typename Look, typename Render>
+int look(Look look_up, Render render, std::ostream& err) {
+  try {
+    const auto report = look_up();
+    render(report);
+    return exit_status(report);
+  } catch (const RecordUnreadable& e) {
+    err << "foldaway: " << printable(e.what()) << "\n";
+    return 1;
+  }
 }
 
 // `run --dry-run`: print the Plan. Changes no file and records nothing; a dry run is not a Run.
 int dry_run(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
   std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
   if (!rules) return 1;
-  RealFilesystem filesystem;
   SystemClock clock;
-  // The Plan a Run would make now; a Record that cannot be read leaves out what it holds back, with a warning.
-  print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-  const PreviewPlan preview = Planner::preview(home, *rules, filesystem, clock, hooks, "the dry run");
-  if (preview.warning) err << "foldaway: " << printable(*preview.warning) << "\n";
-  const Plan& plan = preview.plan;
-
-  out << "Dry run: nothing is moved and nothing is recorded.\n";
-  std::size_t moving = 0;
-  // Every Source folder that was read gets its heading, an empty one too, so an empty folder is told apart from one
-  // that could not be read (which is reported after, and has no heading).
-  std::size_t next = 0;
-  for (const std::filesystem::path& folder : plan.folders_read) {
-    out << "Source folder " << display_path(folder, home) << "\n";
-    if (next == plan.decisions.size() || plan.decisions[next].source_folder != folder) out << "  (empty)\n";
-    for (; next < plan.decisions.size() && plan.decisions[next].source_folder == folder; ++next) {
-      const Decision& d = plan.decisions[next];
-      if (d.moves()) {
-        ++moving;
-        out << "  " << printable(d.source.filename().string()) << " -> " << display_path(d.destination, home)
-            << " (Rule \"" << printable(d.rule_name) << "\")\n";
-      } else {
-        print_left_alone(d, *d.skip, d.detail, out);
-      }
-    }
-  }
-  out << count(moving, "file", "files") << " would move; "
-      << count(plan.decisions.size() - moving, "item", "items") << " left alone.\n";
-  return report_source_problems(plan, home, err) ? 1 : 0;
+  return look([&] { return looking::dry_run(home, *rules, clock, hooks); },
+              [&](const DryRunReport& report) {
+                print_rules_notices(report.left_out, home, out, err);
+                print_dry_run(report, home, out, err);
+              },
+              err);
 }
 
 // The exit status of a real `run`, from its report: today's rules, in one place. A Run that stopped before planning
@@ -269,52 +260,17 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
   return source_problems ? 1 : 0;
 }
 
-// Looking (looking.hpp): runs one Looking command and renders its report on out. The exit status for every Looking
-// command, in one place: 0, or 1 when the Record cannot be read, said on err and with nothing on out.
-template <typename Look, typename Render>
-int look(Look look_up, Render render, std::ostream& err) {
-  try {
-    render(look_up());
-    return 0;
-  } catch (const RecordUnreadable& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  }
-}
-
-// `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
-// so they are not listed. Reads only. The list is for people, not scripts: paths are shortened with "~" and escaped
-// (see printable), so a line is not a path a script can use as it is.
+// `unsorted`: list the Unsorted files, the plain files no Rule matches. Reads only.
 int unsorted(const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
   std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
   if (!rules) return 1;
-  RealFilesystem filesystem;
   SystemClock clock;
-  // Only which Rule matches matters here, so the Plan skips dates, destinations and the readiness wait.
-  print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-  // A file a Learned rule matches is not unsorted. A database that cannot be read leaves them out, with a warning.
-  const auto cannot_read = [&](const std::exception& e) {
-    err << "foldaway: " << printable(e.what()) << "; the list leaves out any Learned rules.\n";
-  };
-  try {
-    if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
-      rules->add_learned_rules(session->record());
-    }
-  } catch (const SessionError& e) {
-    cannot_read(e);
-  } catch (const DatabaseError& e) {
-    cannot_read(e);
-  }
-  const Plan plan = Planner::match_only(rules->file(), filesystem, clock);
-
-  std::size_t found = 0;
-  for (const Decision& d : plan.decisions) {
-    if (d.skip != SkipReason::no_matching_rule) continue;
-    ++found;
-    out << display_path(d.source, home) << "\n";
-  }
-  out << "No Rule matches " << count(found, "file", "files") << ".\n";
-  return report_source_problems(plan, home, err) ? 1 : 0;
+  return look([&] { return looking::unsorted(home, *rules, clock); },
+              [&](const UnsortedReport& report) {
+                print_rules_notices(report.left_out, home, out, err);
+                print_unsorted(report, home, out, err);
+              },
+              err);
 }
 
 }  // namespace
@@ -426,12 +382,13 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
       status = 1;
       return;
     }
-    RealFilesystem filesystem;
     SystemClock clock;
-    print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-    const PreviewPlan preview = Planner::preview(home, *rules, filesystem, clock, hooks, "\"foldaway why\"");
-    if (preview.warning) err << "foldaway: " << printable(*preview.warning) << "\n";
-    status = why_command(home, preview.plan, rules->file(), why_target, out, err);
+    status = look([&] { return looking::why(home, *rules, why_target, clock, hooks); },
+                  [&](const WhyReport& report) {
+                    print_rules_notices(report.left_out, home, out, err);
+                    print_why(report, home, why_target, out, err);
+                  },
+                  err);
   });
 
   app.add_subcommand("status", "Say whether foldaway is working: the timer, the last Run, the last error and "
