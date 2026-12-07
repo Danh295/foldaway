@@ -26,8 +26,8 @@ struct ReviewResolveReport {
   };
   // For a Move resolved now: what resolving means for undo.
   enum class Undo {
-    // A Move of a sort or fix Run: it was never recorded as done, so undo leaves it alone; a Run no longer leaves alone
-    // a file at its paths.
+    // A Move of a sort or fix Run: it was never recorded as done, so undo leaves it alone; a Run no longer leaves
+    // alone a file at its paths.
     never_recorded_as_done,
     // An undo Run's Move: the done Move it was putting back (Run move.reversed_run) is undoable again, since undo
     // checks the file's identity before it moves anything.
