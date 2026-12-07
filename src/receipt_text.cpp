@@ -28,8 +28,8 @@ void print_receipt(const ReceiptFacts& run, const std::filesystem::path& home, b
   if (run.undid) out << "  Undid Run " << *run.undid << "\n";
 
   for (const ReceiptFacts::Group& g : run.groups) {
-    out << "  Rule \"" << printable(g.rule_name) << "\", " << count(static_cast<std::int64_t>(g.moves.size()), "file", "files")
-        << " to " << display_path(g.folder, home) << ":\n";
+    out << "  Rule \"" << printable(g.rule_name) << "\", "
+        << count(static_cast<std::int64_t>(g.moves.size()), "file", "files") << " to " << display_path(g.folder, home) << ":\n";
     const std::size_t shown = full ? g.moves.size() : std::min(g.moves.size(), kReceiptNamesShown);
     for (std::size_t i = 0; i < shown; ++i) {
       const MoveRecord& m = g.moves[i];
