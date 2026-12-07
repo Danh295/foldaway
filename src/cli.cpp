@@ -180,7 +180,12 @@ int run_exit_status(const RunReport& report) {
 RunReport backlog_run(const std::filesystem::path& home, Filesystem& filesystem, const Clock& clock,
                       const Hooks& hooks, std::ostream& out) {
   std::variant<tidying::BacklogQuestion, RunReport> looked = tidying::look_backlog(home, filesystem, clock, hooks);
-  if (RunReport* ended = std::get_if<RunReport>(&looked)) return std::move(*ended);
+  if (RunReport* ended = std::get_if<RunReport>(&looked)) {
+    // Recovery's outcome is shown here as on every other path (the caller's rendering leaves it out): it is empty
+    // unless the cutoff could not be read after Recovery ran.
+    print_recovery(ended->recovery, home, out);
+    return std::move(*ended);
+  }
   tidying::BacklogQuestion& question = std::get<tidying::BacklogQuestion>(looked);
   print_recovery(question.report().recovery, home, out);
   const bool asked = question.cutoff().has_value();
