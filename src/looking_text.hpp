@@ -42,7 +42,8 @@ void print_why(const WhyReport& report, const std::filesystem::path& home, const
                std::ostream& out, std::ostream& err);
 
 // One item the Plan or the Mover left alone, with its reason, any detail and any Rule (the dry run's and `run`'s).
-void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out);
+void print_left_alone(const std::filesystem::path& source, SkipReason reason, const std::string& detail,
+                      const std::string& rule_name, std::ostream& out);
 
 // Each Source folder that could not be read, one line each on err.
 void print_source_problems(const std::vector<SourceProblem>& problems, const std::filesystem::path& home,

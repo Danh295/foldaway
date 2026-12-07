@@ -31,7 +31,6 @@
 #include "tidying.hpp"
 #include "tidying_text.hpp"
 #include "questions_text.hpp"
-#include "receipt.hpp"
 #include "session.hpp"
 #include "session_report.hpp"
 #include "hooks.hpp"

@@ -3,11 +3,11 @@
 #include <ostream>
 #include <string>
 
-#include "learned_rules.hpp"
+#include "learned_rules_text.hpp"
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
-#include "receipt.hpp"
+#include "receipt_text.hpp"
 #include "review_hint.hpp"
 #include "run_safety.hpp"
 #include "service_check.hpp"
@@ -121,10 +121,11 @@ void print_learned_rules(const LearnedRulesReport& report, const std::filesystem
          "with \"foldaway rules learned off <id>\".\n";
 }
 
-void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out) {
-  out << "  " << printable(d.source.filename().string()) << ": left alone, " << describe(reason);
+void print_left_alone(const std::filesystem::path& source, SkipReason reason, const std::string& detail,
+                      const std::string& rule_name, std::ostream& out) {
+  out << "  " << printable(source.filename().string()) << ": left alone, " << describe(reason);
   if (!detail.empty()) out << " (" << printable(detail) << ")";
-  if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
+  if (!rule_name.empty()) out << " (Rule \"" << printable(rule_name) << "\")";
   out << "\n";
 }
 
@@ -152,7 +153,7 @@ void print_dry_run(const DryRunReport& report, const std::filesystem::path& home
         out << "  " << printable(d.source.filename().string()) << " -> " << display_path(d.destination, home)
             << " (Rule \"" << printable(d.rule_name) << "\")\n";
       } else {
-        print_left_alone(d, *d.skip, d.detail, out);
+        print_left_alone(d.source, *d.skip, d.detail, d.rule_name, out);
       }
     }
   }

@@ -2,9 +2,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <map>
 #include <system_error>
 
-#include "receipt.hpp"
+#include "record.hpp"
 
 namespace foldaway {
 namespace {
@@ -14,6 +15,25 @@ std::string reason_text(SkipReason reason, const std::string& detail) {
   std::string text = describe(reason);
   if (!detail.empty()) text += " (" + detail + ")";
   return text;
+}
+
+// What a Run left alone, one SkipCount per Skip reason in order of first appearance: the items the Plan left alone
+// and the Moves the Mover's last check refused. Saved with the Run (finish_run), since a rescan cannot recover it.
+std::vector<SkipCount> skip_counts(const Plan& plan, const RunOutcome& outcome) {
+  std::map<const Decision*, const MoveOutcome*> by_decision;
+  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
+  SkipTally tally;
+  for (const Decision& d : plan.decisions) {
+    if (d.skip) {
+      tally.add(describe(*d.skip), d.source.filename().string(), d.detail);
+      continue;
+    }
+    const auto it = by_decision.find(&d);
+    if (it != by_decision.end() && it->second->skip) {
+      tally.add(describe(*it->second->skip), d.source.filename().string(), it->second->detail);
+    }
+  }
+  return tally.take();
 }
 
 }  // namespace

@@ -3,7 +3,7 @@
 #include <ostream>
 #include <string>
 
-#include "learned_rules.hpp"
+#include "learned_rules_text.hpp"
 #include "looking_text.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
@@ -14,14 +14,6 @@
 
 namespace foldaway {
 namespace {
-
-// One item left alone, with its reason and any Rule: looking_text.hpp's print_left_alone, for a RunItem.
-void print_left_alone(const RunItem& item, std::ostream& out) {
-  out << "  " << printable(item.source.filename().string()) << ": left alone, " << describe(*item.skip);
-  if (!item.detail.empty()) out << " (" << printable(item.detail) << ")";
-  if (!item.rule_name.empty()) out << " (Rule \"" << printable(item.rule_name) << "\")";
-  out << "\n";
-}
 
 // Every item in Plan order, under its Source folder, then the summary line.
 void print_items(const RunReport& report, const std::filesystem::path& home, std::ostream& out) {
@@ -43,7 +35,7 @@ void print_items(const RunReport& report, const std::filesystem::path& home, std
             << review_resolve_hint(item.move_id) << "\n";
         break;
       case RunItem::Result::left_alone:
-        print_left_alone(item, out);
+        print_left_alone(item.source, *item.skip, item.detail, item.rule_name, out);
         break;
       case RunItem::Result::not_tried:
         out << "  " << name << ": left alone, not tried (the Run stopped first)";

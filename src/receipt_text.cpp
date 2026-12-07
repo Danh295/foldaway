@@ -1,7 +1,6 @@
-#include "receipt.hpp"
+#include "receipt_text.hpp"
 
 #include <algorithm>
-#include <map>
 
 #include "local_time.hpp"
 #include "paths.hpp"
@@ -11,23 +10,6 @@
 #include "text.hpp"
 
 namespace foldaway {
-std::vector<SkipCount> skip_counts(const Plan& plan, const RunOutcome& outcome) {
-  std::map<const Decision*, const MoveOutcome*> by_decision;
-  for (const MoveOutcome& m : outcome.moves) by_decision[m.decision] = &m;
-  SkipTally tally;
-  for (const Decision& d : plan.decisions) {
-    if (d.skip) {
-      tally.add(describe(*d.skip), d.source.filename().string(), d.detail);
-      continue;
-    }
-    const auto it = by_decision.find(&d);
-    if (it != by_decision.end() && it->second->skip) {
-      tally.add(describe(*it->second->skip), d.source.filename().string(), it->second->detail);
-    }
-  }
-  return tally.take();
-}
-
 void print_receipt(const ReceiptFacts& run, const std::filesystem::path& home, bool full, std::ostream& out) {
   std::int64_t left = 0;
   for (const SkipCount& s : run.left_alone) left += s.count;

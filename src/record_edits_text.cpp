@@ -2,7 +2,7 @@
 
 #include <ostream>
 
-#include "learned_rules.hpp"
+#include "learned_rules_text.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
 

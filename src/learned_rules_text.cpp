@@ -1,4 +1,4 @@
-#include "learned_rules.hpp"
+#include "learned_rules_text.hpp"
 
 #include <ostream>
 #include <vector>
@@ -7,10 +7,6 @@
 #include "printable.hpp"
 
 namespace foldaway {
-
-std::string learned_rule_name(const LearnedRule& rule) {
-  return "Learned rule " + std::to_string(rule.id) + " (." + rule.extension + ")";
-}
 
 std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem::path& home) {
   return "Learned rule " + std::to_string(rule.id) + " (." + printable(rule.extension) + " -> " +
