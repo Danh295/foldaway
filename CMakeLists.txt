@@ -51,7 +51,8 @@ add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/ru
                           src/prompt.cpp src/start_command.cpp
                           src/text.cpp src/hooks.cpp src/session.cpp src/session_report.cpp
                           src/record.cpp src/looking.cpp src/looking_text.cpp
-                          src/record_edits.cpp src/record_edits_text.cpp src/tidying.cpp src/tidying_text.cpp)
+                          src/record_edits.cpp src/record_edits_text.cpp src/tidying.cpp src/tidying_text.cpp
+                          src/tidying_fix.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(foldaway_core PRIVATE CLI11::CLI11 tomlplusplus::tomlplusplus foldaway_warnings)
 # SQLite is reached only from src/database.cpp (the Database module).
