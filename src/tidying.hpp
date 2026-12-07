@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "clock.hpp"
+#include "database.hpp"
 #include "filesystem.hpp"
 #include "hooks.hpp"
 #include "mover.hpp"
@@ -53,7 +54,7 @@ struct RunReport {
     session_failed,      // session_error: taking the Lock, opening the Record or saving Recovery failed
     record_unreadable,   // the Record could not be read for the Plan (database_error); saved as the last error
     intent_not_saved,    // the intent record could not be saved (database_error), before any file was touched
-    question_failed,     // the Backlog question's read or save failed (database_error); see OpenRun
+    question_failed,     // the Backlog question's read or save failed (database_error); see look_backlog
   };
   Ended ended = Ended::carried_out;
   bool scheduled = false;  // the timer's Run (`--scheduled`)
@@ -80,28 +81,30 @@ struct RunReport {
 
 namespace tidying {
 
+class BacklogQuestion;
+
 // A Run opened up to just before planning: the Lock held, the rules read, the data folder left out, Recovery done.
-// Interim until ticket 35 turns `run --backlog`'s question into a look and an answer: the CLI asks between
-// begin_run and finish, through record().
 class OpenRun {
  public:
   // What the Run has gathered so far (notices, Recovery's outcome).
   const RunReport& report() const { return report_; }
-  // The Record, for the Backlog question (until ticket 35).
-  Record record() const { return session_->record(); }
 
   // Plans (Planner::for_run), carries out the Plan, saves or clears the last error, and lets the Lock go.
   RunReport finish() &&;
-  // The Backlog question failed with the database's words: nothing is planned or moved; lets the Lock go.
-  RunReport question_failed(const std::string& words) &&;
 
  private:
   friend std::variant<OpenRun, RunReport> begin_run(const std::filesystem::path&, bool, Filesystem&, const Clock&,
                                                     const Hooks&);
+  friend class BacklogQuestion;
+  friend std::variant<BacklogQuestion, RunReport> look_backlog(const std::filesystem::path&, Filesystem&,
+                                                               const Clock&, const Hooks&);
   OpenRun(LockedSession session, Rules rules, const Hooks& hooks, RunReport report)
       : session_(std::move(session)), rules_(std::move(rules)), hooks_(hooks), report_(std::move(report)) {}
   // Saves lines as the last error (none: forgets it). Notes a failure in the report and returns false.
   bool save_last_error(const std::vector<std::string>& lines);
+  // The Backlog question's read or save failed with the database's words: nothing is planned or moved; lets the Lock
+  // go.
+  RunReport question_failed(const std::string& words) &&;
 
   std::optional<LockedSession> session_;
   Rules rules_;
@@ -121,6 +124,91 @@ std::variant<OpenRun, RunReport> begin_run(const std::filesystem::path& home, bo
 // `run`: begin_run then finish. The Lock is let go before it returns.
 RunReport run(const std::filesystem::path& home, bool scheduled, Filesystem& filesystem, const Clock& clock,
               const Hooks& hooks);
+
+
+// `run --backlog`, the look (spec-core-reshape.md, Questions): a manual Run opened up to just before planning (as
+// begin_run: the Lock held, Recovery done) and the saved Backlog cutoff, for the CLI to ask about. The Lock stays held
+// until answer has carried out the Run. A cutoff that cannot be read ends the Run (Ended::question_failed).
+class BacklogQuestion {
+ public:
+  // What the Run has gathered so far (notices, Recovery's outcome), shown before the question.
+  const RunReport& report() const { return run_.report(); }
+  // The saved Backlog cutoff; nothing when no Backlog is being left alone (there is nothing to ask).
+  const std::optional<Database::Time>& cutoff() const { return cutoff_; }
+
+  // The answer. Yes (tidy) clears the cutoff, so this Run tidies the Backlog; No keeps it (and with no cutoff there
+  // is nothing to clear). Returns the Run, still open, for the CLI to confirm the answer before it goes on
+  // (OpenRun::finish); or, when the cutoff cannot be cleared, the report of a Run that ended (Ended::question_failed),
+  // the Lock let go.
+  std::variant<OpenRun, RunReport> answer(bool tidy) &&;
+
+ private:
+  friend std::variant<BacklogQuestion, RunReport> look_backlog(const std::filesystem::path&, Filesystem&,
+                                                               const Clock&, const Hooks&);
+  BacklogQuestion(OpenRun run, std::optional<Database::Time> cutoff)
+      : run_(std::move(run)), cutoff_(cutoff) {}
+
+  OpenRun run_;
+  std::optional<Database::Time> cutoff_;
+};
+
+// The look for `run --backlog`: begin_run (manual) then the saved cutoff. Returns the question, or the report of a Run
+// that ended before it (any begin_run ending, or question_failed). filesystem and clock must outlive the question.
+std::variant<BacklogQuestion, RunReport> look_backlog(const std::filesystem::path& home, Filesystem& filesystem,
+                                                      const Clock& clock, const Hooks& hooks);
+
+}  // namespace tidying
+
+// `start`: first-time setup, what it found and what was saved.
+struct StartReport {
+  // How setup ended. Only answered saved an answer; every other kind stopped before the question was asked.
+  enum class Ended {
+    answered,           // the Backlog question was answered and the answer saved (see tidy_backlog)
+    session_failed,     // session_error: taking the Lock, making the data folder or opening the Record failed
+    rules_unusable,     // rules_problems: the rules file cannot be used
+    record_unreadable,  // the Record could not be read for the summary (database_error)
+    answer_not_saved,   // the answer could not be saved (database_error)
+  };
+  Ended ended = Ended::answered;
+
+  std::vector<RulesNotice> rules_notices;   // from reading the rules file: a default rules file made
+  std::vector<std::string> rules_problems;  // raw lines, in file order (also when the Rules can be used)
+  std::vector<RulesNotice> left_out;        // a Source folder left out because it is foldaway's own data folder
+  std::optional<SessionError> session_error;
+  std::optional<Plan> plan;     // the setup summary: what a Run would do now, the Backlog shown, not held back
+  std::string database_error;   // the database's words, raw, for record_unreadable and answer_not_saved
+  bool tidy_backlog = false;    // answered: Yes (the cutoff cleared) or No (a cutoff kept)
+};
+
+namespace tidying {
+
+// `start`, the look: takes the Lock (refusing if it is held), makes the default rules file when there is none
+// (never replacing one) and reads it, opens the Record, leaves out the data folder and makes the setup-summary Plan.
+// Runs no Recovery: setup moves no file. The Lock stays held until answer has saved the answer, so a timer Run
+// cannot move the Backlog while the question waits.
+class StartQuestion {
+ public:
+  // What setup has found so far: the notices, the rules problems and the setup summary (plan).
+  const StartReport& report() const { return report_; }
+
+  // The answer. Yes (tidy) clears any cutoff, so the next Run tidies the Backlog. No keeps the cutoff already saved,
+  // or saves the time the summary's Plan was made, so the files left alone are the ones shown. Lets the Lock go.
+  StartReport answer(bool tidy) &&;
+
+ private:
+  friend std::variant<StartQuestion, StartReport> look_start(const std::filesystem::path&, Filesystem&, const Clock&,
+                                                             const Hooks&);
+  StartQuestion(LockedSession session, StartReport report)
+      : session_(std::move(session)), report_(std::move(report)) {}
+
+  std::optional<LockedSession> session_;
+  StartReport report_;
+};
+
+// The look for `start`. Returns the question, or the report of a setup that ended before it. filesystem and clock
+// must outlive the question.
+std::variant<StartQuestion, StartReport> look_start(const std::filesystem::path& home, Filesystem& filesystem,
+                                                    const Clock& clock, const Hooks& hooks);
 
 }  // namespace tidying
 }  // namespace foldaway
