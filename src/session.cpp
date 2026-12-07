@@ -79,4 +79,9 @@ std::optional<UnlockedSession> UnlockedSession::open(const std::filesystem::path
   return UnlockedSession(std::move(database));
 }
 
+const Filesystem& UnlockedSession::filesystem() {
+  static const RealFilesystem disk;  // holds no state
+  return disk;
+}
+
 }  // namespace foldaway

@@ -1,0 +1,107 @@
+// Looking (dry run, why, unsorted), in-process: each command plans with the unlocked Session's Filesystem in a temp
+// home folder and returns a report; these tests check the report's values. The exact text the CLI renders is proven by
+// the binary tests (dry_run_test, why_test, unsorted_test).
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "database.hpp"
+#include "hooks.hpp"
+#include "journal.hpp"
+#include "looking.hpp"
+#include "rules.hpp"
+#include "session_fixture.hpp"
+
+namespace {
+namespace fs = std::filesystem;
+using foldaway::Decision;
+using foldaway::Hooks;
+using foldaway::Rules;
+using foldaway::RulesNotice;
+using foldaway::RulesPurpose;
+using foldaway::SkipReason;
+using session_fixture::World;
+
+// Rules with no idle time, so a settled file moves at once: PDFs to Documents.
+constexpr const char* kRules = R"(sources = ["~/Downloads", "~/Gone"]
+idle_hours = 0
+
+[[rule]]
+name = "PDFs"
+destination = "~/Documents"
+extensions = ["pdf"]
+)";
+
+void touch(const fs::path& path) { std::ofstream(path) << "x"; }
+
+Rules read_rules(World& world) {
+  world.home.write_rules(kRules);
+  return Rules::read(world.home.root(), RulesPurpose::preview);
+}
+
+void make_unreadable(World& world) {
+  fs::create_directories(world.home.data_folder());
+  std::ofstream(world.home.database_path()) << "this is not a database, but it is long enough to look like one....";
+}
+
+const Decision* decision_for(const foldaway::Plan& plan, const std::string& name) {
+  for (const Decision& d : plan.decisions) {
+    if (d.source.filename() == name) return &d;
+  }
+  return nullptr;
+}
+
+TEST(LookingDryRun, TheReportHoldsThePlanAndTheFoldersThatCouldNotBeRead) {
+  World world;
+  touch(world.home.downloads() / "a.pdf");
+  touch(world.home.downloads() / "photo.jpg");
+  Rules rules = read_rules(world);
+
+  const foldaway::DryRunReport report = foldaway::looking::dry_run(world.home.root(), rules, world.clock, Hooks{});
+
+  ASSERT_TRUE(decision_for(report.plan, "a.pdf"));
+  EXPECT_TRUE(decision_for(report.plan, "a.pdf")->moves());
+  ASSERT_TRUE(decision_for(report.plan, "photo.jpg"));
+  EXPECT_EQ(decision_for(report.plan, "photo.jpg")->skip, SkipReason::no_matching_rule);
+  ASSERT_EQ(report.plan.problems.size(), 1u);
+  EXPECT_EQ(report.plan.problems[0].folder, world.home.root() / "Gone");
+  EXPECT_FALSE(report.warning);
+  EXPECT_TRUE(report.left_out.empty());
+  EXPECT_FALSE(fs::exists(world.home.data_folder()));
+}
+
+TEST(LookingDryRun, ARecordThatCannotBeReadIsAWarningNotAnError) {
+  World world;
+  touch(world.home.downloads() / "a.pdf");
+  make_unreadable(world);
+  Rules rules = read_rules(world);
+
+  const foldaway::DryRunReport report = foldaway::looking::dry_run(world.home.root(), rules, world.clock, Hooks{});
+
+  ASSERT_TRUE(report.warning);
+  EXPECT_NE(report.warning->find("the dry run cannot tell"), std::string::npos) << *report.warning;
+  EXPECT_TRUE(decision_for(report.plan, "a.pdf")->moves());
+}
+
+TEST(LookingDryRun, TheDataFolderAsASourceFolderIsLeftOutAndSaidSo) {
+  World world;
+  world.home.write_rules(R"(sources = ["~/Downloads", "~/Library/Application Support/Foldaway"]
+idle_hours = 0
+)");
+  fs::create_directories(world.home.data_folder());
+  Rules rules = Rules::read(world.home.root(), RulesPurpose::preview);
+
+  const foldaway::DryRunReport report = foldaway::looking::dry_run(world.home.root(), rules, world.clock, Hooks{});
+
+  ASSERT_EQ(report.left_out.size(), 1u);
+  EXPECT_EQ(report.left_out[0].kind, RulesNotice::Kind::data_folder_left_out);
+  EXPECT_EQ(report.plan.folders_read, std::vector<fs::path>{world.home.downloads()});
+}
+
+}  // namespace

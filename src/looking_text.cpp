@@ -8,6 +8,7 @@
 #include "printable.hpp"
 #include "receipt.hpp"
 #include "review_command.hpp"
+#include "run_safety.hpp"
 #include "service_check.hpp"
 #include "text.hpp"
 
@@ -117,6 +118,46 @@ void print_learned_rules(const LearnedRulesReport& report, const std::filesystem
   }
   out << "Learned rules come after the Rules in your rules file and use its top-level idle_hours. Turn one off "
          "with \"foldaway rules learned off <id>\".\n";
+}
+
+void print_left_alone(const Decision& d, SkipReason reason, const std::string& detail, std::ostream& out) {
+  out << "  " << printable(d.source.filename().string()) << ": left alone, " << describe(reason);
+  if (!detail.empty()) out << " (" << printable(detail) << ")";
+  if (!d.rule_name.empty()) out << " (Rule \"" << printable(d.rule_name) << "\")";
+  out << "\n";
+}
+
+void print_source_problems(const std::vector<SourceProblem>& problems, const std::filesystem::path& home,
+                           std::ostream& err) {
+  for (const SourceProblem& p : problems) err << source_problem_message(p, home) << "\n";
+}
+
+void print_dry_run(const DryRunReport& report, const std::filesystem::path& home, std::ostream& out,
+                   std::ostream& err) {
+  if (report.warning) err << "foldaway: " << printable(*report.warning) << "\n";
+  const Plan& plan = report.plan;
+  out << "Dry run: nothing is moved and nothing is recorded.\n";
+  std::size_t moving = 0;
+  // Every Source folder that was read gets its heading, an empty one too, so an empty folder is told apart from one
+  // that could not be read (which is reported after, and has no heading).
+  std::size_t next = 0;
+  for (const std::filesystem::path& folder : plan.folders_read) {
+    out << "Source folder " << display_path(folder, home) << "\n";
+    if (next == plan.decisions.size() || plan.decisions[next].source_folder != folder) out << "  (empty)\n";
+    for (; next < plan.decisions.size() && plan.decisions[next].source_folder == folder; ++next) {
+      const Decision& d = plan.decisions[next];
+      if (d.moves()) {
+        ++moving;
+        out << "  " << printable(d.source.filename().string()) << " -> " << display_path(d.destination, home)
+            << " (Rule \"" << printable(d.rule_name) << "\")\n";
+      } else {
+        print_left_alone(d, *d.skip, d.detail, out);
+      }
+    }
+  }
+  out << count(moving, "file", "files") << " would move; "
+      << count(plan.decisions.size() - moving, "item", "items") << " left alone.\n";
+  print_source_problems(plan.problems, home, err);
 }
 
 }  // namespace foldaway

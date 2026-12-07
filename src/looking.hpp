@@ -5,8 +5,12 @@
 #include <string>
 #include <vector>
 
+#include "clock.hpp"
 #include "database.hpp"
+#include "hooks.hpp"
+#include "planner.hpp"
 #include "record.hpp"
+#include "rules.hpp"
 #include "service_check.hpp"
 
 namespace foldaway {
@@ -54,7 +58,52 @@ struct LearnedRulesReport {
   std::vector<LearnedRule> rules;
 };
 
+// The dry run, `why` and `unsorted` plan with the unlocked Session's Filesystem (the real disk) and the Clock passed
+// in, and take Rules the CLI has already read and checked usable (ticket 33 may fold the read in). For them the Record
+// is optional: one that cannot be read is a warning in the report and the command goes on without it, so they never
+// throw RecordUnreadable. A Source folder that could not be read is a report fact (the Plan's problems).
+
+// `run --dry-run`: the Plan a Run would make now. Changes no file and records nothing.
+struct DryRunReport {
+  std::vector<RulesNotice> left_out;    // a Source folder left out because it is foldaway's own data folder
+  std::optional<std::string> warning;   // raw, whole sentence: the Record could not be read, so holds are not shown
+  Plan plan;                            // its decisions under the folders read, and the folders that could not be read
+};
+
+// `unsorted`: the Unsorted files, the plain files no Rule (nor Learned rule) matches.
+struct UnsortedReport {
+  std::vector<RulesNotice> left_out;
+  // Raw database words when the Learned rules could not be read, so the list leaves them out.
+  std::optional<std::string> learned_rules_unreadable;
+  std::vector<std::filesystem::path> files;           // in Plan order
+  std::vector<SourceProblem> problems;                // Source folders that could not be read
+};
+
+// One item in a Source folder that matches what `why` was asked about, with what a fresh Plan says about it.
+struct WhyItem {
+  Decision decision;
+  // The Learned rule that matched it, when its destination cannot be used at all: every Run leaves such files alone
+  // and says no more than the Skip reason, so `why` explains it.
+  std::optional<LearnedRule> stuck_learned_rule;
+};
+
+// `why <path or name>`: every story of Moves that touched the file, and each matching item now in a Source folder.
+struct WhyReport {
+  std::vector<RulesNotice> left_out;
+  std::optional<std::string> warning;              // the preview's, as for the dry run
+  std::optional<std::string> history_unreadable;   // raw database words: what foldaway moved could not be read
+  std::vector<FileStory> stories;                  // newest story first
+  std::vector<WhyItem> items;                      // in Plan order
+  std::vector<SourceProblem> problems;             // Source folders that could not be read (they may hold the file)
+
+  // Whether anything was found: a story or an item.
+  bool found() const { return !stories.empty() || !items.empty(); }
+};
+
 namespace looking {
+
+// rules gains the Learned rules (when the Record can be read). hooks gives the readiness wait.
+DryRunReport dry_run(const std::filesystem::path& home, Rules& rules, const Clock& clock, const Hooks& hooks);
 
 // The Record is read first, then the rules file, then the timer (launchctl is the program asked; service_check.hpp).
 // Throws RecordUnreadable.

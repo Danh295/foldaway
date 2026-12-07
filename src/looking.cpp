@@ -59,4 +59,14 @@ LearnedRulesReport learned_rules(const std::filesystem::path& home) {
   return LearnedRulesReport{read_record(home, [](const Record& record) { return record.learned_rules(); })};
 }
 
+DryRunReport dry_run(const std::filesystem::path& home, Rules& rules, const Clock& clock, const Hooks& hooks) {
+  DryRunReport report;
+  const Filesystem& filesystem = UnlockedSession::filesystem();
+  report.left_out = rules.leave_out_own_data_folder(filesystem);
+  PreviewPlan preview = Planner::preview(home, rules, filesystem, clock, hooks, "the dry run");
+  report.warning = std::move(preview.warning);
+  report.plan = std::move(preview.plan);
+  return report;
+}
+
 }  // namespace foldaway::looking
