@@ -17,7 +17,7 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Questions. Read GLOSSA
 
 ## Outcome (2026-12-06)
 
-591/591 tests pass with sanitizers after merging tickets 34 and 35 ( 8 new in `tests/tidying_fix_test.cpp`). No existing test
+591/591 tests pass with sanitizers after merging tickets 34 and 35 (8 new in `tests/tidying_fix_test.cpp`). No existing test
 file edited; command text, order within each stream and exit statuses unchanged (the 30 `fix_test` binary tests).
 
 - **Three calls, not two** (`src/tidying_fix.{hpp,cpp}`, `namespace tidying`). The "from now on" offer depends on the
