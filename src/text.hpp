@@ -5,7 +5,9 @@
 
 namespace foldaway {
 
-// Small text helpers shared by the commands' words and the name comparisons.
+// Small text helpers shared by the commands' words and the name comparisons. The kit's other half is in paths.hpp: a
+// path printed on its own goes through display_path (shortened with "~" and escaped); a path inside a message that is
+// escaped as a whole goes through tilde_path (shortened only), so nothing is escaped twice.
 
 // A number and the word for it: "1 file", "0 files", "2 files". one is used only for exactly 1.
 template <std::integral N>
