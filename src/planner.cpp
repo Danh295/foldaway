@@ -256,19 +256,41 @@ bool Planner::still_settled(const Decision& decision) const {
          filesystem_.file_state(decision.source) == decision.seen.settled_as;
 }
 
+std::optional<PlannedMove> Planner::intent(const Decision& decision) {
+  return intent_with(decision, decision.seen.idle_hours);
+}
+
 std::optional<PlannedMove> Planner::intent(const Decision& decision, const RulesFile& rules) {
+  if (!decision.seen.rule) return std::nullopt;
+  return intent_with(decision, idle_hours_for(*decision.seen.rule, rules));
+}
+
+std::optional<PlannedMove> Planner::intent_with(const Decision& decision, std::int64_t idle_hours) {
   // A Decision that moves always has these from the Planner; one without them is left out rather than guessed at.
   if (!decision.moves() || !decision.seen.rule || !decision.seen.settled_as) return std::nullopt;
-  const Rule& rule = *decision.seen.rule;
   return PlannedMove{decision.source, decision.destination, decision.rule_name,
-                     frozen_rule(rule, idle_hours_for(rule, rules)), *decision.seen.settled_as, std::nullopt,
+                     frozen_rule(*decision.seen.rule, idle_hours), *decision.seen.settled_as, std::nullopt,
                      std::nullopt, std::nullopt};
+}
+
+std::optional<SkipReason> Planner::recheck(const Decision& decision, const SourceFolders& source_folders,
+                                           const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
+                                           std::string& detail) const {
+  return recheck_with(decision, decision.seen.idle_hours, source_folders, made_this_run, depth, detail);
 }
 
 std::optional<SkipReason> Planner::recheck(const Decision& decision, const RulesFile& rules,
                                            const SourceFolders& source_folders,
                                            const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
                                            std::string& detail) const {
+  const std::int64_t idle_hours = decision.seen.rule ? idle_hours_for(*decision.seen.rule, rules) : 0;
+  return recheck_with(decision, idle_hours, source_folders, made_this_run, depth, detail);
+}
+
+std::optional<SkipReason> Planner::recheck_with(const Decision& decision, std::int64_t idle_hours,
+                                                const SourceFolders& source_folders,
+                                                const std::set<FolderIdentity>& made_this_run, RecheckDepth depth,
+                                                std::string& detail) const {
   // The Source folder: a folder swapped in under the same name holds other files, whatever their names.
   if (const auto now = filesystem_.folder_identity(decision.source_folder); now != decision.seen.source_folder_seen) {
     detail = now ? "the Source folder" : "the Source folder is gone";
@@ -293,7 +315,7 @@ std::optional<SkipReason> Planner::recheck(const Decision& decision, const Rules
       detail = "gone or unreadable";
       return SkipReason::unreadable_file;
     }
-    IdleVerdict verdict = idle_verdict(*dates, idle_hours_for(*decision.seen.rule, rules), clock_.now());
+    IdleVerdict verdict = idle_verdict(*dates, idle_hours, clock_.now());
     if (verdict.state != IdleState::idle) {
       detail = std::move(verdict.detail);
       return verdict.state == IdleState::waiting ? SkipReason::not_idle_yet : SkipReason::date_in_future;
@@ -435,7 +457,7 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
           // Rule. A file that is not idle yet costs no readiness wait.
         } else {
           candidates.push_back({plan.decisions.size(), rule->destination, source_id, source_disk, entry.size_bytes,
-                                filesystem_.file_state(decision.source), rule});
+                                filesystem_.file_state(decision.source), rule, idle_hours_for(*rule, rules)});
         }
       }
       plan.decisions.push_back(std::move(decision));
@@ -522,6 +544,7 @@ void Planner::settle_and_name(Plan& plan, const std::vector<Candidate>& candidat
     if (decision.skip) continue;
     decision.seen.settled_as = now;
     decision.seen.rule = *candidate.rule;
+    decision.seen.idle_hours = candidate.idle_hours;
     decision.seen.source_folder_seen = candidate.source_id;
     const std::string folder = candidate.folder.string();
     auto anchor = anchors.find(folder);

@@ -4,7 +4,6 @@
 #include <utility>
 
 #include "paths.hpp"
-#include "planner.hpp"
 
 namespace foldaway {
 
@@ -47,10 +46,8 @@ bool LockedSession::open_record() {
 }
 
 const RecoveryOutcome& LockedSession::recover() {
-  // Recovery needs no Planner, but the Mover is made with one until ticket 29.
-  const Planner planner(*filesystem_, *clock_);
   try {
-    recovery_ = mover(planner).recover();
+    recovery_ = mover().recover();
   } catch (const DatabaseError& e) {
     throw SessionError(SessionError::Kind::cannot_save_recovery, e.what());
   }

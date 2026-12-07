@@ -85,9 +85,9 @@ class LockedSession {
   // foldaway's Record, once open_record has opened it.
   Record record() const { return Record(*database_); }
 
-  // A Mover working through the Session's Filesystem, Clock and database, once open_record has opened it. Ticket 29
-  // reshapes how the Mover is made (no Planner for recover and undo).
-  Mover mover(const Planner& planner) const { return Mover(*filesystem_, *clock_, planner, *database_); }
+  // The Mover, working through the Session's Filesystem, Clock and database, once open_record has opened it. The only
+  // way a command gets one, so the Lock is held while it works.
+  Mover mover() const { return Mover(*filesystem_, *clock_, *database_); }
 
   // Temporary until ticket 36: `fix`'s first look lets the Lock go while the user answers but still reads the
   // database it opened (to see whether a Learned rule already sends the file's extension to the chosen folder).

@@ -245,7 +245,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   const Plan& plan = run_plan->plan;
   RunOutcome outcome;
   try {
-    outcome = session->mover(run_plan->planner).carry_out(plan, rules->file());
+    outcome = session->mover().carry_out(*run_plan);
   } catch (const DatabaseError& e) {
     // Only the intent record can fail this way, before any file is touched. A Source folder that could not be read
     // is still reported, and saved as the last error if the database takes it.

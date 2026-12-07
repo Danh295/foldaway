@@ -1,6 +1,7 @@
 // fix (ticket 14): the Mover moving one file where the user said, as its own Run, with the same intent-record protocol
 // as a sort Run (ADR 0001) and the same exclusive rename (ADR 0002).
 #include "mover.hpp"
+#include "record.hpp"
 
 namespace foldaway {
 
@@ -9,9 +10,19 @@ FixOutcome Mover::fix(const FixRequest& request) {
   const std::string name = request.source.filename().string();
   outcome.destination = request.folder / name;
 
+  // The done Move that left the file where it is, if foldaway put it there: the fix replaces it, and undo puts the
+  // file back where foldaway first found it (story 43), not here. None for a file still in a Source folder.
+  std::optional<std::filesystem::path> put_back;
+  std::optional<std::int64_t> fixes;
+  if (const std::optional<MoveOfFile> move =
+          Record(database_).move_that_left_it_here(filesystem_, request.source, request.identity)) {
+    put_back = move->put_back;
+    fixes = move->id;
+  }
+
   // The intent record, before the file is touched.
   const std::vector<PlannedMove> planned{{request.source, outcome.destination, "fix", frozen_fix(request.folder),
-                                          request.identity, std::nullopt, request.put_back, request.fixes}};
+                                          request.identity, std::nullopt, put_back, fixes}};
   std::vector<std::int64_t> move_ids;
   const std::int64_t run_id = database_.start_run(RunKind::fix, clock_.now(), planned, move_ids);
   outcome.move_id = move_ids.at(0);
