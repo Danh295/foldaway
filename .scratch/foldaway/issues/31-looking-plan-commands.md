@@ -16,7 +16,7 @@ Spec: `.scratch/foldaway/spec-core-reshape.md`, sections: Command groups. Read G
 
 ## Outcome (2026-12-06)
 
-All tests pass with sanitizers: 531 before the merge (523 before this ticket, plus 11 new Looking tests in
+539/539 pass with sanitizers after merging core-reshape (520 before this ticket, plus 11 new Looking tests in
 `tests/looking_plan_test.cpp`). No existing test file was edited. Command text, order within stdout and within stderr,
 and exit statuses are unchanged.
 

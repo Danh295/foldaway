@@ -1,6 +1,6 @@
 // Looking (dry run, why, unsorted), in-process: each command plans with the unlocked Session's Filesystem in a temp
 // home folder and returns a report; these tests check the report's values. The exact text the CLI renders is proven by
-// the binary tests (dry_run_test, why_test, unsorted_test).
+// the binary tests (dry_run_test, why_test; unsorted in dry_run_test).
 #include <gtest/gtest.h>
 
 #include <chrono>
