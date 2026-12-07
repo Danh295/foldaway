@@ -32,7 +32,8 @@ file was edited. `log` and `log --full` text, the order within each stream, and 
   `facts.undoable`.
 - **`SkipTally`** (in `record.hpp`) is the one tally of "reason -> count + up to 3 examples (`name (detail)`)". The
   Record's Receipt facts and `skip_counts(plan, outcome)` in `receipt.cpp` both use it. `skip_counts` stays in
-  `receipt.cpp` (it is what the Mover saves at `finish_run`) until ticket 33 or 28 moves the Run's saves.
+  `receipt.cpp`: it is not old Receipt-reading code but the Mover's finish-time save input. No ticket names it;
+  ticket 33 (Tidying: Run), which reshapes the Run's report, is where it belongs if it moves.
 - **Printer:** `print_receipt(const ReceiptFacts&, home, full, out)` only renders. `log` in `cli.cpp` reads
   `session->record().receipts()`.
 - **Still on the raw database:** `Database::runs_newest_first` stays public, because the Record wraps it and `why`
