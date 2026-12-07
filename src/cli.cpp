@@ -30,7 +30,7 @@
 #include "run_safety.hpp"
 #include "tidying.hpp"
 #include "tidying_text.hpp"
-#include "start_command.hpp"
+#include "questions_text.hpp"
 #include "receipt.hpp"
 #include "session.hpp"
 #include "session_report.hpp"
@@ -94,12 +94,6 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
 
 // Whether the questions can be asked: standard input is a terminal, or a test hook says to take it as one.
 bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is_terminal(); }
-
-// Prints each Source folder that could not be read. Returns true if there were any.
-bool report_source_problems(const Plan& plan, const std::filesystem::path& home, std::ostream& err) {
-  print_source_problems(plan.problems, home, err);
-  return !plan.problems.empty();
-}
 
 // The exit status of each Looking command, worked out from its report: the rules for every Looking command, in one
 // place (with look below). A Source folder that could not be read makes it 1; `why` is 1 when it found nothing.
@@ -180,6 +174,34 @@ int run_exit_status(const RunReport& report) {
   return report.source_problems.empty() && !move_failed ? 0 : 1;
 }
 
+// `run --backlog`, the CLI's part: the look (tidying.hpp), Recovery's outcome, the Backlog question asked at the
+// terminal (with no cutoff saved, nothing to ask), the answer, then the Run. All under the Lock: after Recovery and
+// before planning, so a Yes tidies the Backlog in this same Run.
+RunReport backlog_run(const std::filesystem::path& home, Filesystem& filesystem, const Clock& clock,
+                      const Hooks& hooks, std::ostream& out) {
+  std::variant<tidying::BacklogQuestion, RunReport> looked = tidying::look_backlog(home, filesystem, clock, hooks);
+  if (RunReport* ended = std::get_if<RunReport>(&looked)) {
+    // Recovery's outcome is shown here as on every other path (the caller's rendering leaves it out): it is empty
+    // unless the cutoff could not be read after Recovery ran.
+    print_recovery(ended->recovery, home, out);
+    return std::move(*ended);
+  }
+  tidying::BacklogQuestion& question = std::get<tidying::BacklogQuestion>(looked);
+  print_recovery(question.report().recovery, home, out);
+  const bool asked = question.cutoff().has_value();
+  bool tidy = false;
+  if (!asked) {
+    print_no_backlog(out);
+  } else {
+    print_backlog_intro_again(*question.cutoff(), out);
+    tidy = ask_yes_no(std::cin, out, kBacklogQuestion);
+  }
+  std::variant<tidying::OpenRun, RunReport> answered = std::move(question).answer(tidy);
+  if (RunReport* ended = std::get_if<RunReport>(&answered)) return std::move(*ended);
+  if (asked) print_backlog_answer_again(tidy, out);
+  return std::move(std::get<tidying::OpenRun>(answered)).finish();
+}
+
 // `undo`'s exit status: 0 when everything asked for went back (or there was nothing to do), 1 when anything was left
 // where it is, the undo could not start or finish, or Run N cannot be undone. Once Recovery has run, a Move it flagged
 // as needing review makes it 1, as one of undo's own would.
@@ -203,9 +225,8 @@ int undo_exit_status(const UndoReport& report) {
 }
 
 // `run`: carry out the Plan (tidying.hpp), render the report and show the banner. Never asks a question, except that
-// backlog (`--backlog`) asks the Backlog question again first, which needs a terminal: it is asked under the Lock,
-// after Recovery and before planning, so a Yes tidies the Backlog in this same Run. scheduled is `--scheduled`, given
-// only by the timer (never with backlog).
+// backlog (`--backlog`) asks the Backlog question again first, which needs a terminal. scheduled is `--scheduled`,
+// given only by the timer (never with backlog).
 int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, const Hooks& hooks, std::ostream& out,
              std::ostream& err) {
   if (backlog && !has_terminal(hooks)) {
@@ -214,28 +235,14 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   }
   const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
   SystemClock clock;
-  RunReport report;
-  bool recovery_shown = false;
-  if (!backlog) {
-    report = tidying::run(home, scheduled, *filesystem, clock, hooks);
-  } else {
-    // Until ticket 35: the question is asked between the two parts of the Run, Recovery's outcome shown first.
-    std::variant<tidying::OpenRun, RunReport> begun = tidying::begin_run(home, false, *filesystem, clock, hooks);
-    if (RunReport* ended = std::get_if<RunReport>(&begun)) {
-      report = std::move(*ended);
-    } else {
-      tidying::OpenRun& open = std::get<tidying::OpenRun>(begun);
-      print_recovery(open.report().recovery, home, out);
-      recovery_shown = true;
-      try {
-        ask_backlog_again(open.record(), std::cin, out);
-        report = std::move(open).finish();
-      } catch (const DatabaseError& e) {
-        report = std::move(open).question_failed(e.what());
-      }
-    }
+  if (backlog) {
+    const RunReport report = backlog_run(home, *filesystem, clock, hooks, out);
+    print_run_after_question(report, home, out, err);
+    if (report.moved() > 0) notify_moved(report.moved(), report.record_error.empty(), hooks.notify_file);
+    return run_exit_status(report);
   }
-  print_run(report, home, recovery_shown, out, err);
+  const RunReport report = tidying::run(home, scheduled, *filesystem, clock, hooks);
+  print_run(report, home, out, err);
   // Last, and best effort: it never changes the outcome. The Run has let the Lock go, so waiting on the banner never
   // turns another Run away.
   if (report.moved() > 0) notify_moved(report.moved(), report.record_error.empty(), hooks.notify_file);
@@ -280,55 +287,59 @@ int run_fix(const std::filesystem::path& home, const Rules& rules, const std::st
   return fix_exit_status(found, report);
 }
 
+// The exit status of `start`, from its report: 1 when setup stopped before the question or the answer could not be
+// saved; otherwise 1 when a Source folder could not be read (as for a dry run), else 0.
+int start_exit_status(const StartReport& report) {
+  if (report.ended != StartReport::Ended::answered) return 1;
+  return report.plan->problems.empty() ? 0 : 1;
+}
+
+// `start`, what is shown before the question: the rules notices and problems, a session error, the data folder left
+// out, the dry-run summary and the Source folders not read; or how setup stopped before the question.
+void print_start_look(const StartReport& report, const std::filesystem::path& home, std::ostream& out,
+                      std::ostream& err) {
+  print_rules_notices(report.rules_notices, home, out, err);
+  for (const std::string& line : report.rules_problems) err << printable(line) << "\n";
+  if (report.session_error) err << session_error_line(*report.session_error, home) << "\n";
+  print_rules_notices(report.left_out, home, out, err);
+  if (report.plan) {
+    print_plan_summary(*report.plan, home, out);
+    print_source_problems(report.plan->problems, home, err);
+  }
+  if (report.ended == StartReport::Ended::record_unreadable) {
+    err << "foldaway: " << printable(report.database_error) << "\n";
+  }
+}
+
 // `start`: first-time setup. Makes the default rules file if there is none (never replacing one), prints a dry-run
 // summary, asks the Backlog question and ends with how to start the timer. Moves no file. Needs a terminal, which it
-// checks before making anything. Holds the Lock from before the rules file is made until the answer is saved, so a
-// timer Run cannot move the Backlog while the question waits.
+// checks before making anything. The look holds the Lock from before the rules file is made until the answer is
+// saved, so a timer Run cannot move the Backlog while the question waits; the timer advice comes after.
 int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
   if (!has_terminal(hooks)) {
     err << needs_terminal_message("foldaway start") << "\n";
     return 1;
   }
-  // No Recovery: setup moves no file, so it leaves any Run that stopped part way for the next Run to settle. Its
-  // Filesystem is the plain disk (the test-steered one reaches only `run`, `undo` and `fix`).
+  // Its Filesystem is the plain disk (the test-steered one reaches only `run`, `undo` and `fix`).
   RealFilesystem filesystem;
   SystemClock clock;
-  std::optional<LockedSession> session;
-  try {
-    auto taken = LockedSession::take(home, LockedSession::IfNoRecord::create, LockedSession::WhenHeld::refuse,
-                                     filesystem, clock);
-    session.emplace(std::move(std::get<LockedSession>(taken)));
-  } catch (const SessionError& e) {
-    err << session_error_line(e, home) << "\n";
-    return 1;
+  std::variant<tidying::StartQuestion, StartReport> looked = tidying::look_start(home, filesystem, clock, hooks);
+  if (const StartReport* ended = std::get_if<StartReport>(&looked)) {
+    print_start_look(*ended, home, out, err);
+    return start_exit_status(*ended);
   }
-  std::optional<Rules> rules = read_rules(home, RulesPurpose::setup, out, err);
-  if (!rules) return 1;
-  try {
-    session->open_record();
-  } catch (const SessionError& e) {
-    err << session_error_line(e, home) << "\n";
-    return 1;
+  tidying::StartQuestion& question = std::get<tidying::StartQuestion>(looked);
+  print_start_look(question.report(), home, out, err);
+  print_backlog_intro_at_start(out);
+  const bool tidy = ask_yes_no(std::cin, out, kBacklogQuestion);
+  const StartReport report = std::move(question).answer(tidy);
+  if (report.ended == StartReport::Ended::answer_not_saved) {
+    err << "foldaway: " << printable(report.database_error) << "\n";
+    return start_exit_status(report);
   }
-
-  // The summary shows every file the rules would move now, the Backlog included: the question is about them.
-  print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
-  // A Source folder that could not be read is reported (its files are not in the summary) and makes the exit status
-  // 1, as for a dry run; the question is still asked, about the folders that were read.
-  bool source_problems = false;
-  try {
-    // The summary shows what a Run would do, Learned rules included, but the Backlog shown, not held back.
-    const Plan plan = Planner::setup_summary(*session, *rules, hooks);
-    print_plan_summary(plan, home, out);
-    source_problems = report_source_problems(plan, home, err);
-    ask_backlog_at_start(session->record(), plan.planned_at, std::cin, out);
-  } catch (const DatabaseError& e) {
-    err << "foldaway: " << printable(e.what()) << "\n";
-    return 1;
-  }
-  session.reset();
+  print_backlog_answer_at_start(tidy, out);
   print_timer_advice(out);
-  return source_problems ? 1 : 0;
+  return start_exit_status(report);
 }
 
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Reads only.

@@ -76,10 +76,9 @@ void print_notices(const RunReport& report, const std::filesystem::path& home, s
   }
 }
 
-}  // namespace
-
-void print_run(const RunReport& report, const std::filesystem::path& home, bool recovery_shown, std::ostream& out,
-               std::ostream& err) {
+// The whole report, or all but Recovery's outcome when recovery_shown.
+void print_run_report(const RunReport& report, const std::filesystem::path& home, bool recovery_shown,
+                      std::ostream& out, std::ostream& err) {
   using Ended = RunReport::Ended;
   if (report.ended == Ended::before_setup) {
     // For the service's log; `status` works the reason out from the disk.
@@ -103,6 +102,17 @@ void print_run(const RunReport& report, const std::filesystem::path& home, bool 
     err << "foldaway: stopped because the record could not be saved: " << printable(report.record_error)
         << ". The files listed above as moved did move; the rest were not touched.\n";
   }
+}
+
+}  // namespace
+
+void print_run(const RunReport& report, const std::filesystem::path& home, std::ostream& out, std::ostream& err) {
+  print_run_report(report, home, false, out, err);
+}
+
+void print_run_after_question(const RunReport& report, const std::filesystem::path& home, std::ostream& out,
+                              std::ostream& err) {
+  print_run_report(report, home, true, out, err);
 }
 
 namespace {

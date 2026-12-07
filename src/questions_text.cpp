@@ -1,7 +1,6 @@
-#include "start_command.hpp"
+#include "questions_text.hpp"
 
 #include <algorithm>
-#include <optional>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -10,16 +9,9 @@
 #include "local_time.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
-#include "prompt.hpp"
-#include "record.hpp"
 #include "text.hpp"
 
 namespace foldaway {
-namespace {
-
-constexpr const char* kQuestion = "Tidy the Backlog?";
-
-}  // namespace
 
 void print_plan_summary(const Plan& plan, const std::filesystem::path& home, std::ostream& out) {
   out << "What foldaway would do now (a dry run: nothing has moved):\n";
@@ -54,34 +46,30 @@ void print_plan_summary(const Plan& plan, const std::filesystem::path& home, std
   }
 }
 
-void ask_backlog_at_start(Record record, Database::Time planned_at, std::istream& in, std::ostream& out) {
+void print_backlog_intro_at_start(std::ostream& out) {
   out << "The Backlog is the files already in your Source folders and idle now. foldaway can tidy them like any "
          "other file, or leave them alone for good. Files not idle yet, and files that arrive from now on, are tidied "
          "either way.\n";
-  if (ask_yes_no(in, out, kQuestion)) {
-    record.clear_backlog_cutoff();
+}
+
+void print_backlog_answer_at_start(bool tidy, std::ostream& out) {
+  if (tidy) {
     out << "The next Run tidies the Backlog: run \"foldaway run\" now, or let the timer do it once it is started.\n";
     return;
   }
-  record.keep_backlog_cutoff(planned_at);
   out << "The Backlog is left alone for good: files already there and idle now are never moved. "
          "\"foldaway run --backlog\" asks again.\n";
 }
 
-void ask_backlog_again(Record record, std::istream& in, std::ostream& out) {
-  const std::optional<Database::Time> cutoff = record.backlog_cutoff();
-  if (!cutoff) {
-    out << "No Backlog is being left alone: every idle file is tidied.\n";
-    return;
-  }
-  out << "The Backlog, the files that were already in your Source folders and idle on " << local_time(*cutoff)
+void print_no_backlog(std::ostream& out) { out << "No Backlog is being left alone: every idle file is tidied.\n"; }
+
+void print_backlog_intro_again(Database::Time cutoff, std::ostream& out) {
+  out << "The Backlog, the files that were already in your Source folders and idle on " << local_time(cutoff)
       << ", is left alone for good. Yes tidies it in this Run; No keeps leaving it alone.\n";
-  if (ask_yes_no(in, out, kQuestion)) {
-    record.clear_backlog_cutoff();
-    out << "The Backlog is now tidied like any other file.\n";
-  } else {
-    out << "The Backlog is still left alone.\n";
-  }
+}
+
+void print_backlog_answer_again(bool tidy, std::ostream& out) {
+  out << (tidy ? "The Backlog is now tidied like any other file.\n" : "The Backlog is still left alone.\n");
 }
 
 void print_timer_advice(std::ostream& out) {
