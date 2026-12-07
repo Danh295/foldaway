@@ -5,7 +5,7 @@
 #include <utility>
 #include <variant>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
 #include "record.hpp"

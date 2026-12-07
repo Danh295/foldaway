@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "clock.hpp"
-#include "database.hpp"
+#include "journal.hpp"
 #include "hooks.hpp"
 #include "planner.hpp"
 #include "record.hpp"

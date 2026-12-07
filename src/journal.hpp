@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,6 +14,23 @@ namespace foldaway {
 
 // The Journal's words (GLOSSARY.md): a Run is one pass that changes files, and each of its Moves is one file's
 // relocation. The Database stores them; the Mover writes them as it works.
+
+// A time as the Record saves it.
+using Time = std::chrono::system_clock::time_point;
+
+// Anything the database refused, with a message fit to print. Record reads and saves, and the Mover's saves, throw it.
+class DatabaseError : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// The last error a Run met (such as a Source folder it may not read, or a rules file it could not use), as lines of
+// plain text exactly as they were (never escaped: `status` escapes them as it prints), with its time. A later error
+// replaces it.
+struct LastError {
+  std::vector<std::string> lines;
+  Time at;
+};
 
 enum class RunKind { sort, undo, fix };
 

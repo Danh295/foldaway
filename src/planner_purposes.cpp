@@ -3,7 +3,7 @@
 #include <optional>
 #include <string>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "record.hpp"
 #include "hooks.hpp"
 #include "paths.hpp"

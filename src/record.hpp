@@ -7,12 +7,13 @@
 #include <string>
 #include <vector>
 
-#include "database.hpp"
 #include "filesystem.hpp"
 #include "journal.hpp"
 #include "rule.hpp"
 
 namespace foldaway {
+
+class Database;  // the Record's private adapter (database.hpp); only the Session and the Mover hold one
 
 // Whether a Move counts as moved: done, or done and since put back by an undo (undone). The one definition of it.
 constexpr bool counts_as_moved(MoveState state) { return state == MoveState::done || state == MoveState::undone; }
@@ -44,7 +45,7 @@ struct ReceiptFacts {
   std::int64_t id = 0;
   RunKind kind = RunKind::sort;
   RunState state = RunState::running;
-  Database::Time started_at;
+  Time started_at;
   std::optional<std::int64_t> undid;  // for an undo Run: the Run its Moves moved back
   std::vector<Group> groups;          // in the order each group's first Move was planned
   std::int64_t moved = 0;             // Moves that count as moved, those since put back included
@@ -65,16 +66,16 @@ struct StatusFacts {
     std::int64_t id = 0;
     RunKind kind = RunKind::sort;
     RunState state = RunState::running;
-    Database::Time started_at;
+    Time started_at;
     std::int64_t moved = 0;   // Moves that count as moved, those an undo since put back included
     std::int64_t undone = 0;  // of those, put back by an undo
     std::vector<MoveRecord> failed_moves;  // its failed Moves worth showing: the system refused them (move failed)
   };
   // The most recent Run, in any state, with a Move that counts as moved or one the system refused.
   std::optional<LastRun> last_run;
-  std::optional<Database::LastError> last_error;
+  std::optional<LastError> last_error;
   std::vector<MoveRecord> needs_review;  // every needs-review Move not yet resolved, oldest first
-  std::optional<Database::Time> backlog_cutoff;
+  std::optional<Time> backlog_cutoff;
 };
 
 // What a file's story is looked up by: a path (current or earlier, absolute) or a bare name. Names compare as a Mac
@@ -97,7 +98,7 @@ class FileLookup {
 struct StoryMove {
   std::int64_t run_id = 0;
   RunKind run_kind = RunKind::sort;
-  Database::Time run_started_at;
+  Time run_started_at;
   MoveRecord move;
 };
 // A Learned rule just added, and the others for its extension it switched off (at most one is on per extension).
@@ -137,7 +138,9 @@ class RecordUnreadable : public std::runtime_error {
 // locked Session. The unlocked Session hands out an UnlockedRecord (below), which has no locked saves.
 class Record {
  public:
-  explicit Record(Database& database) : database_(&database) {}
+  // Not explicit: a Record is a view of an open Database, so code holding one can pass it where a Record is wanted.
+  // Only the Session and the Mover hold one in src/ (tests/boundaries_test.cpp); tests hold one too.
+  Record(Database& database) : database_(&database) {}  // NOLINT(google-explicit-constructor)
 
   // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, as its
   // Receipt facts. A Run none of whose Moves happened has no Receipt.
@@ -159,7 +162,7 @@ class Record {
   std::vector<LearnedRule> learned_rules_added_by(std::int64_t run_id) const;
 
   // The Backlog cutoff, or nothing when every idle file is tidied.
-  std::optional<Database::Time> backlog_cutoff() const;
+  std::optional<Time> backlog_cutoff() const;
 
   // A Run's kind, or nothing if there is no such Run.
   std::optional<RunKind> run_kind(std::int64_t run_id) const;
@@ -179,19 +182,19 @@ class Record {
   // Small saves (see above for each one's Lock rule).
   // Marks a needs-review Move resolved at this time: a person has looked. Throws if it does not need review or is
   // already resolved.
-  void resolve_review(std::int64_t move_id, Database::Time at);
+  void resolve_review(std::int64_t move_id, Time at);
   // Saves at as the Backlog cutoff unless one is already saved (that one is kept); forgets it (nothing to write when
   // there is none), so the Backlog is tidied like any other file.
-  void keep_backlog_cutoff(Database::Time at);
+  void keep_backlog_cutoff(Time at);
   void clear_backlog_cutoff();
   // Adds an enabled Learned rule made by the fix Run run_id, switching off any other for its extension.
   LearnedRuleAdded add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
-                                    std::int64_t run_id, Database::Time at);
+                                    std::int64_t run_id, Time at);
   // Switches a Learned rule on or off; nothing if there is no such rule.
   std::optional<LearnedRuleSwitched> switch_learned_rule(std::int64_t id, bool on);
   // Saves lines (plain text, one per problem) as the last error with its time, replacing any earlier one (ADR 0006);
   // with no lines, forgets the last error.
-  void save_last_error(const std::vector<std::string>& lines, Database::Time at);
+  void save_last_error(const std::vector<std::string>& lines, Time at);
 
  private:
   Database* database_;

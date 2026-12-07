@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -14,12 +13,6 @@
 struct sqlite3;
 
 namespace foldaway {
-
-// Anything the database refused, with a message fit to print.
-class DatabaseError : public std::runtime_error {
- public:
-  using std::runtime_error::runtime_error;
-};
 
 // The only module that talks to SQLite. It owns the schema and its ordered migrations (the schema version is the
 // database's user-version), and writes the Journal's Runs and Moves. Every write is its own transaction with a
@@ -40,7 +33,7 @@ class Database {
   // The schema version this program writes.
   static int schema_version();
 
-  using Time = std::chrono::system_clock::time_point;
+  using Time = foldaway::Time;
 
   // Starts a Run and saves all its Moves as planned, in one transaction: the intent record. Returns the Run's id
   // and fills move_ids with each Move's id, in the same order as moves.
@@ -89,13 +82,7 @@ class Database {
   // one whose outcome is unknown, so a Run leaves it alone until a person looks.
   std::vector<ReviewHold> paths_needing_review();
 
-  // Status (ticket 12). The last error a Run met (such as a Source folder it may not read, or a rules file it could
-  // not use), as lines of plain text exactly as they were (never escaped: `status` escapes them as it prints), with
-  // its time. A later error replaces it.
-  struct LastError {
-    std::vector<std::string> lines;
-    Time at;
-  };
+  // Status (ticket 12). The last error a Run met (LastError in journal.hpp); a later one replaces it.
   void record_last_error(const std::vector<std::string>& lines, Time at);
   // Forgets the last error, once a Run has read every Source folder. Writes nothing when there is none.
   void clear_last_error();

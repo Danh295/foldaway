@@ -5,7 +5,7 @@
 #include <system_error>
 #include <utility>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "paths.hpp"
 #include "run_safety.hpp"
 

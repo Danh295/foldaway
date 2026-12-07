@@ -2,7 +2,7 @@
 #include <filesystem>
 #include <iosfwd>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "planner.hpp"
 
 namespace foldaway {
@@ -26,7 +26,7 @@ void print_backlog_answer_at_start(bool tidy, std::ostream& out);
 // `run --backlog` with no cutoff saved: there is nothing to ask.
 void print_no_backlog(std::ostream& out);
 // `run --backlog`: the Backlog left alone since cutoff, before the question.
-void print_backlog_intro_again(Database::Time cutoff, std::ostream& out);
+void print_backlog_intro_again(Time cutoff, std::ostream& out);
 // `run --backlog`: what the answer means. Yes: this Run tidies the Backlog; No: it is still left alone.
 void print_backlog_answer_again(bool tidy, std::ostream& out);
 

@@ -19,7 +19,7 @@
 #include "clock.hpp"
 #include "config.hpp"
 #include "rules.hpp"
-#include "database.hpp"
+#include "journal.hpp"
 #include "filesystem.hpp"
 #include "mover.hpp"
 #include "notify.hpp"

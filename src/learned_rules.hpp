@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "record.hpp"
 #include "rule.hpp"
 

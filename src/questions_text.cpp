@@ -63,7 +63,7 @@ void print_backlog_answer_at_start(bool tidy, std::ostream& out) {
 
 void print_no_backlog(std::ostream& out) { out << "No Backlog is being left alone: every idle file is tidied.\n"; }
 
-void print_backlog_intro_again(Database::Time cutoff, std::ostream& out) {
+void print_backlog_intro_again(Time cutoff, std::ostream& out) {
   out << "The Backlog, the files that were already in your Source folders and idle on " << local_time(cutoff)
       << ", is left alone for good. Yes tidies it in this Run; No keeps leaving it alone.\n";
 }

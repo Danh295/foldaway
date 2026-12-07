@@ -3,7 +3,7 @@
 #include <optional>
 #include <utility>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "session.hpp"
 
 namespace foldaway::record_edits {

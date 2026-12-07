@@ -10,6 +10,7 @@
 #include <system_error>
 #include <utility>
 
+#include "database.hpp"
 #include "planner.hpp"
 #include "text.hpp"
 
@@ -158,16 +159,16 @@ std::vector<LearnedRule> Record::learned_rules_added_by(std::int64_t run_id) con
   return database_->learned_rules_added_by(run_id);
 }
 
-std::optional<Database::Time> Record::backlog_cutoff() const { return database_->backlog_cutoff(); }
+std::optional<Time> Record::backlog_cutoff() const { return database_->backlog_cutoff(); }
 
-void Record::resolve_review(std::int64_t move_id, Database::Time at) { database_->resolve_review(move_id, at); }
+void Record::resolve_review(std::int64_t move_id, Time at) { database_->resolve_review(move_id, at); }
 
-void Record::keep_backlog_cutoff(Database::Time at) { database_->keep_backlog_cutoff(at); }
+void Record::keep_backlog_cutoff(Time at) { database_->keep_backlog_cutoff(at); }
 
 void Record::clear_backlog_cutoff() { database_->clear_backlog_cutoff(); }
 
 LearnedRuleAdded Record::add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
-                                          std::int64_t run_id, Database::Time at) {
+                                          std::int64_t run_id, Time at) {
   LearnedRuleAdded added;
   added.id = database_->add_learned_rule(extension, destination, run_id, at, added.switched_off);
   return added;
@@ -180,7 +181,7 @@ std::optional<LearnedRuleSwitched> Record::switch_learned_rule(std::int64_t id, 
   return LearnedRuleSwitched{std::move(*rule), std::move(off)};
 }
 
-void Record::save_last_error(const std::vector<std::string>& lines, Database::Time at) {
+void Record::save_last_error(const std::vector<std::string>& lines, Time at) {
   if (lines.empty()) {
     database_->clear_last_error();
   } else {

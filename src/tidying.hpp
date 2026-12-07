@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "clock.hpp"
-#include "database.hpp"
+#include "journal.hpp"
 #include "filesystem.hpp"
 #include "hooks.hpp"
 #include "mover.hpp"
@@ -134,7 +134,7 @@ class BacklogQuestion {
   // What the Run has gathered so far (notices, Recovery's outcome), shown before the question.
   const RunReport& report() const { return run_.report(); }
   // The saved Backlog cutoff; nothing when no Backlog is being left alone (there is nothing to ask).
-  const std::optional<Database::Time>& cutoff() const { return cutoff_; }
+  const std::optional<Time>& cutoff() const { return cutoff_; }
 
   // The answer. Yes (tidy) clears the cutoff, so this Run tidies the Backlog; No keeps it (and with no cutoff there
   // is nothing to clear). Returns the Run, still open, for the CLI to confirm the answer before it goes on
@@ -145,11 +145,11 @@ class BacklogQuestion {
  private:
   friend std::variant<BacklogQuestion, RunReport> look_backlog(const std::filesystem::path&, Filesystem&,
                                                                const Clock&, const Hooks&);
-  BacklogQuestion(OpenRun run, std::optional<Database::Time> cutoff)
+  BacklogQuestion(OpenRun run, std::optional<Time> cutoff)
       : run_(std::move(run)), cutoff_(cutoff) {}
 
   OpenRun run_;
-  std::optional<Database::Time> cutoff_;
+  std::optional<Time> cutoff_;
 };
 
 // The look for `run --backlog`: begin_run (manual) then the saved cutoff. Returns the question, or the report of a Run

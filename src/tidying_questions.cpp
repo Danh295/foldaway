@@ -2,7 +2,7 @@
 // same open locked Session. The CLI asks between the two (prompt.hpp); nothing here reads the terminal.
 #include <utility>
 
-#include "database.hpp"
+#include "journal.hpp"
 #include "planner.hpp"
 #include "rules.hpp"
 #include "tidying.hpp"
@@ -73,7 +73,7 @@ std::variant<BacklogQuestion, RunReport> look_backlog(const std::filesystem::pat
   std::variant<OpenRun, RunReport> begun = begin_run(home, false, filesystem, clock, hooks);
   if (RunReport* ended = std::get_if<RunReport>(&begun)) return std::move(*ended);
   OpenRun& run = std::get<OpenRun>(begun);
-  std::optional<Database::Time> cutoff;
+  std::optional<Time> cutoff;
   try {
     cutoff = run.session_->record().backlog_cutoff();
   } catch (const DatabaseError& e) {

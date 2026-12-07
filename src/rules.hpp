@@ -4,7 +4,6 @@
 #include <vector>
 
 #include "config.hpp"
-#include "database.hpp"
 #include "record.hpp"
 #include "filesystem.hpp"
 
@@ -19,7 +18,7 @@ namespace foldaway {
 // rules file is known to be usable):
 //   1. read: the rules file under the purpose's missing-file policy;
 //   2. leave_out_own_data_folder: once the data folder is where it will be;
-//   3. add_learned_rules: from the Session's database, last, so they lose every tie.
+//   3. add_learned_rules: from the Session's Record, last, so they lose every tie.
 enum class RulesPurpose {
   run,      // a Run: no rules file means refuse; Learned rules added
   fix,      // `fix`: no rules file means refuse; no Learned rules (it reads them itself, as today)
@@ -73,8 +72,6 @@ class Rules {
   // their own (the rules file's top-level one applies). Only for run, preview and setup; does nothing for check and
   // fix. Throws DatabaseError if they cannot be read.
   void add_learned_rules(const Record& record);
-  // The same, from the raw database: kept only because tests/rules_test.cpp calls it, until ticket 37 may change it.
-  void add_learned_rules(Database& database) { add_learned_rules(Record(database)); }
 
   RulesPurpose purpose() const { return purpose_; }
   const RulesFile& file() const { return file_; }
