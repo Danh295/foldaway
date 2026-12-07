@@ -49,3 +49,5 @@ file edited; command text, order within each stream and exit statuses unchanged 
   folder with the real disk, as before.
 - **Deleted:** `src/fix_command.{hpp,cpp}`, `LockedSession::let_lock_go`. `tidying_fix.cpp` keeps its own `same_file`
   (Record has a private one too): ticket 37 may share it.
+
+Later (2026-12-06): the code review found that the Learned-rules read moving into the look also dropped the identity line and the folder prompt when that read fails. The review fixes reversed it: the failure is kept in the look and reported by the folder check, after the folder checks, as before. See "Review fixes" in 37-contract-cleanup.md.
