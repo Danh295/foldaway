@@ -79,6 +79,9 @@ void print_fix_folder(const FixFolder& folder, const std::string& typed, const F
     case FixFolder::Ended::cannot_go_there:
       print_cannot_go_there(folder.folder, *folder.problem, folder.detail, home, err);
       return;
+    case FixFolder::Ended::record_unreadable:
+      print_nothing_moved(folder.database_error, err);
+      return;
     case FixFolder::Ended::usable:
       break;
   }

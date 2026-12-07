@@ -141,8 +141,12 @@ FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const st
     if (!look.may_ask()) return look;
     look.extension = extension_of(look.path.filename().string());
     if (record && !look.extension.empty()) {
-      for (const LearnedRule& rule : record->enabled_learned_rules()) {
-        if (rule.extension == look.extension) look.learned_for_extension.push_back(rule);
+      try {
+        for (const LearnedRule& rule : record->enabled_learned_rules()) {
+          if (rule.extension == look.extension) look.learned_for_extension.push_back(rule);
+        }
+      } catch (const DatabaseError& e) {
+        look.learned_error = e.what();
       }
     }
   } catch (const DatabaseError& e) {
@@ -167,6 +171,11 @@ FixFolder fix_folder(const std::filesystem::path& home, const Rules& rules, cons
   }
   answer.ended = FixFolder::Ended::usable;
   if (look.extension.empty()) return answer;
+  if (look.learned_error) {
+    answer.ended = FixFolder::Ended::record_unreadable;
+    answer.database_error = *look.learned_error;
+    return answer;
+  }
   if (const Rule* covering = rule_covering(rules.file(), look.extension)) {
     answer.offer = FixFolder::Offer::rules_file_covers;
     answer.covering_rule = covering->name;

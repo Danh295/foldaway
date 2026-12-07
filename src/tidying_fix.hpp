@@ -52,6 +52,9 @@ struct FixLook {
   // The enabled Learned rules for extension when looked at. Read here, under the Lock, so fix_folder needs no
   // Session.
   std::vector<LearnedRule> learned_for_extension;
+  // Raw: why they could not be read. The questions may still be asked: as before the reshape, fix_folder tells it
+  // only once the folder typed has been checked.
+  std::optional<std::string> learned_error;
 
   bool may_ask() const { return ended == Ended::moved_by_foldaway || ended == Ended::in_source; }
 };
@@ -62,6 +65,7 @@ struct FixFolder {
     usable,           // folder may be used: see offer
     not_usable,       // not a full path starting with / or ~/, or it has ".."
     cannot_go_there,  // the Planner's check refused folder: problem (and detail) say why
+    record_unreadable,  // folder may be used, but the look could not read the Learned rules (database_error)
   };
   // Whether to ask "From now on, move .ext files to folder?". Only for an extension no hand-written Rule covers (a
   // Learned rule for it could never fire), never for a file with no extension.
@@ -78,6 +82,7 @@ struct FixFolder {
   Offer offer = Offer::none;
   std::string covering_rule;           // rules_file_covers: the Rule's name
   std::optional<LearnedRule> learned;  // learned_rule_sends
+  std::string database_error;          // record_unreadable: raw
 };
 
 // What the do call did.
