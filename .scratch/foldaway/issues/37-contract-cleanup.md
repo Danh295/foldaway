@@ -71,3 +71,10 @@ From the code review of `core-reshape` (since 1485369), on branch `review-fixes`
   _Avoid_ line now says "session" belongs to the Session.
 - **Escaped once.** `tidying_text.cpp` checked against the old `cli.cpp` and `undo_command.cpp`: each name goes through
   `printable` once, paths through `display_path`, and `describe(UndoSkip)` is fixed words, as before. No change.
+
+Later (2026-12-06, after the second review, user decision: simplify where it helps the architecture): the hand-made
+Mover constructor, `carry_out(plan, rules)` and the `Planner::intent/recheck` overloads that take rules are gone, so
+the Mover comes only from a locked Session. `mover_test` and `recovery_test` changed their setup only (a locked
+Session instead of a hand-made Mover; no assertion changed). Still left for existing tests: the Planner setters, its
+3-argument constructor, `still_settled`, `fix_folder_problem`'s Clock. Left by choice: `fix` reads Learned rules in its
+look, so one switched off while the folder question waits can still be named as "already sends there".

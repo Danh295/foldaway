@@ -4,8 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Direction (ADR 0005, `docs/research/07-friction-and-ux.md`): foldaway is a quick 1-2 month project for terminal-comfortable
-Mac users (first developers and CS students). Claude writes all the code, including the rule matcher; the user asks
+Direction (ADR 0007, which replaces ADR 0005's audience and budget): no outside users for now. The user uses foldaway
+themselves and builds a full TUI and a working GUI on the reshaped core before inviting anyone; no budget is set.
+Claude writes all the code, including the rule matcher; the user asks
 questions to understand C++ and SQL as it goes. Tickets live in `.scratch/foldaway/issues/`, each with its Status
 and an Outcome section recording the decisions made; work them blockers-first. Read `GLOSSARY.md`, `docs/adr/`, and
 `docs/research/SYNTHESIS.md` before designing. Reviews check `CODING_STANDARDS.md`.
@@ -34,7 +35,7 @@ Rules in a TOML file move **idle** files (24 hours by default) from Source folde
 moves files leaves a Receipt; `undo` reverses a Run; `fix <file>` repairs one move and can add a Learned Rule (in the
 database, never the rules file). `foldaway start` does first-time setup (dry-run summary, one question about the
 Backlog); a 30-minute `brew services` timer runs `foldaway run`, which never prompts. Language stays C++ and the platform
-macOS only. Budget 1-2 months.
+macOS only.
 
 Modules (ADR 0007, `.scratch/foldaway/spec-core-reshape.md`): command groups that take plain inputs and return
 reports, never touching streams or standard input: Looking (`looking`: dry run, `why`, `unsorted`, `status`, `log`,
@@ -49,14 +50,15 @@ Filesystem (real seam: real adapter plus a test-build fault-injecting adapter); 
 once). CLI adapter: `cli` parses, asks the questions (`prompt`) and works out exit statuses; the `*_text` renderers
 (`looking_text`, `tidying_text`, `tidying_fix_text`, `questions_text`, `record_edits_text`, `receipt_text`,
 `learned_rules_text`, `session_report`) print reports through the text kit (`text`, `printable`, `paths`).
-`tests/boundaries_test.cpp` enforces the SQLite, Database, file-changing and stream boundaries. Stretch: Watcher
-(FSEventsWatcher plus FakeWatcher). Rules at `~/.config/foldaway/rules.toml`; database under
+`tests/boundaries_test.cpp` enforces the SQLite, Database, file-changing and stream boundaries. Rules at `~/.config/foldaway/rules.toml`; database under
 `~/Library/Application Support/Foldaway/`. The spec is `.scratch/foldaway/spec.md`.
 
 Milestones: M1 rules, dry run, idle check; M2 journaled move, undo, Receipt and `log`, lock (a small throwaway
 prototype of Receipt, `fix`, notification and last-opened data comes first); M3 crash recovery, `start` and Backlog,
 `status`, notifications, `fix` and Learned Rules, `unsorted`, `why`, Homebrew tap with the service timer (v0.1);
-M4 2-3 real users, fixes, README and demo. Stretch: watcher, search by old path, saved position, menu-bar app, `dupes`.
+then the core reshape (`.scratch/foldaway/spec-core-reshape.md`, done); next the TUI and GUI (ADR 0007). Ticket 17 (user
+validation) waits for them. Stretch ideas (watcher, search by old path, menu-bar app, `dupes`...) live in
+`docs/future-ideas.md`.
 
 Invariants: never delete, never overwrite (`name (2).pdf`), same-disk moves only, skip unfinished downloads, write the
 intent record before moving, and flag anything unexplainable as needs-review instead of guessing.
