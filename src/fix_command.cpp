@@ -26,7 +26,7 @@
 #include "planner.hpp"
 #include "printable.hpp"
 #include "prompt.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "rule_engine.hpp"
 #include "text.hpp"
 

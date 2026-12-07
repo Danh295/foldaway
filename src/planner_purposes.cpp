@@ -8,7 +8,7 @@
 #include "hooks.hpp"
 #include "paths.hpp"
 #include "planner.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "rules.hpp"
 #include "session.hpp"
 

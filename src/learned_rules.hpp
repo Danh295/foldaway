@@ -7,7 +7,6 @@
 
 #include "database.hpp"
 #include "record.hpp"
-#include "record_edits.hpp"
 #include "rule.hpp"
 
 namespace foldaway {
@@ -22,11 +21,6 @@ std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem
 
 // One line for each Learned rule switched off because another for its extension was switched on or added.
 void print_switched_off(const std::vector<LearnedRule>& off, const std::filesystem::path& home, std::ostream& out);
-
-// `rules learned off <id>` and `on <id>` switch one Learned rule (a Record edit; ticket 32 reshapes it as a report).
-// The list is Looking's (looking.hpp). Never makes a database. Returns the exit status.
-int switch_learned_rule_command(const std::filesystem::path& home, LearnedSwitch change, std::ostream& out,
-                                std::ostream& err);
 
 // After an undo of Run run_id: one line for each enabled Learned rule that Run added, saying it stays and how to turn
 // it off (story 43). Prints nothing for other Runs.

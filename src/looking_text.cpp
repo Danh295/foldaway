@@ -7,7 +7,7 @@
 #include "paths.hpp"
 #include "printable.hpp"
 #include "receipt.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "service_check.hpp"
 #include "text.hpp"
 

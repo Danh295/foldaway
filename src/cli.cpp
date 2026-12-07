@@ -34,12 +34,13 @@
 #include "session_report.hpp"
 #include "hooks.hpp"
 #include "undo_command.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "service_check.hpp"
 #include "looking.hpp"
 #include "looking_text.hpp"
+#include "record_edits.hpp"
+#include "record_edits_text.hpp"
 #include "fix_command.hpp"
-#include "learned_rules.hpp"
 #include "why_command.hpp"
 #include "version.hpp"
 #include "text.hpp"
@@ -391,6 +392,28 @@ int look(Look look_up, Render render, std::ostream& err) {
   }
 }
 
+// Record edits (record_edits.hpp): whether the edit is made, or was already (exit status 0), rather than there being
+// nothing to edit (1).
+bool edit_made(const ReviewResolveReport& report) {
+  return report.outcome == ReviewResolveReport::Outcome::resolved ||
+         report.outcome == ReviewResolveReport::Outcome::already_resolved;
+}
+bool edit_made(const LearnedSwitchReport& report) { return report.switched.has_value(); }
+
+// Runs one Record edit and renders its report. The exit status for every Record edit, in one place: 0 when the edit is
+// made (edit_made), 1 when there is nothing to edit, and 1 when the Record cannot be read, as for a Looking command.
+template <typename Edit, typename Render>
+int edit(Edit change, Render render, std::ostream& err) {
+  bool made = false;
+  const int status = look(change,
+                          [&](const auto& report) {
+                            render(report);
+                            made = edit_made(report);
+                          },
+                          err);
+  return status != 0 || !made ? 1 : 0;
+}
+
 // `unsorted`: list the Unsorted files, the plain files no Rule matches. Folders and links are not files to sort,
 // so they are not listed. Reads only. The list is for people, not scripts: paths are shortened with "~" and escaped
 // (see printable), so a line is not a path a script can use as it is.
@@ -457,7 +480,8 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   // Runs after an on or off below it, which only says which one to switch.
   learned->callback([&] {
     if (learned_switch) {
-      status = switch_learned_rule_command(home, *learned_switch, out, err);
+      status = edit([&] { return record_edits::switch_learned_rule(home, *learned_switch); },
+                    [&](const LearnedSwitchReport& report) { print_learned_switch(report, home, out, err); }, err);
       return;
     }
     status = look([&] { return looking::learned_rules(home); },
@@ -556,7 +580,10 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
   CLI::App* resolve = review->add_subcommand(
       "resolve", "Mark a Move that needs review resolved, once you have looked; never touches a file");
   resolve->add_option("id", review_move, "The Move's number, as \"foldaway log\" shows it")->required();
-  resolve->callback([&] { status = review_resolve_command(home, review_move, out, err); });
+  resolve->callback([&] {
+    status = edit([&] { return record_edits::review_resolve(home, review_move, SystemClock()); },
+                  [&](const ReviewResolveReport& report) { print_review_resolve(report, home, out, err); }, err);
+  });
 
   if (args.size() <= 1) {
     out << app.help();

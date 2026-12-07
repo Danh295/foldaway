@@ -7,7 +7,7 @@
 #include "paths.hpp"
 #include "printable.hpp"
 #include "record.hpp"
-#include "review_command.hpp"
+#include "review_hint.hpp"
 #include "text.hpp"
 
 namespace foldaway {
