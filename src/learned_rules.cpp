@@ -28,17 +28,16 @@ int rules_learned_command(const std::filesystem::path& home, std::optional<Learn
                           std::ostream& err) {
   try {
     const std::optional<UnlockedSession> session = UnlockedSession::open(home);
-    Database* const database = session ? &session->database() : nullptr;
     if (change) {
-      std::vector<LearnedRule> off;
-      const std::optional<LearnedRule> rule =
-          database ? database->switch_learned_rule(change->id, change->on, off) : std::nullopt;
-      if (!rule) {
+      const std::optional<LearnedRuleSwitched> switched =
+          session ? session->record().switch_learned_rule(change->id, change->on) : std::nullopt;
+      if (!switched) {
         err << "There is no Learned rule " << change->id << ". \"foldaway rules learned\" lists them.\n";
         return 1;
       }
-      out << describe_learned_rule(*rule, home) << " is now " << (rule->enabled ? "on" : "off") << ".\n";
-      print_switched_off(off, home, out);
+      out << describe_learned_rule(switched->rule, home) << " is now " << (switched->rule.enabled ? "on" : "off")
+          << ".\n";
+      print_switched_off(switched->switched_off, home, out);
       return 0;
     }
     const std::vector<LearnedRule> rules = session ? session->record().learned_rules() : std::vector<LearnedRule>{};

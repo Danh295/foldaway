@@ -17,9 +17,9 @@
 #include "clock.hpp"
 #include "session.hpp"
 #include "session_report.hpp"
-#include "database.hpp"
 #include "record.hpp"
 #include "filesystem.hpp"
+#include "database.hpp"
 #include "learned_rules.hpp"
 #include "mover.hpp"
 #include "paths.hpp"
@@ -70,10 +70,10 @@ std::string name_on_disk(const Filesystem& filesystem, const std::filesystem::pa
   return typed;
 }
 
-Found classify(const Filesystem& filesystem, Database* database, const RulesFile& rules,
+Found classify(const Filesystem& filesystem, const std::optional<Record>& record, const RulesFile& rules,
                const std::filesystem::path& path, const FileState& state) {
-  if (database) {
-    if (std::optional<MoveOfFile> move = Record(*database).move_that_left_it_here(filesystem, path, state)) {
+  if (record) {
+    if (std::optional<MoveOfFile> move = record->move_that_left_it_here(filesystem, path, state)) {
       return {Found::Where::moved_by_foldaway, std::move(move)};
     }
   }
@@ -125,9 +125,9 @@ const Rule* rule_covering(const RulesFile& rules, const std::string& extension) 
 }
 
 // The enabled Learned rule that already sends this extension to this folder, if any. Throws DatabaseError.
-std::optional<LearnedRule> enabled_rule_sending(Database& database, const std::string& extension,
+std::optional<LearnedRule> enabled_rule_sending(const Record& record, const std::string& extension,
                                                 const std::filesystem::path& folder) {
-  for (const LearnedRule& rule : Record(database).enabled_learned_rules()) {
+  for (const LearnedRule& rule : record.enabled_learned_rules()) {
     if (rule.extension == extension && rule.destination == folder) return rule;
   }
   return std::nullopt;
@@ -135,17 +135,18 @@ std::optional<LearnedRule> enabled_rule_sending(Database& database, const std::s
 
 // The needs-review Move (not yet resolved) holding this very file, if any: recovery could not tell what became of
 // it, so nothing is done with the file until a person looks (ticket 11).
-std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, Database* database, const FileState& state) {
-  if (!database) return std::nullopt;
-  for (const ReviewHold& hold : Record(*database).holds()) {
+std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, const std::optional<Record>& record,
+                                            const FileState& state) {
+  if (!record) return std::nullopt;
+  for (const ReviewHold& hold : record->holds()) {
     if (same_file(filesystem.file_state(hold.path), state)) return hold.move_id;
   }
   return std::nullopt;
 }
 
-bool refuse_if_held(const Filesystem& filesystem, Database* database, const FileState& state,
+bool refuse_if_held(const Filesystem& filesystem, const std::optional<Record>& record, const FileState& state,
                     const std::filesystem::path& path, const std::filesystem::path& home, std::ostream& err) {
-  const std::optional<std::int64_t> move = held_for_review(filesystem, database, state);
+  const std::optional<std::int64_t> move = held_for_review(filesystem, record, state);
   if (!move) return false;
   err << display_path(path, home) << " is held by a Move that needs review, so \"foldaway fix\" leaves it alone; "
       << review_resolve_hint(*move) << ".\n";
@@ -171,7 +172,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   // file), then the file is placed. The Lock is let go while the user answers, so a timer Run is not turned away
   // meanwhile; everything is looked at again once it is taken back.
   std::optional<LockedSession> first_look;
-  Database* database = nullptr;
+  std::optional<Record> record;
   bool recovered_needs_review = false;
   Found found;
   try {
@@ -182,15 +183,15 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
         first_look.emplace(std::move(*session));
         print_recovery(first_look->recovery(), home, out);
         recovered_needs_review = first_look->recovery().any_needs_review();
-        database = &first_look->database();
+        record.emplace(first_look->record());
       }
     } catch (const SessionError& e) {
       err << session_error_line(e, home) << "\n";
       return 1;
     }
     if (first_look) first_look->let_lock_go();
-    if (refuse_if_held(filesystem, database, *state, path, home, err)) return 1;
-    found = classify(filesystem, database, rules, path, *state);
+    if (refuse_if_held(filesystem, record, *state, path, home, err)) return 1;
+    found = classify(filesystem, record, rules, path, *state);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     return 1;
@@ -235,7 +236,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
   if (!extension.empty()) {
     std::optional<LearnedRule> same;
     try {
-      if (database) same = enabled_rule_sending(*database, extension, *folder);
+      if (record) same = enabled_rule_sending(*record, extension, *folder);
     } catch (const DatabaseError& e) {
       err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
       return 1;
@@ -251,8 +252,8 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
                              "?");
     }
   }
+  record.reset();
   first_look.reset();
-  database = nullptr;
 
   // Second look, under the Lock until the Move is recorded: the file must still be the one the user was asked about,
   // in the same place.
@@ -266,14 +267,14 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
     return 1;
   }
   print_recovery(second_look->recovery(), home, out);
-  database = &second_look->database();
+  record.emplace(second_look->record());
   recovered_needs_review = recovered_needs_review || second_look->recovery().any_needs_review();
   FixOutcome outcome;
   try {
     const std::optional<FileState> now = filesystem.file_state(path);
     // Recovery may just have flagged this file (a Run stopped while the user answered).
-    if (now && refuse_if_held(filesystem, database, *now, path, home, err)) return 1;
-    const Found again = now ? classify(filesystem, database, rules, path, *now) : Found{};
+    if (now && refuse_if_held(filesystem, record, *now, path, home, err)) return 1;
+    const Found again = now ? classify(filesystem, record, rules, path, *now) : Found{};
     const bool same_move = again.move.has_value() == found.move.has_value() &&
                            (!found.move || again.move->id == found.move->id);
     if (now != state || again.where != found.where || !same_move) {
@@ -293,7 +294,7 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
     }
     // fix needs no Planner, but the Mover is made with one until ticket 29.
     const Planner planner(filesystem, clock);
-    outcome = Mover(filesystem, clock, planner, *database).fix(request);
+    outcome = second_look->mover(planner).fix(request);
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before the file is touched.
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
@@ -323,16 +324,15 @@ int fix_command(const std::filesystem::path& home, const RulesFile& rules, const
       // Looked at again under the Lock: another fix may have added the same rule while the user answered. (The other
       // way round is left alone: if a rule that already sent the files here was turned off meanwhile, none is added,
       // because the user was never asked.)
-      if (const std::optional<LearnedRule> same = enabled_rule_sending(*database, extension, *folder)) {
+      if (const std::optional<LearnedRule> same = enabled_rule_sending(*record, extension, *folder)) {
         out << describe_learned_rule(*same, home) << " already sends ." << printable(extension) << " files there.\n";
       } else {
-        std::vector<LearnedRule> off;
-        const std::int64_t id = database->add_learned_rule(extension, *folder, *outcome.run_id, clock.now(), off);
-        const LearnedRule added{id, extension, *folder, true, *outcome.run_id};
+        const LearnedRuleAdded saved = record->add_learned_rule(extension, *folder, *outcome.run_id, clock.now());
+        const LearnedRule added{saved.id, extension, *folder, true, *outcome.run_id};
         out << "Added " << describe_learned_rule(added, home) << ": from now on, idle ." << printable(extension)
             << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
                "rules.\n";
-        print_switched_off(off, home, out);
+        print_switched_off(saved.switched_off, home, out);
       }
     } catch (const DatabaseError& e) {
       err << "foldaway: the Learned rule could not be saved: " << printable(e.what()) << ". The file did move.\n";

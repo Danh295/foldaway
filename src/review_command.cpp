@@ -41,7 +41,7 @@ int review_resolve_command(const std::filesystem::path& home, std::int64_t move_
       out << "Move " << move_id << " is already resolved.\n";
       return 0;
     }
-    session->database().resolve_review(move_id, SystemClock().now());
+    session->record().resolve_review(move_id, SystemClock().now());
     out << "Move " << move_id << " (" << printable(move->original.filename().string())
         << ") is marked resolved. No file was touched.\n";
     if (move->reversed_run) {

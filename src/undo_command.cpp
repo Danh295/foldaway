@@ -103,7 +103,6 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
     return 1;
   }
   print_recovery(session->recovery(), home, out);
-  Database* const database = &session->database();
   const bool recovered_needs_review = session->recovery().any_needs_review();
   // From here on, a Move recovery flagged as needing review makes the exit status 1, as one of undo's own would.
   const auto status_after_recovery = [&](int s) { return recovered_needs_review ? 1 : s; };
@@ -124,7 +123,7 @@ int undo_command(const std::filesystem::path& home, std::optional<std::int64_t> 
       target = *latest;
     }
     const Planner planner(filesystem, clock);
-    outcome = Mover(filesystem, clock, planner, *database).undo(target);
+    outcome = session->mover(planner).undo(target);
   } catch (const DatabaseError& e) {
     // Only reading the record or saving the intent record can fail this way, before any file is touched.
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";

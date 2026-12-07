@@ -44,7 +44,7 @@ class SessionError : public std::runtime_error {
 //   3. recover: Recovery (ADR 0001), before anything new is started.
 // open does all three for the commands that need nothing in between.
 //
-// Temporary until ticket 28: database() hands out the raw database so callers not yet moved keep working.
+// The Session, its Record and the Mover it makes are the only things that reach the database.
 class LockedSession {
  public:
   // Whether opening makes the data folder and the database (`run`, `start`, `fix`'s second look), or opens them only
@@ -85,8 +85,9 @@ class LockedSession {
   // foldaway's Record, once open_record has opened it.
   Record record() const { return Record(*database_); }
 
-  // Temporary until ticket 28: the raw database, once open_record has opened it.
-  Database& database() const { return *database_; }
+  // A Mover working through the Session's Filesystem, Clock and database, once open_record has opened it. Ticket 29
+  // reshapes how the Mover is made (no Planner for recover and undo).
+  Mover mover(const Planner& planner) const { return Mover(*filesystem_, *clock_, planner, *database_); }
 
   // Temporary until ticket 36: `fix`'s first look lets the Lock go while the user answers but still reads the
   // database it opened (to see whether a Learned rule already sends the file's extension to the chosen folder).
@@ -109,9 +110,8 @@ class LockedSession {
 // An unlocked Session: the way the commands that only look (the dry run, `why`, `unsorted`, `status`, `log`, `rules
 // learned`) and the Record edits (`review resolve`, `rules learned on/off`) reach foldaway's Record. It takes no Lock,
 // runs no Recovery and never makes the data folder or the database. Opening still brings an older database's schema up
-// to date, as every command that opens it does.
-//
-// Temporary until ticket 28: database() hands out the raw database so callers not yet moved keep working.
+// to date, as every command that opens it does. It may make the Record edits (resolving a review, switching a Learned
+// rule on or off), which take no Lock today.
 class UnlockedSession {
  public:
   // Returns nothing when there is no Record yet (no database), having made nothing. Throws SessionError
@@ -121,9 +121,6 @@ class UnlockedSession {
 
   // foldaway's Record.
   Record record() const { return Record(*database_); }
-
-  // Temporary until ticket 28: the raw database.
-  Database& database() const { return *database_; }
 
  private:
   explicit UnlockedSession(std::unique_ptr<Database> database) : database_(std::move(database)) {}

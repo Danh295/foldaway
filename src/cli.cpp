@@ -199,7 +199,17 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
     err << session_error_line(e, home) << "\n";
     return 1;
   }
-  Database* const database = &session->database();
+  // The last error is saved through the Record. A save that fails is said on err and counted as the record not being
+  // written (false), but never stops the readable Source folders being tidied.
+  const auto save_last_error = [&](const std::vector<std::string>& lines) {
+    try {
+      session->record().save_last_error(lines, clock.now());
+    } catch (const DatabaseError& e) {
+      err << "foldaway: could not save the last error: " << printable(e.what()) << "\n";
+      return false;
+    }
+    return true;
+  };
   // A timer Run opens the database before reading the rules file, so a rules file it cannot use is saved as the last
   // error and `status` can say why the timer did nothing (nobody reads the timer's own output). Once it is in the
   // record the timer's run exits 0, as for every other problem already recorded; 1 only if it could not be saved.
@@ -207,7 +217,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
     Rules timer_rules = Rules::read(home, RulesPurpose::run);
     if (!timer_rules.usable()) {
       for (const std::string& line : timer_rules.problems()) err << printable(line) << "\n";
-      return update_last_error(*database, timer_rules.problems(), clock.now(), err) ? 0 : 1;
+      return save_last_error(timer_rules.problems()) ? 0 : 1;
     }
     rules.emplace(std::move(timer_rules));
   }
@@ -224,7 +234,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   // Asked under the Lock and before planning, so a Yes tidies the Backlog in this same Run.
   if (backlog) {
     try {
-      ask_backlog_again(*database, std::cin, out);
+      ask_backlog_again(session->record(), std::cin, out);
     } catch (const DatabaseError& e) {
       err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
       return 1;
@@ -237,20 +247,20 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
     run_plan.emplace(Planner::for_run(*session, *rules, hooks));
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
-    update_last_error(*database, {std::string(e.what()) + "; nothing was moved."}, clock.now(), err);
+    save_last_error({std::string(e.what()) + "; nothing was moved."});
     return 1;
   }
   const Plan& plan = run_plan->plan;
   RunOutcome outcome;
   try {
-    outcome = Mover(filesystem, clock, run_plan->planner, *database).carry_out(plan, rules->file());
+    outcome = session->mover(run_plan->planner).carry_out(plan, rules->file());
   } catch (const DatabaseError& e) {
     // Only the intent record can fail this way, before any file is touched. A Source folder that could not be read
     // is still reported, and saved as the last error if the database takes it.
     err << "foldaway: " << printable(e.what()) << "; nothing was moved.\n";
     std::vector<std::string> lines = source_problem_lines(plan, home);
     lines.push_back(std::string(e.what()) + "; nothing was moved.");
-    update_last_error(*database, lines, clock.now(), err);
+    save_last_error(lines);
     report_source_problems(plan, home, err);
     return 1;
   }
@@ -260,7 +270,7 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
   if (!outcome.database_error.empty()) {
     error_lines.push_back("stopped because the record could not be saved: " + outcome.database_error);
   }
-  const bool last_error_saved = update_last_error(*database, error_lines, clock.now(), err);
+  const bool last_error_saved = save_last_error(error_lines);
 
   // Every item in Plan order, under its Source folder: what moved, and what was left alone and why (by the Plan, by
   // the last check, or because the Run stopped first).
@@ -346,7 +356,6 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
     err << session_error_line(e, home) << "\n";
     return 1;
   }
-  Database* const database = &session->database();
 
   // The summary shows every file the rules would move now, the Backlog included: the question is about them.
   print_rules_notices(rules->leave_out_own_data_folder(filesystem), home, out, err);
@@ -358,7 +367,7 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
     const Plan plan = Planner::setup_summary(*session, *rules, hooks);
     print_plan_summary(plan, home, out);
     source_problems = report_source_problems(plan, home, err);
-    ask_backlog_at_start(*database, plan.planned_at, std::cin, out);
+    ask_backlog_at_start(session->record(), plan.planned_at, std::cin, out);
   } catch (const DatabaseError& e) {
     err << "foldaway: " << printable(e.what()) << "\n";
     return 1;

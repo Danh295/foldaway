@@ -54,22 +54,22 @@ void print_plan_summary(const Plan& plan, const std::filesystem::path& home, std
   }
 }
 
-void ask_backlog_at_start(Database& database, Database::Time planned_at, std::istream& in, std::ostream& out) {
+void ask_backlog_at_start(Record record, Database::Time planned_at, std::istream& in, std::ostream& out) {
   out << "The Backlog is the files already in your Source folders and idle now. foldaway can tidy them like any "
          "other file, or leave them alone for good. Files not idle yet, and files that arrive from now on, are tidied "
          "either way.\n";
   if (ask_yes_no(in, out, kQuestion)) {
-    database.clear_backlog_cutoff();
+    record.clear_backlog_cutoff();
     out << "The next Run tidies the Backlog: run \"foldaway run\" now, or let the timer do it once it is started.\n";
     return;
   }
-  database.keep_backlog_cutoff(planned_at);
+  record.keep_backlog_cutoff(planned_at);
   out << "The Backlog is left alone for good: files already there and idle now are never moved. "
          "\"foldaway run --backlog\" asks again.\n";
 }
 
-void ask_backlog_again(Database& database, std::istream& in, std::ostream& out) {
-  const std::optional<Database::Time> cutoff = Record(database).backlog_cutoff();
+void ask_backlog_again(Record record, std::istream& in, std::ostream& out) {
+  const std::optional<Database::Time> cutoff = record.backlog_cutoff();
   if (!cutoff) {
     out << "No Backlog is being left alone: every idle file is tidied.\n";
     return;
@@ -77,7 +77,7 @@ void ask_backlog_again(Database& database, std::istream& in, std::ostream& out) 
   out << "The Backlog, the files that were already in your Source folders and idle on " << local_time(*cutoff)
       << ", is left alone for good. Yes tidies it in this Run; No keeps leaving it alone.\n";
   if (ask_yes_no(in, out, kQuestion)) {
-    database.clear_backlog_cutoff();
+    record.clear_backlog_cutoff();
     out << "The Backlog is now tidied like any other file.\n";
   } else {
     out << "The Backlog is still left alone.\n";

@@ -71,9 +71,6 @@ class Database {
   // Removes a Run none of whose Moves happened, with its Moves, so a pass that moved nothing leaves no record.
   // Refuses (throws) if any of its Moves is done.
   void forget_run(std::int64_t run_id);
-  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with
-  // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
-  std::vector<RunRecord> runs_newest_first();
 
   // Recovery (tickets 10 and 11). Every planned Move, of any kind of Run, oldest first; an undo Run's Move names the
   // Move it reverses, so settling it as done can go through mark_reversed.
@@ -137,9 +134,6 @@ class Database {
   StatusRecord status(const std::string& failure_words);
 
   // fix and Learned rules (ticket 14).
-  // The done Moves of sort and fix Runs whose file had this disk and inode, newest first: the candidates for "foldaway
-  // moved this file". The caller checks that the file is still at the Move's destination.
-  std::vector<MoveOfFile> done_moves_of_file(std::uint64_t disk, std::uint64_t inode);
   // Adds an enabled Learned rule made by a fix Run and returns its id. In the same transaction every other enabled
   // Learned rule for that extension is switched off (and listed in switched_off), so at most one is on per extension.
   std::int64_t add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
@@ -153,6 +147,15 @@ class Database {
   std::optional<LearnedRule> switch_learned_rule(std::int64_t id, bool on, std::vector<LearnedRule>& switched_off);
 
  private:
+  // Read only by the Record, which answers in glossary words from them.
+  friend class Record;
+  // Every Run with a Move that is done, undone, or may have happened (planned or needs review), newest first, with
+  // its Moves and Skip counts: what the Receipts are made from. A Run none of whose Moves happened is left out.
+  std::vector<RunRecord> runs_newest_first();
+  // The done Moves of sort and fix Runs whose file had this disk and inode, newest first: the candidates for "foldaway
+  // moved this file". The caller checks that the file is still at the Move's destination.
+  std::vector<MoveOfFile> done_moves_of_file(std::uint64_t disk, std::uint64_t inode);
+
   enum class IfMissing { create, fail };
   Database(const std::filesystem::path& path, IfMissing if_missing);
   void exec(const char* sql);
