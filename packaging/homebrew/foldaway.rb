@@ -10,9 +10,9 @@
 class Foldaway < Formula
   desc "Tidies your Downloads once you're done with them and puts anything back"
   homepage "https://github.com/Danh295/foldaway"
-  url "https://github.com/Danh295/foldaway/archive/refs/tags/v0.1.0.tar.gz"
+  url "https://github.com/Danh295/foldaway/archive/refs/tags/v0.1.1.tar.gz"
   # Filled in at release time from the tagged tarball (RELEASING.md, step 4).
-  sha256 "1594d136c20f9c8ef97bd2be5e78a1e1c03c787229662d9ee6b9452b6d85c54b"
+  sha256 "84ba3bf35bcf98bd116263dcce87949afa19e045e7781a4aa9b31d9dedd80e6b"
   license "MIT"
 
   depends_on "cmake" => :build
