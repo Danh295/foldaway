@@ -119,6 +119,10 @@ class UnlockedSession {
   // database's words, raw.
   static std::optional<UnlockedSession> open(const std::filesystem::path& home);
 
+  // The Filesystem the commands that only look plan with: always the real disk (the one test builds can steer reaches
+  // only the commands that change files). Static, since a Looking command plans whether or not there is a Record.
+  static const Filesystem& filesystem();
+
   // foldaway's Record: its reads and the Record edits only (record.hpp).
   UnlockedRecord record() const { return UnlockedRecord(*database_); }
 

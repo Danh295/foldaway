@@ -49,7 +49,7 @@ add_library(foldaway_core STATIC src/cli.cpp src/config.cpp src/paths.cpp src/ru
                           src/local_time.cpp src/service_check.cpp
                           src/mover_fix.cpp src/fix_command.cpp src/learned_rules.cpp src/rules.cpp
                           src/prompt.cpp src/start_command.cpp
-                          src/why_command.cpp src/text.cpp src/hooks.cpp src/session.cpp src/session_report.cpp
+                          src/text.cpp src/hooks.cpp src/session.cpp src/session_report.cpp
                           src/record.cpp src/looking.cpp src/looking_text.cpp
                           src/record_edits.cpp src/record_edits_text.cpp)
 target_include_directories(foldaway_core PUBLIC src PRIVATE ${CMAKE_BINARY_DIR}/generated)
