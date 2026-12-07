@@ -99,6 +99,17 @@ struct StoryMove {
   Database::Time run_started_at;
   MoveRecord move;
 };
+// A Learned rule just added, and the others for its extension it switched off (at most one is on per extension).
+struct LearnedRuleAdded {
+  std::int64_t id = 0;
+  std::vector<LearnedRule> switched_off;
+};
+// A Learned rule as it is after switching it on or off, and the others for its extension that switching on turned off.
+struct LearnedRuleSwitched {
+  LearnedRule rule;
+  std::vector<LearnedRule> switched_off;
+};
+
 // A file's story: the Moves of sort and fix Runs that carried one file, oldest first, joined where a fix Move starts
 // from the destination of an earlier Move that counts as moved. An undo Run's Moves are told through the Move's
 // put_back_by.
@@ -108,7 +119,12 @@ using FileStory = std::vector<StoryMove>;
 // Run states as enumerations. A view: it does not own the database, which must outlive it. Reads throw DatabaseError.
 //
 // Ticket 25 covered status, `review resolve`'s lookup, the holds, the Learned rules, the Backlog cutoff and the Run
-// undo takes; ticket 26 the Receipts; ticket 27 a file's story and "a file foldaway moved". The small saves (28) follow.
+// undo takes; ticket 26 the Receipts; ticket 27 a file's story and "a file foldaway moved"; ticket 28 the small saves.
+//
+// The small saves never touch a file and throw DatabaseError. Each keeps its Lock rule, which the caller's Session
+// gives: resolving a review and switching a Learned rule on or off are Record edits made without the Lock (an unlocked
+// Session); keeping or clearing the Backlog cutoff, adding a Learned rule and saving the last error are made inside a
+// locked Session.
 class Record {
  public:
   explicit Record(Database& database) : database_(&database) {}
@@ -149,6 +165,23 @@ class Record {
   // another name is not taken for the file foldaway moved. Nothing if there is no such Move.
   std::optional<MoveOfFile> move_that_left_it_here(const Filesystem& filesystem, const std::filesystem::path& path,
                                                    const FileState& state) const;
+
+  // Small saves (see above for each one's Lock rule).
+  // Marks a needs-review Move resolved at this time: a person has looked. Throws if it does not need review or is
+  // already resolved.
+  void resolve_review(std::int64_t move_id, Database::Time at);
+  // Saves at as the Backlog cutoff unless one is already saved (that one is kept); forgets it (nothing to write when
+  // there is none), so the Backlog is tidied like any other file.
+  void keep_backlog_cutoff(Database::Time at);
+  void clear_backlog_cutoff();
+  // Adds an enabled Learned rule made by the fix Run run_id, switching off any other for its extension.
+  LearnedRuleAdded add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
+                                    std::int64_t run_id, Database::Time at);
+  // Switches a Learned rule on or off; nothing if there is no such rule.
+  std::optional<LearnedRuleSwitched> switch_learned_rule(std::int64_t id, bool on);
+  // Saves lines (plain text, one per problem) as the last error with its time, replacing any earlier one (ADR 0006);
+  // with no lines, forgets the last error.
+  void save_last_error(const std::vector<std::string>& lines, Database::Time at);
 
  private:
   Database* database_;

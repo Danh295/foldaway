@@ -160,6 +160,34 @@ std::vector<LearnedRule> Record::learned_rules_added_by(std::int64_t run_id) con
 
 std::optional<Database::Time> Record::backlog_cutoff() const { return database_->backlog_cutoff(); }
 
+void Record::resolve_review(std::int64_t move_id, Database::Time at) { database_->resolve_review(move_id, at); }
+
+void Record::keep_backlog_cutoff(Database::Time at) { database_->keep_backlog_cutoff(at); }
+
+void Record::clear_backlog_cutoff() { database_->clear_backlog_cutoff(); }
+
+LearnedRuleAdded Record::add_learned_rule(const std::string& extension, const std::filesystem::path& destination,
+                                          std::int64_t run_id, Database::Time at) {
+  LearnedRuleAdded added;
+  added.id = database_->add_learned_rule(extension, destination, run_id, at, added.switched_off);
+  return added;
+}
+
+std::optional<LearnedRuleSwitched> Record::switch_learned_rule(std::int64_t id, bool on) {
+  std::vector<LearnedRule> off;
+  std::optional<LearnedRule> rule = database_->switch_learned_rule(id, on, off);
+  if (!rule) return std::nullopt;
+  return LearnedRuleSwitched{std::move(*rule), std::move(off)};
+}
+
+void Record::save_last_error(const std::vector<std::string>& lines, Database::Time at) {
+  if (lines.empty()) {
+    database_->clear_last_error();
+  } else {
+    database_->record_last_error(lines, at);
+  }
+}
+
 std::optional<RunKind> Record::run_kind(std::int64_t run_id) const { return database_->run_kind(run_id); }
 
 std::optional<std::int64_t> Record::latest_undoable_run() const { return database_->latest_undoable_run(); }
