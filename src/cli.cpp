@@ -94,9 +94,9 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
 // Whether the questions can be asked: standard input is a terminal, or a test hook says to take it as one.
 bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is_terminal(); }
 
-// The clock a manual Run or a dry run plans with. Just before the readiness check's wait, it says on says (standard
-// error, so standard output keeps only the result) that it is waiting, so a command in a terminal does not look as
-// if it has hung. Nothing is said for a wait of 0 (a test hook's), nor without says.
+// The clock a command that plans (a manual Run, a dry run, `start`, `why`) plans with. Just before the readiness
+// check's wait, it writes to says (standard error, so standard output keeps only the result) that it is waiting, so a
+// command in a terminal does not look as if it has hung. Nothing is said for a wait of 0 (a test hook's), nor without says.
 class SayingClock final : public Clock {
  public:
   explicit SayingClock(std::ostream* says) : says_(says) {}
@@ -346,7 +346,7 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
   }
   // Its Filesystem is the plain disk (the test-steered one reaches only `run`, `undo` and `fix`).
   RealFilesystem filesystem;
-  SystemClock clock;
+  const SayingClock clock(waiting_said_on(hooks, err));
   std::variant<tidying::StartQuestion, StartReport> looked = tidying::look_start(home, filesystem, clock, hooks);
   if (const StartReport* ended = std::get_if<StartReport>(&looked)) {
     print_start_look(*ended, home, out, err);
@@ -491,7 +491,7 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
       status = 1;
       return;
     }
-    SystemClock clock;
+    const SayingClock clock(waiting_said_on(hooks, err));
     status = look([&] { return looking::why(home, *rules, why_target, clock, hooks); },
                   [&](const WhyReport& report) {
                     print_rules_notices(report.left_out, home, out, err);

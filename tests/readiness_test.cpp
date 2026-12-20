@@ -254,3 +254,29 @@ TEST(Readiness, TimersRunNeverSaysItIsWaiting) {
   EXPECT_FALSE(contains(result.err, "Checking that files")) << result.err;
   EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "report.pdf"));
 }
+
+TEST(Readiness, StartSaysItIsWaitingToo) {
+  // A new user's first command: its dry-run summary waits on the check too.
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto start = sandbox.run_with_answers({"start"}, "n\n");
+
+  EXPECT_EQ(start.exit_status, 0) << start.err;
+  EXPECT_TRUE(contains(start.err, kWaitLine)) << start.err;
+  EXPECT_FALSE(contains(start.out, "Checking that files")) << start.out;
+}
+
+TEST(Readiness, WhySaysItIsWaitingToo) {
+  harness::Sandbox sandbox;  // no setup, so no Backlog holds the file back from the check
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto why = sandbox.run_with_answers({"why", "report.pdf"}, "");
+
+  EXPECT_TRUE(contains(why.err, kWaitLine)) << why.err;
+  EXPECT_FALSE(contains(why.out, "Checking that files")) << why.out;
+}

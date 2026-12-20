@@ -14,7 +14,8 @@ Found by the ticket 18 demo worker (2026-12-06).
 
 ## Outcome (2026-12-20)
 
-602/602 tests pass on a clean build with sanitizers. A manual `run`, `run --backlog` and `run --dry-run` print
+604/604 tests pass on a clean build with sanitizers. A manual `run`, `run --backlog`, `run --dry-run`, `start` (a new user's first command, whose
+dry-run summary waits too) and `why` print
 `Checking that files have finished downloading...` (the glossary's Settled file: "judged finished downloading") just
 before the readiness check's wait, and only when that wait happens: at least one file reached the check and the wait
 is longer than 0.
@@ -29,7 +30,5 @@ Decisions:
 - `run --scheduled` gets a silent clock, so the service log never shows it.
 - The hook `FOLDAWAY_TEST_ASSUME_TERMINAL` now also makes standard error count as a terminal (documented in
   `src/hooks.hpp` and `tests/harness.hpp`). No exact-text test changed: the harness's settle wait is 0, which says
-  nothing. Five new tests in `tests/readiness_test.cpp` (1-second wait) prove the line for a Run and a dry run, and
-  its absence with no file to check, outside a terminal, and for the timer's Run.
-- Left out on purpose: `why` and `start` also wait for the check and say nothing. They are outside this ticket; the
-  same clock would cover them in a line each.
+  nothing. Seven new tests in `tests/readiness_test.cpp` (1-second wait) prove the line for a Run, a dry run,
+  `start` and `why`, and its absence with no file to check, outside a terminal, and for the timer's Run.
