@@ -14,8 +14,8 @@ Found by the ticket 18 demo worker (2026-12-06).
 
 ## Outcome (2026-12-20)
 
-604/604 tests pass on a clean build with sanitizers. A manual `run`, `run --backlog`, `run --dry-run`, `start` (a new user's first command, whose
-dry-run summary waits too) and `why` print
+604/604 tests pass on a clean build with sanitizers. A manual `run`, `run --backlog`, `run --dry-run`, `start` (a
+new user's first command, whose dry-run summary waits too) and `why` print
 `Checking that files have finished downloading...` (the glossary's Settled file: "judged finished downloading") just
 before the readiness check's wait, and only when that wait happens: at least one file reached the check and the wait
 is longer than 0.

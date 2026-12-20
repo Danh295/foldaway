@@ -96,7 +96,8 @@ bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is
 
 // The clock a command that plans (a manual Run, a dry run, `start`, `why`) plans with. Just before the readiness
 // check's wait, it writes to says (standard error, so standard output keeps only the result) that it is waiting, so a
-// command in a terminal does not look as if it has hung. Nothing is said for a wait of 0 (a test hook's), nor without says.
+// command in a terminal does not look as if it has hung. Nothing is said for a wait of 0 (a test hook's), nor
+// without says.
 class SayingClock final : public Clock {
  public:
   explicit SayingClock(std::ostream* says) : says_(says) {}
