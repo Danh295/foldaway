@@ -14,6 +14,10 @@ bool input_is_terminal() {
   return ::isatty(STDIN_FILENO) == 1;
 }
 
+bool error_is_terminal() {
+  return ::isatty(STDERR_FILENO) == 1;
+}
+
 std::string needs_terminal_message(const std::string& command) {
   return "\"" + command + "\" asks a question, so it needs a terminal. Run it in Terminal.";
 }
