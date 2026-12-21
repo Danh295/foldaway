@@ -178,7 +178,8 @@ Source folder ~/Downloads
 $ foldaway run
 ...
 Moved 3 files; 3 items left alone.
-Receipt saved: "foldaway log" shows it; "foldaway undo --run 1" puts these files back.
+Receipt saved: "foldaway log" shows it.
+"foldaway undo --run 1" puts these files back.
 ```
 
 A Run that moves nothing leaves no record. Only one command that changes files can run at a time; others refuse with a
@@ -236,8 +237,11 @@ todo.txt is in the Source folder ~/Downloads.
 Where should it go? Type a folder starting with / or ~/ (nothing cancels): ~/Documents/Notes
 From now on, move .txt files to ~/Documents/Notes? [y/N] y
 Moved ~/Downloads/todo.txt -> ~/Documents/Notes/todo.txt
-Added Learned rule 1 (.txt -> ~/Documents/Notes): from now on, idle .txt files that no Rule in your rules file matches go there. "foldaway rules learned" lists Learned rules.
-Receipt saved: "foldaway log" shows it; "foldaway undo --run 2" puts it back where foldaway first found it.
+Added Learned rule 1 (.txt -> ~/Documents/Notes).
+From now on, idle .txt files go there; Rules in your rules file still win.
+"foldaway rules learned" lists Learned rules.
+Receipt saved: "foldaway log" shows it.
+"foldaway undo --run 2" puts it back where foldaway first found it.
 ```
 
 If your rules file already covers the extension, `fix` moves the file and tells you to edit the rules file instead:

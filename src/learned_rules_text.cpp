@@ -15,7 +15,8 @@ std::string describe_learned_rule(const LearnedRule& rule, const std::filesystem
 
 void print_switched_off(const std::vector<LearnedRule>& off, const std::filesystem::path& home, std::ostream& out) {
   for (const LearnedRule& rule : off) {
-    out << "Turned off " << describe_learned_rule(rule, home) << ": only one Learned rule is on for each extension.\n";
+    out << "Turned off " << describe_learned_rule(rule, home) << ".\n"
+        << "Only one Learned rule is on for each extension.\n";
   }
 }
 

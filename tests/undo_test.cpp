@@ -39,8 +39,8 @@ std::string read(const fs::path& p) {
   return text.str();
 }
 
-// The words of a command the program printed between double quotes after "Receipt saved: ...; ", split on spaces:
-// the undo command exactly as `run` printed it.
+// The words of a command the program printed between double quotes on the line after "Receipt saved: ...", split
+// on spaces: the undo command exactly as `run` printed it.
 std::vector<std::string> printed_undo_command(const std::string& out) {
   const std::string marker = "\"foldaway undo";
   const std::size_t start = out.find(marker);

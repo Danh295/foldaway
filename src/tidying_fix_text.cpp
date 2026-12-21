@@ -152,10 +152,11 @@ void print_fix(const FixReport& report, const FixLook& look, const std::filesyst
       print_already_sends(*report.learned_rule, look.extension, home, out);
       break;
     case FixReport::Learning::added:
-      out << "Added " << describe_learned_rule(*report.learned_rule, home) << ": from now on, idle ."
-          << printable(look.extension)
-          << " files that no Rule in your rules file matches go there. \"foldaway rules learned\" lists Learned "
-             "rules.\n";
+      // Short lines, so each fits an 80-column terminal for typical paths (ticket 40).
+      out << "Added " << describe_learned_rule(*report.learned_rule, home) << ".\n"
+          << "From now on, idle ." << printable(look.extension)
+          << " files go there; Rules in your rules file still win.\n"
+          << "\"foldaway rules learned\" lists Learned rules.\n";
       print_switched_off(report.switched_off, home, out);
       break;
     case FixReport::Learning::not_saved:
@@ -163,7 +164,7 @@ void print_fix(const FixReport& report, const FixLook& look, const std::filesyst
           << ". The file did move.\n";
       break;
   }
-  out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *outcome.run_id
+  out << "Receipt saved: \"foldaway log\" shows it.\n\"foldaway undo --run " << *outcome.run_id
       << "\" puts it back where foldaway first found it.\n";
 }
 
