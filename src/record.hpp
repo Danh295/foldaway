@@ -36,7 +36,8 @@ class SkipTally {
 
 // One Run's Receipt facts: what the Receipt printer renders.
 struct ReceiptFacts {
-  // Moves that count as moved, of one Rule into one folder, in the order they were planned.
+  // Moves that count as moved, of one Rule into one folder, by file name in the order people read names
+  // (name_order_key in text.hpp).
   struct Group {
     std::string rule_name;
     std::filesystem::path folder;
@@ -47,7 +48,8 @@ struct ReceiptFacts {
   RunState state = RunState::running;
   Time started_at;
   std::optional<std::int64_t> undid;  // for an undo Run: the Run its Moves moved back
-  std::vector<Group> groups;          // in the order each group's first Move was planned
+  // In the order each group's first Move was planned; looking::log then puts them in Rule order.
+  std::vector<Group> groups;
   std::int64_t moved = 0;             // Moves that count as moved, those since put back included
   std::int64_t put_back = 0;          // of those, put back by an undo (still listed, so the history stays whole)
   std::int64_t unfinished = 0;        // planned, not yet recorded as moved

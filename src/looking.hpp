@@ -41,7 +41,9 @@ struct StatusReport {
   StatusFacts record;  // the last Run, last error, Moves needing review and Backlog cutoff
 };
 
-// `log`: every Receipt, newest first (empty: no Run has moved a file).
+// `log`: every Receipt, newest first (empty: no Run has moved a file). Each Receipt's groups come in Rule order: the
+// rules file's Rules in the order written there, then the Learned rules by number, then any Rule no longer in either
+// (a rules file that is missing or cannot be used counts as holding none), in the order its first Move was planned.
 struct LogReport {
   std::vector<ReceiptFacts> receipts;
 };

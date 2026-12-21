@@ -38,6 +38,9 @@ struct RulesNotice {
   std::filesystem::path path;
 };
 
+// The name a Learned rule goes by in Receipts and the Plan: "Learned rule 3 (.xyz)".
+std::string learned_rule_name(const LearnedRule& rule);
+
 // What a command that needs the rules file says when there is none: plain text, not escaped.
 std::string no_rules_file_text(const std::filesystem::path& path);
 

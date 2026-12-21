@@ -10,14 +10,9 @@
 #include "text.hpp"
 
 namespace foldaway {
-namespace {
-
-// The name a Learned rule goes by in Receipts and the Plan: "Learned rule 3 (.xyz)".
 std::string learned_rule_name(const LearnedRule& rule) {
   return "Learned rule " + std::to_string(rule.id) + " (." + rule.extension + ")";
 }
-
-}  // namespace
 
 std::string no_rules_file_text(const std::filesystem::path& path) {
   return "No rules file yet at " + path.string() +

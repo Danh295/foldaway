@@ -2,6 +2,7 @@
 #include <concepts>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace foldaway {
 
@@ -22,5 +23,10 @@ std::string lowercase(std::string text);
 // plus a combining mark are made the same (Unicode decomposed form), then letter case is folded for every
 // alphabet, not just A-Z. Text that is not valid UTF-8 falls back to A-Z lowercasing.
 std::string fold_name(const std::string& text);
+
+// What file names sort by, in the order people read them, as Finder lists a folder: the folded name first (letter case
+// and accent spelling ignored), then the name's own bytes, so names that fold the same (possible on a case-sensitive
+// disk) still come in one fixed order and the order never changes between runs. Compare two keys with <.
+std::pair<std::string, std::string> name_order_key(const std::string& name);
 
 }  // namespace foldaway
