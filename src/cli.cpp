@@ -94,6 +94,31 @@ int rules_check(const std::filesystem::path& home, std::ostream& out, std::ostre
 // Whether the questions can be asked: standard input is a terminal, or a test hook says to take it as one.
 bool has_terminal(const Hooks& hooks) { return hooks.assume_terminal || input_is_terminal(); }
 
+// The clock a command that plans (a manual Run, a dry run, `start`, `why`) plans with. Just before the readiness
+// check's wait, it writes to says (standard error, so standard output keeps only the result) that it is waiting, so a
+// command in a terminal does not look as if it has hung. Nothing is said for a wait of 0 (a test hook's), nor
+// without says.
+class SayingClock final : public Clock {
+ public:
+  explicit SayingClock(std::ostream* says) : says_(says) {}
+  std::chrono::system_clock::time_point now() const override { return clock_.now(); }
+  void wait(std::chrono::seconds how_long) const override {
+    if (says_ != nullptr && how_long.count() > 0) {
+      *says_ << "Checking that files have finished downloading...\n" << std::flush;
+    }
+    clock_.wait(how_long);
+  }
+
+ private:
+  SystemClock clock_;
+  std::ostream* says_;
+};
+
+// Where a command says it is waiting: err when it is a terminal (or a test hook says to take it as one), else nowhere.
+std::ostream* waiting_said_on(const Hooks& hooks, std::ostream& err) {
+  return hooks.assume_terminal || error_is_terminal() ? &err : nullptr;
+}
+
 // The exit status of each Looking command, worked out from its report: the rules for every Looking command, in one
 // place (with look below). A Source folder that could not be read makes it 1; `why` is 1 when it found nothing.
 int exit_status(const StatusReport&) { return 0; }
@@ -131,7 +156,7 @@ int look(Look look_up, Render render, std::ostream& err) {
 int dry_run(const std::filesystem::path& home, const Hooks& hooks, std::ostream& out, std::ostream& err) {
   std::optional<Rules> rules = read_rules(home, RulesPurpose::preview, out, err);
   if (!rules) return 1;
-  SystemClock clock;
+  const SayingClock clock(waiting_said_on(hooks, err));
   return look([&] { return looking::dry_run(home, *rules, clock, hooks); },
               [&](const DryRunReport& report) {
                 print_rules_notices(report.left_out, home, out, err);
@@ -233,7 +258,8 @@ int real_run(const std::filesystem::path& home, bool scheduled, bool backlog, co
     return 1;
   }
   const std::unique_ptr<Filesystem> filesystem = command_filesystem(hooks);
-  SystemClock clock;
+  // The timer's Run says nothing about the wait: its output goes to the service log.
+  const SayingClock clock(scheduled ? nullptr : waiting_said_on(hooks, err));
   if (backlog) {
     const RunReport report = backlog_run(home, *filesystem, clock, hooks, out);
     print_run_after_question(report, home, out, err);
@@ -321,7 +347,7 @@ int start(const std::filesystem::path& home, const Hooks& hooks, std::ostream& o
   }
   // Its Filesystem is the plain disk (the test-steered one reaches only `run`, `undo` and `fix`).
   RealFilesystem filesystem;
-  SystemClock clock;
+  const SayingClock clock(waiting_said_on(hooks, err));
   std::variant<tidying::StartQuestion, StartReport> looked = tidying::look_start(home, filesystem, clock, hooks);
   if (const StartReport* ended = std::get_if<StartReport>(&looked)) {
     print_start_look(*ended, home, out, err);
@@ -466,7 +492,7 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
       status = 1;
       return;
     }
-    SystemClock clock;
+    const SayingClock clock(waiting_said_on(hooks, err));
     status = look([&] { return looking::why(home, *rules, why_target, clock, hooks); },
                   [&](const WhyReport& report) {
                     print_rules_notices(report.left_out, home, out, err);

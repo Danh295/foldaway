@@ -12,7 +12,8 @@
 //   them all off.
 // - Prompts: run() gives the program /dev/null as standard input (not a terminal), so a command that asks (`start`,
 //   `run --backlog`, `fix`) refuses instead of waiting and no test hangs. run_with_answers() pipes answer lines in
-//   and sets FOLDAWAY_TEST_ASSUME_TERMINAL=1, so `input_is_terminal()` (`src/prompt.hpp`) treats the pipe as a terminal.
+//   and sets FOLDAWAY_TEST_ASSUME_TERMINAL=1, so the program treats the pipe (and its standard error) as a terminal,
+//   as `input_is_terminal()` and `error_is_terminal()` (`src/prompt.hpp`) would for a real one.
 // - Two commands at once: start_answering() starts the program with its standard input left open and returns a
 //   Running, so a test can wait for a question, run another command meanwhile, then answer.
 #pragma once

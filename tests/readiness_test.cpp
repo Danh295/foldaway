@@ -184,3 +184,99 @@ TEST(Readiness, BravesHiddenTempFileIsPlannedOnceItBecomesTheFinalName) {
   EXPECT_TRUE(contains(after.out, "photo.zip -> ~/Sorted/photo.zip (Rule \"Everything\")")) << after.out;
   EXPECT_FALSE(contains(after.out, "still downloading")) << after.out;
 }
+
+// Ticket 38: the readiness check's wait is said on standard error, so a Run in a terminal does not look as if it has
+// hung; standard output keeps only the result. run_with_answers makes the program take its standard input and error as
+// a terminal (FOLDAWAY_TEST_ASSUME_TERMINAL).
+const char* kWaitLine = "Checking that files have finished downloading...\n";
+
+TEST(Readiness, RunInATerminalSaysItIsWaitingBeforeTheCheck) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run_with_answers({"run"}, "");
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_EQ(result.err, kWaitLine);
+  EXPECT_FALSE(contains(result.out, "Checking that files")) << result.out;
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "report.pdf"));
+}
+
+TEST(Readiness, DryRunInATerminalSaysItIsWaitingBeforeTheCheck) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run_with_answers({"run", "--dry-run"}, "");
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_EQ(result.err, kWaitLine);
+  EXPECT_TRUE(contains(result.out, "report.pdf -> ~/Sorted/report.pdf")) << result.out;
+}
+
+TEST(Readiness, NoWaitLineWhenNoFileNeedsTheCheck) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "movie.mp4.crdownload");  // left alone by its name, so nothing waits
+
+  auto result = sandbox.run_with_answers({"run", "--dry-run"}, "");
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_FALSE(contains(result.err, "Checking that files")) << result.err;
+}
+
+TEST(Readiness, NoWaitLineOutsideATerminal) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run({"run", "--dry-run"});
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_FALSE(contains(result.err, "Checking that files")) << result.err;
+  EXPECT_TRUE(contains(result.out, "report.pdf -> ~/Sorted/report.pdf")) << result.out;
+}
+
+TEST(Readiness, TimersRunNeverSaysItIsWaiting) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto result = sandbox.run_with_answers({"run", "--scheduled"}, "");
+
+  EXPECT_EQ(result.exit_status, 0) << result.err;
+  EXPECT_FALSE(contains(result.err, "Checking that files")) << result.err;
+  EXPECT_TRUE(fs::exists(sandbox.root() / "Sorted" / "report.pdf"));
+}
+
+TEST(Readiness, StartSaysItIsWaitingToo) {
+  // A new user's first command: its dry-run summary waits on the check too.
+  harness::Sandbox sandbox;
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto start = sandbox.run_with_answers({"start"}, "n\n");
+
+  EXPECT_EQ(start.exit_status, 0) << start.err;
+  EXPECT_TRUE(contains(start.err, kWaitLine)) << start.err;
+  EXPECT_FALSE(contains(start.out, "Checking that files")) << start.out;
+}
+
+TEST(Readiness, WhySaysItIsWaitingToo) {
+  harness::Sandbox sandbox;  // no setup, so no Backlog holds the file back from the check
+  sandbox.write_rules(kEverythingRules);
+  sandbox.set_settle_seconds(1);
+  touch(sandbox.downloads() / "report.pdf");
+
+  auto why = sandbox.run_with_answers({"why", "report.pdf"}, "");
+
+  EXPECT_TRUE(contains(why.err, kWaitLine)) << why.err;
+  EXPECT_FALSE(contains(why.out, "Checking that files")) << why.out;
+}

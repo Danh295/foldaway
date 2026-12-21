@@ -4,10 +4,31 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A Run or dry run that waits on the settle check says so before waiting, in plain words from `GLOSSARY.md`.
-- [ ] The timer's Run (`run --scheduled`) stays silent unless it moves files or fails (its output goes to the service log).
-- [ ] Exact-text tests that cover this output are updated on purpose, and a test proves the line appears only when the wait happens.
+- [x] A Run or dry run that waits on the settle check says so before waiting, in plain words from `GLOSSARY.md`.
+- [x] The timer's Run (`run --scheduled`) stays silent unless it moves files or fails (its output goes to the service log).
+- [x] Exact-text tests that cover this output are updated on purpose, and a test proves the line appears only when the wait happens.
 
 Found by the ticket 18 demo worker (2026-12-06).
+
+## Outcome (2026-12-20)
+
+604/604 tests pass on a clean build with sanitizers. A manual `run`, `run --backlog`, `run --dry-run`, `start` (a
+new user's first command, whose dry-run summary waits too) and `why` print
+`Checking that files have finished downloading...` (the glossary's Settled file: "judged finished downloading") just
+before the readiness check's wait, and only when that wait happens: at least one file reached the check and the wait
+is longer than 0.
+
+Decisions:
+- The line goes to **standard error**, not standard output, which holds only the result (so
+  `foldaway run --dry-run > plan.txt` stays clean and the person still sees the line). It is said only when standard
+  error is a terminal (`error_is_terminal()` in `src/prompt.cpp`).
+- No command module changed: the CLI hands the Planner a `SayingClock` (in `src/cli.cpp`), a Clock that says the
+  line and flushes it in `wait`. The Planner already waited only through its Clock, so the boundary that command
+  modules never touch streams holds.
+- `run --scheduled` gets a silent clock, so the service log never shows it.
+- The hook `FOLDAWAY_TEST_ASSUME_TERMINAL` now also makes standard error count as a terminal (documented in
+  `src/hooks.hpp` and `tests/harness.hpp`). No exact-text test changed: the harness's settle wait is 0, which says
+  nothing. Seven new tests in `tests/readiness_test.cpp` (1-second wait) prove the line for a Run, a dry run,
+  `start` and `why`, and its absence with no file to check, outside a terminal, and for the timer's Run.

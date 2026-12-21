@@ -18,8 +18,8 @@ struct Hooks {
   // FOLDAWAY_TEST_SETTLE_SECONDS: a whole number up to 60 that replaces the readiness check's wait, so the harness
   // need not wait seconds on every call. Anything else in it is ignored.
   std::optional<std::chrono::seconds> settle_wait;
-  // FOLDAWAY_TEST_ASSUME_TERMINAL=1: standard input counts as a terminal even when it is a pipe, so the tests can
-  // answer the questions.
+  // FOLDAWAY_TEST_ASSUME_TERMINAL=1: standard input and standard error count as a terminal even when they are pipes,
+  // so the tests can answer the questions and see the line said before the readiness check's wait.
   bool assume_terminal = false;
   // FOLDAWAY_TEST_NOTIFY_FILE: the file a Run's notification words are added to instead of showing a banner.
   std::optional<std::filesystem::path> notify_file;
