@@ -101,12 +101,17 @@ ReceiptFacts receipt_facts(RunRecord&& run) {
     if (added) facts.groups.push_back({m.rule_name, std::move(folder), {}});
     facts.groups[it->second].moves.push_back(std::move(m));
   }
-  // Each group's files in the order people read names, as the Plan now lists them: a Run planned before that order
-  // (or an undo of one) is shown the same way. Names that are the same keep the order they were planned in.
+  // Each group's files as the Plan now lists them: by the folder they came from (in the order each folder first
+  // appears), then in the order people read names. A Run planned before that order (or an undo of one) is shown the
+  // same way. Names that are the same keep the order they were planned in.
   for (ReceiptFacts::Group& g : facts.groups) {
-    std::vector<std::pair<std::pair<std::string, std::string>, MoveRecord>> sorted;
+    std::map<std::filesystem::path, std::size_t> folder_place;
+    std::vector<std::pair<std::pair<std::size_t, std::pair<std::string, std::string>>, MoveRecord>> sorted;
     sorted.reserve(g.moves.size());
-    for (MoveRecord& m : g.moves) sorted.emplace_back(name_order_key(m.original.filename().string()), std::move(m));
+    for (MoveRecord& m : g.moves) {
+      const std::size_t place = folder_place.try_emplace(m.original.parent_path(), folder_place.size()).first->second;
+      sorted.push_back({{place, name_order_key(m.original.filename().string())}, std::move(m)});
+    }
     std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     g.moves.clear();
     for (auto& [key, m] : sorted) g.moves.push_back(std::move(m));

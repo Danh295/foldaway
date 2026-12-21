@@ -25,8 +25,9 @@ Found by the ticket 18 demo worker (2026-12-06).
 - Receipt groups in `log` are put in Rule order by `looking::log`, in the report (where the TUI will read it): the
   rules file's Rules as written, then Learned rules by number (all of them, on or off), then Rules in neither, in the
   order their first Move was planned. A missing rules file, or one that cannot be used, counts as holding no Rules;
-  `log` reads it without writing anything and never fails because of it. Within a group, files are sorted by the same
-  name order, so Receipts of Runs planned before this change read the same way.
+  `log` reads it without writing anything and never fails because of it. Within a group, files are sorted as the Plan
+  lists them (by the Source folder they came from, then by the same name order), so Receipts of Runs planned before
+  this change read the same way.
 - The `start` summary still groups per Source folder by first appearance (now in the new file order); it is not put
   in Rule order, since the decision named Receipt groups only.
 - Tests: the two exact-text tests whose order changed were updated (a planner counter-name test, and the

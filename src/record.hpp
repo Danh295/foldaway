@@ -36,8 +36,8 @@ class SkipTally {
 
 // One Run's Receipt facts: what the Receipt printer renders.
 struct ReceiptFacts {
-  // Moves that count as moved, of one Rule into one folder, by file name in the order people read names
-  // (name_order_key in text.hpp).
+  // Moves that count as moved, of one Rule into one folder: by the folder each came from (in the order those first
+  // appear), then by file name in the order people read names (name_order_key in text.hpp).
   struct Group {
     std::string rule_name;
     std::filesystem::path folder;

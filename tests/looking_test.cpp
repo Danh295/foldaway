@@ -227,6 +227,34 @@ extensions = ["pdf"]
   EXPECT_EQ(apple.moves[1].original.filename(), "Zoom.pdf");
 }
 
+TEST(LookingLog, WithinAGroupEachSourceFoldersFilesStayTogether) {
+  World world;
+  Writer w(world);
+  std::vector<foldaway::PlannedMove> moves;
+  for (const fs::path& from : {world.home.downloads() / "b.pdf", world.home.root() / "Desktop" / "C.pdf",
+                               world.home.downloads() / "D.pdf", world.home.root() / "Desktop" / "a.pdf"}) {
+    foldaway::PlannedMove m;
+    m.original = from;
+    m.destination = world.home.root() / "Documents" / from.filename();
+    m.rule_name = "PDFs";
+    moves.push_back(m);
+  }
+  std::vector<std::int64_t> ids;
+  const std::int64_t run = w.database->start_run(foldaway::RunKind::sort, w.now, moves, ids);
+  for (std::int64_t id : ids) w.database->mark_done(id, w.now);
+  w.database->finish_run(run, w.now, {});
+
+  const foldaway::LogReport report = foldaway::looking::log(world.home.root());
+
+  ASSERT_EQ(report.receipts.size(), 1u);
+  ASSERT_EQ(report.receipts[0].groups.size(), 1u);
+  std::vector<fs::path> listed;
+  for (const foldaway::MoveRecord& m : report.receipts[0].groups[0].moves) listed.push_back(m.original);
+  EXPECT_EQ(listed, (std::vector<fs::path>{world.home.downloads() / "b.pdf", world.home.downloads() / "D.pdf",
+                                           world.home.root() / "Desktop" / "a.pdf",
+                                           world.home.root() / "Desktop" / "C.pdf"}));
+}
+
 TEST(LookingLog, WithNoRulesFileEveryRuleButTheLearnedOnesHasLeftIt) {
   World world;
   Writer w(world);
