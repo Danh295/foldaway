@@ -464,7 +464,8 @@ int run_cli(std::span<const std::string> args, std::ostream& out, std::ostream& 
 
   std::string fix_file;
   CLI::App* fix = app.add_subcommand("fix", "Move one file where it should have gone, and maybe learn from it");
-  fix->add_option("file", fix_file, "The file: one foldaway moved, or one still in a Source folder")->required();
+  fix->add_option("file", fix_file, "A path, or just a file name: one foldaway moved, or one in a Source folder")
+      ->required();
   fix->callback([&] {
     // The questions need a terminal; without one nothing is read, looked at or made.
     if (!has_terminal(hooks)) {

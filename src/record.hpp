@@ -87,6 +87,11 @@ class FileLookup {
  public:
   static FileLookup by_name(const std::string& name);
   static FileLookup by_path(const std::filesystem::path& absolute);
+  // What a person typed (`why`, `fix`): a path when it holds a "/" ("~/" is expanded, a relative path is taken from
+  // the working directory), otherwise a bare name.
+  static FileLookup typed(const std::string& text, const std::filesystem::path& home);
+  // Whether it looks up a bare name (any folder), not one path.
+  bool is_bare_name() const { return !path_key_; }
   // Whether a path is the one looked up (or has the name looked up).
   bool matches(const std::filesystem::path& path) const;
 

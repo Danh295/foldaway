@@ -43,20 +43,6 @@ std::optional<std::filesystem::path> missing_rules_file(const std::filesystem::p
   return path;
 }
 
-// What the user asked `why` about: a path (with "~/" expanded, relative from the working directory) or a bare name.
-FileLookup read_target(const std::string& text, const std::filesystem::path& home) {
-  if (text.find('/') == std::string::npos) return FileLookup::by_name(text);
-  std::filesystem::path path = expand_home(text, home);
-  std::error_code ec;
-  if (path.is_relative()) {
-    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
-    if (!ec) path = absolute;
-  }
-  path = path.lexically_normal();
-  if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
-  return FileLookup::by_path(path);
-}
-
 // A Skip reason that says the Rule's destination cannot be used at all, whatever file comes along.
 bool unusable_destination(SkipReason reason) {
   switch (reason) {
@@ -170,7 +156,7 @@ WhyReport why(const std::filesystem::path& home, Rules& rules, const std::string
   report.left_out = rules.leave_out_own_data_folder(filesystem);
   PreviewPlan preview = Planner::preview(home, rules, filesystem, clock, hooks, "\"foldaway why\"");
   report.warning = std::move(preview.warning);
-  const FileLookup lookup = read_target(target, home);
+  const FileLookup lookup = FileLookup::typed(target, home);
   try {
     if (const std::optional<UnlockedSession> session = UnlockedSession::open(home)) {
       report.stories = session->record().file_stories(lookup);

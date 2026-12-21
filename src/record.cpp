@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "database.hpp"
+#include "paths.hpp"
 #include "planner.hpp"
 #include "text.hpp"
 
@@ -40,6 +41,19 @@ FileLookup FileLookup::by_path(const std::filesystem::path& absolute) {
   lookup.folded_name_ = fold_name(absolute.filename().string());
   lookup.path_key_ = path_key(absolute);
   return lookup;
+}
+
+FileLookup FileLookup::typed(const std::string& text, const std::filesystem::path& home) {
+  if (text.find('/') == std::string::npos) return by_name(text);
+  std::filesystem::path path = expand_home(text, home);
+  std::error_code ec;
+  if (path.is_relative()) {
+    const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+    if (!ec) path = absolute;
+  }
+  path = path.lexically_normal();
+  if (!path.has_filename() && path.has_relative_path()) path = path.parent_path();
+  return by_path(path);
 }
 
 bool FileLookup::matches(const std::filesystem::path& path) const {

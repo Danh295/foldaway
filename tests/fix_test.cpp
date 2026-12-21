@@ -607,3 +607,70 @@ TEST_F(FixTest, ALearnedRuleNameHoldingAControlCharacterIsEscapedOnceEverywhereI
   EXPECT_FALSE(raw_tab(undo)) << undo.out << undo.err;
   EXPECT_FALSE(twice(undo)) << undo.out << undo.err;
 }
+
+// Ticket 41: a bare name is looked up as `why` looks it up. The program runs with HOME as its working folder, so a
+// name found nowhere there comes from the Source folders or the Record.
+TEST_F(FixTest, ABareNameIsFoundInASourceFolder) {
+  touch(downloads() / "todo.txt", "todo");
+
+  const auto fix = sandbox.run_with_answers({"fix", "todo.txt"}, "~/Docs\nn\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(read(docs() / "todo.txt"), "todo");
+  EXPECT_TRUE(contains(fix.out, "Moved ~/Downloads/todo.txt -> ~/Docs/todo.txt")) << fix.out;
+}
+
+TEST_F(FixTest, ABareNameIsFoundByTheRecordAfterFoldawayMovedIt) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_TRUE(fs::exists(pdfs() / "a.pdf"));
+
+  const auto fix = sandbox.run_with_answers({"fix", "a.pdf"}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(read(docs() / "a.pdf"), "mine");
+  EXPECT_TRUE(contains(fix.out, "a.pdf was moved by Run 1")) << fix.out;
+  EXPECT_TRUE(contains(fix.out, "Moved ~/Sorted/PDFs/a.pdf -> ~/Docs/a.pdf")) << fix.out;
+}
+
+TEST_F(FixTest, ABareNameFoundNowhereMovesAndRecordsNothing) {
+  touch(downloads() / "other.txt");
+
+  const auto fix = sandbox.run_with_answers({"fix", "todo.txt"}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 1);
+  EXPECT_TRUE(contains(fix.err, "There is no file named todo.txt here, in a Source folder or where foldaway moved"))
+      << fix.err;
+  EXPECT_FALSE(contains(fix.out, "Where should it go")) << fix.out;
+  EXPECT_FALSE(fs::exists(sandbox.database_path()));
+}
+
+TEST_F(FixTest, ABareNameThatMatchesSeveralFilesListsThemAndChangesNothing) {
+  touch(downloads() / "a.pdf", "moved");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  touch(downloads() / "a.pdf", "new");
+
+  const auto fix = sandbox.run_with_answers({"fix", "a.pdf"}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 1);
+  EXPECT_TRUE(contains(fix.err, "More than one file is named a.pdf:\n  ~/Downloads/a.pdf\n  ~/Sorted/PDFs/a.pdf\n"))
+      << fix.err;
+  EXPECT_TRUE(contains(fix.err, "with the full path")) << fix.err;
+  EXPECT_FALSE(contains(fix.out, "Where should it go")) << fix.out;
+  EXPECT_EQ(read(downloads() / "a.pdf"), "new");
+  EXPECT_EQ(read(pdfs() / "a.pdf"), "moved");
+  EXPECT_FALSE(fs::exists(docs()));
+  EXPECT_EQ(rows("SELECT * FROM runs").size(), 1u);
+}
+
+TEST_F(FixTest, ABareNameInTheWorkingFolderWinsOverASourceFolder) {
+  touch(sandbox.root() / "notes.xyz", "here");
+  touch(downloads() / "notes.xyz", "source");
+
+  const auto fix = sandbox.run_with_answers({"fix", "notes.xyz"}, "~/Docs\n");
+
+  // The working folder's file is the one meant; it is not in a Source folder, so fix leaves it alone.
+  EXPECT_EQ(fix.exit_status, 1);
+  EXPECT_TRUE(contains(fix.err, "foldaway did not move ~/notes.xyz")) << fix.err;
+  EXPECT_EQ(read(downloads() / "notes.xyz"), "source");
+}
