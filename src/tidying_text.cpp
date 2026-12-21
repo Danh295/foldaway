@@ -53,7 +53,7 @@ void print_items(const RunReport& report, const std::filesystem::path& home, std
   out << ".\n";
   // After a Run that moved files and finished its record (which saved its Receipt), how to see and undo it.
   if (report.run_id && moved > 0 && report.record_error.empty()) {
-    out << "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run " << *report.run_id
+    out << "Receipt saved: \"foldaway log\" shows it.\n\"foldaway undo --run " << *report.run_id
         << "\" puts these files back.\n";
   }
 }

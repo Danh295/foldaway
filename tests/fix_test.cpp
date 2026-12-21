@@ -384,6 +384,38 @@ TEST_F(FixTest, YesAddsALearnedRuleThatMovesLaterFilesWithTheTopLevelIdleTime) {
   EXPECT_TRUE(contains(dry.out, "young.xyz: left alone, not idle yet")) << dry.out;
 }
 
+// Ticket 40: what fix prints when it adds a Learned rule, and the Receipt line after it, is short lines that fit an
+// 80-column terminal for typical paths, and still says the rule, where files go, that rules-file Rules win, how to
+// list Learned rules, and how to see and undo the Run.
+TEST_F(FixTest, TheLinesAboutANewLearnedRuleFitAnEightyColumnTerminal) {
+  touch(downloads() / "todo.txt", "first");
+  touch(downloads() / "list.txt", "second");
+
+  const auto fix = sandbox.run_with_answers({"fix", (downloads() / "todo.txt").string()}, "~/Documents/Notes\ny\n");
+  ASSERT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_TRUE(contains(fix.out, "Added Learned rule 1 (.txt -> ~/Documents/Notes).\n"
+                                "From now on, idle .txt files go there; Rules in your rules file still win.\n"
+                                "\"foldaway rules learned\" lists Learned rules.\n"
+                                "Receipt saved: \"foldaway log\" shows it.\n"
+                                "\"foldaway undo --run 1\" puts it back where foldaway first found it.\n"))
+      << fix.out;
+
+  const auto again = sandbox.run_with_answers({"fix", (downloads() / "list.txt").string()}, "~/Documents/Lists\ny\n");
+  ASSERT_EQ(again.exit_status, 0) << again.out << again.err;
+  EXPECT_TRUE(contains(again.out, "Turned off Learned rule 1 (.txt -> ~/Documents/Notes).\n"
+                                  "Only one Learned rule is on for each extension.\n"))
+      << again.out;
+
+  for (const auto* result : {&fix, &again}) {
+    std::istringstream lines(result->out);
+    for (std::string line; std::getline(lines, line);) {
+      // Piped answers are not echoed, so the questions and the Moved line share one line here.
+      if (line.starts_with("Where should it go?")) continue;
+      EXPECT_LE(line.size(), 80u) << line;
+    }
+  }
+}
+
 TEST_F(FixTest, ALearnedRuleLosesToAHandWrittenRule) {
   touch(downloads() / "notes.xyz");
   ASSERT_EQ(sandbox.run_with_answers({"fix", (downloads() / "notes.xyz").string()}, "~/Docs\ny\n").exit_status, 0);

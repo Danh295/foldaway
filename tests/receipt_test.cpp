@@ -72,8 +72,8 @@ TEST(Receipt, EightFilesAreGroupedByRuleWithWhatWasLeftAloneAndTheUndoCommand) {
   auto run = sandbox.run({"run"});
   ASSERT_EQ(run.exit_status, 0) << run.err;
   EXPECT_TRUE(contains(run.out, "Moved 8 files; 3 items left alone.\n")) << run.out;
-  EXPECT_TRUE(contains(run.out, "Receipt saved: \"foldaway log\" shows it; \"foldaway undo --run 1\" puts these "
-                                "files back.\n"))
+  EXPECT_TRUE(contains(run.out, "Receipt saved: \"foldaway log\" shows it.\n\"foldaway undo --run 1\" puts "
+                                "these files back.\n"))
       << run.out;
 
   auto log = sandbox.run({"log"});
