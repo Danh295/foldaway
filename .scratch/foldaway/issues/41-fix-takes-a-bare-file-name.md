@@ -6,10 +6,28 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] Decide with the user (AskUserQuestion): `fix` looks a bare name up the same way `why` does (current folder first, then Source folders and the Record), and what happens when more than one file matches.
-- [ ] Uses the same lookup code as `why`, not a copy.
-- [ ] Tests: a bare name found in a Source folder, one found by the Record after it moved, no match, and more than one match.
+- [x] Uses the same lookup code as `why`, not a copy.
+- [x] Tests: a bare name found in a Source folder, one found by the Record after it moved, no match, and more than one match.
 
 Found by the ticket 18 demo worker (2026-12-06).
+
+## Outcome
+
+- `why`'s reading of its argument moved from `looking.cpp` into `FileLookup::typed` (`record.hpp`). `why` and `fix` both
+  call it, so the bare-name test (no "/"), the name matching (letter case and accents folded) and
+  `Record::file_stories` are one piece of code.
+- `fix_look` still takes a file in the current folder first, the same as before. Otherwise it looks up a bare name after
+  Recovery, under the Lock. It collects the files in each Source folder with that name and the paths in the
+  matching stories where a done Move left the file (`move_that_left_it_here`). It never lists a path that now holds
+  some other file. A file reached both ways (one put back by undo) is listed once.
+- The Source folders are listed directly through the Filesystem rather than through `why`'s preview Plan. That Plan
+  would add the 3-second readiness wait and need the Learned rules merged in. The matching is still `FileLookup`.
+- One match: fix goes on as for a typed path. None: "There is no file named X here, in a Source folder or where
+  foldaway moved one." Several (new `several_matches`): each full path is listed, Source folders first. Then
+  "Nothing was moved. Run "foldaway fix" again with the full path of the one you mean." Exit 1, nothing is recorded.
+  "Asks for the path" was taken to mean this message rather than a picker, so fix never chooses for the user.
+- Tests in `tests/fix_test.cpp`: a bare name found in a Source folder, one found by the Record after it moved, no
+  match, several matches, and the current folder winning over a Source folder.

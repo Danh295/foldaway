@@ -63,6 +63,43 @@ std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, const 
   return std::nullopt;
 }
 
+// The files a bare name may mean, after Recovery: each file in a Source folder with that name, then each file foldaway
+// moved (a story's path, by why's lookup) that is still where a done Move left it. One file reached twice (a moved
+// file put back into its Source folder) is listed once. Throws DatabaseError.
+std::vector<std::filesystem::path> files_named(const Filesystem& filesystem, const std::optional<Record>& record,
+                                               const RulesFile& rules, const FileLookup& lookup) {
+  std::vector<std::filesystem::path> found;
+  std::vector<FileState> seen;
+  const auto add = [&](const std::filesystem::path& path, const FileState& state) {
+    for (const FileState& other : seen) {
+      if (same_file(other, state)) return;
+    }
+    seen.push_back(state);
+    found.push_back(path);
+  };
+  for (const std::filesystem::path& source : rules.sources) {
+    std::vector<std::string> names;
+    for (const FolderEntry& entry : filesystem.list_folder(source).entries) {
+      if (entry.kind == EntryKind::regular_file && lookup.matches(source / entry.name)) names.push_back(entry.name);
+    }
+    std::sort(names.begin(), names.end());
+    for (const std::string& name : names) {
+      if (const std::optional<FileState> state = filesystem.file_state(source / name)) add(source / name, *state);
+    }
+  }
+  if (!record) return found;
+  for (const FileStory& story : record->file_stories(lookup)) {
+    for (const StoryMove& step : story) {
+      for (const std::filesystem::path& path : {step.move.original, step.move.destination}) {
+        if (!lookup.matches(path)) continue;
+        const std::optional<FileState> state = filesystem.file_state(path);
+        if (state && record->move_that_left_it_here(filesystem, path, *state)) add(path, *state);
+      }
+    }
+  }
+  return found;
+}
+
 // The folder the user typed, if it is one foldaway can use: absolute or starting with "~/", with no "..".
 std::optional<std::filesystem::path> folder_from(const std::string& text, const std::filesystem::path& home) {
   const std::filesystem::path path(expand_home(text, home));
@@ -106,13 +143,14 @@ FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const st
   std::error_code error;
   const std::filesystem::path as_typed = std::filesystem::absolute(file, error).lexically_normal();
   look.path = as_typed;
-  const std::optional<FileState> state = filesystem.file_state(as_typed);
-  if (error || as_typed.filename().empty() || !state) {
+  std::optional<FileState> state = filesystem.file_state(as_typed);
+  if (error || as_typed.filename().empty()) state.reset();
+  // A bare name not in the working folder is looked for once Recovery has run (it may move that very file).
+  const FileLookup lookup = FileLookup::typed(file, home);
+  if (!state && !lookup.is_bare_name()) {
     look.ended = FixLook::Ended::no_file;
     return look;
   }
-  look.path = as_typed.parent_path() / name_on_disk(filesystem, as_typed, *state);
-  look.identity = *state;
 
   // Recovery settles any Run that stopped part way (it may have moved this very file), then the file is placed. The
   // Lock is let go when the Session ends, before the questions.
@@ -132,6 +170,21 @@ FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const st
   std::optional<Record> record;
   if (session) record.emplace(session->record());
   try {
+    if (!state) {
+      std::vector<std::filesystem::path> found = files_named(filesystem, record, rules.file(), lookup);
+      if (found.size() > 1) {
+        look.ended = FixLook::Ended::several_matches;
+        look.matches = std::move(found);
+        return look;
+      }
+      if (found.empty() || !(state = filesystem.file_state(found.front()))) {
+        look.ended = FixLook::Ended::no_match;
+        return look;
+      }
+      look.path = found.front();
+    }
+    look.path = look.path.parent_path() / name_on_disk(filesystem, look.path, *state);
+    look.identity = *state;
     if (const std::optional<std::int64_t> move = held_for_review(filesystem, record, *state)) {
       look.ended = FixLook::Ended::held_for_review;
       look.held_by = *move;
