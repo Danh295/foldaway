@@ -194,11 +194,31 @@ TEST(Planner, CounterNamesKeepTheExtensionAndHandleHiddenAndExtensionlessNames) 
 
   const Plan plan = Planner(disk, clock).plan(rules);
 
-  ASSERT_EQ(plan.decisions.size(), 4u);  // sorted by name
+  ASSERT_EQ(plan.decisions.size(), 4u);  // sorted by name, letter case ignored
   EXPECT_EQ(plan.decisions[0].destination, fs::path("/out/.env (2)"));
-  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/README (2)"));
-  EXPECT_EQ(plan.decisions[2].destination, fs::path("/out/archive.tar (2).gz"));
-  EXPECT_EQ(plan.decisions[3].destination, fs::path("/out/notes. (2)"));
+  EXPECT_EQ(plan.decisions[1].destination, fs::path("/out/archive.tar (2).gz"));
+  EXPECT_EQ(plan.decisions[2].destination, fs::path("/out/notes. (2)"));
+  EXPECT_EQ(plan.decisions[3].destination, fs::path("/out/README (2)"));
+}
+
+TEST(Planner, FilesArePlannedLetterCaseIgnoredWithNamesDifferingOnlyInCaseInByteOrder) {
+  FakeFilesystem disk;
+  // A case-sensitive disk can hold both "Notes.txt" and "notes.txt".
+  disk.folders["/in"] = {{file("notes.txt"), file("Zoom.pkg"), file("Notes.txt"), file("apple.pdf")}, {}};
+  disk.disks["/"] = 1;
+  RulesFile rules;
+  rules.sources = {"/in"};
+  Rule everything;
+  everything.name = "All";
+  everything.destination = "/out";
+  rules.rules = {everything};
+  FixedClock clock(kNoon);
+
+  const Plan plan = Planner(disk, clock).plan(rules);
+
+  std::vector<std::string> names;
+  for (const auto& d : plan.decisions) names.push_back(d.source.filename().string());
+  EXPECT_EQ(names, (std::vector<std::string>{"apple.pdf", "Notes.txt", "notes.txt", "Zoom.pkg"}));
 }
 
 TEST(Planner, ATrailingSlashDoesNotMakeANewFolderADifferentOne) {

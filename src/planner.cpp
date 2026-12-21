@@ -374,9 +374,12 @@ Plan Planner::plan(const RulesFile& rules, PlanDepth depth) const {
     }
     plan.folders_read.push_back(folder);
     const std::optional<std::uint64_t> source_disk = filesystem_.disk_of(folder);
-    std::sort(listing.entries.begin(), listing.entries.end(),
-              [](const FolderEntry& a, const FolderEntry& b) { return a.name < b.name; });
-    for (const FolderEntry& entry : listing.entries) {
+    // In the order people read names (name_order_key), each name folded once.
+    std::vector<std::pair<std::pair<std::string, std::string>, FolderEntry>> sorted;
+    sorted.reserve(listing.entries.size());
+    for (FolderEntry& entry : listing.entries) sorted.emplace_back(name_order_key(entry.name), std::move(entry));
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [key, entry] : sorted) {
       Decision decision;
       decision.source_folder = folder;
       decision.source = folder / entry.name;

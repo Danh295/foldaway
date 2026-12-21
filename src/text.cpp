@@ -33,4 +33,6 @@ std::string fold_name(const std::string& text) {
   return out;
 }
 
+std::pair<std::string, std::string> name_order_key(const std::string& name) { return {fold_name(name), name}; }
+
 }  // namespace foldaway

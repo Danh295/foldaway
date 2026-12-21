@@ -9,6 +9,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "database.hpp"
@@ -52,6 +53,24 @@ struct Writer {
     return run;
   }
 
+  // A finished sort Run that moved each named file, by the Rule named with it, from ~/Downloads to ~/Documents.
+  // Returns the Run's id.
+  std::int64_t sort_run_by_rule(const std::vector<std::pair<std::string, std::string>>& names_and_rules) {
+    std::vector<foldaway::PlannedMove> moves;
+    for (const auto& [name, rule] : names_and_rules) {
+      foldaway::PlannedMove m;
+      m.original = world.home.downloads() / name;
+      m.destination = world.home.root() / "Documents" / name;
+      m.rule_name = rule;
+      moves.push_back(m);
+    }
+    std::vector<std::int64_t> ids;
+    const std::int64_t run = database->start_run(foldaway::RunKind::sort, now, moves, ids);
+    for (std::int64_t id : ids) database->mark_done(id, now);
+    database->finish_run(run, now, {});
+    return run;
+  }
+
   // A Learned rule added by a fix Run of its own. Returns the rule's id.
   std::int64_t learned_rule(const std::string& extension, const fs::path& destination) {
     std::vector<std::int64_t> ids;
@@ -60,9 +79,9 @@ struct Writer {
     return database->add_learned_rule(extension, destination, run, now, switched_off);
   }
 
-  void make_rules_file() {
+  void make_rules_file(const std::string& text = "") {
     fs::create_directories(world.home.rules_path().parent_path());
-    std::ofstream(world.home.rules_path()) << "";
+    std::ofstream(world.home.rules_path()) << text;
   }
 
   World& world;
@@ -160,6 +179,94 @@ TEST(LookingLog, TheReceiptsComeNewestFirst) {
   EXPECT_EQ(report.receipts[0].id, second);
   EXPECT_EQ(report.receipts[0].moved, 2);
   EXPECT_EQ(report.receipts[1].id, first);
+}
+
+// Each group's Rule name, in the order the Receipt lists them.
+std::vector<std::string> group_rules(const foldaway::ReceiptFacts& receipt) {
+  std::vector<std::string> names;
+  for (const foldaway::ReceiptFacts::Group& g : receipt.groups) names.push_back(g.rule_name);
+  return names;
+}
+
+TEST(LookingLog, GroupsFollowTheRulesFileThenLearnedRulesByNumberThenRulesNoLongerThere) {
+  World world;
+  Writer w(world);
+  const std::int64_t older = w.learned_rule("xyz", world.home.root() / "Documents");
+  const std::int64_t newer = w.learned_rule("abc", world.home.root() / "Documents");
+  const std::string older_name = "Learned rule " + std::to_string(older) + " (.xyz)";
+  const std::string newer_name = "Learned rule " + std::to_string(newer) + " (.abc)";
+  // Planned in an order that is neither the rules file's nor alphabetical.
+  w.sort_run_by_rule({{"old.txt", "Gone"},
+                      {"a.abc", newer_name},
+                      {"Zoom.pdf", "Apple"},
+                      {"b.xyz", older_name},
+                      {"c.png", "Zebra"},
+                      {"apple.pdf", "Apple"},
+                      {"d.doc", "Also gone"}});
+  w.make_rules_file(R"(
+[[rule]]
+name = "Zebra"
+destination = "~/Documents"
+extensions = ["png"]
+
+[[rule]]
+name = "Apple"
+destination = "~/Documents"
+extensions = ["pdf"]
+)");
+
+  const foldaway::LogReport report = foldaway::looking::log(world.home.root());
+
+  ASSERT_EQ(report.receipts.size(), 1u);
+  EXPECT_EQ(group_rules(report.receipts[0]),
+            (std::vector<std::string>{"Zebra", "Apple", older_name, newer_name, "Gone", "Also gone"}));
+  // Within a group, files come letter case ignored.
+  const foldaway::ReceiptFacts::Group& apple = report.receipts[0].groups[1];
+  ASSERT_EQ(apple.moves.size(), 2u);
+  EXPECT_EQ(apple.moves[0].original.filename(), "apple.pdf");
+  EXPECT_EQ(apple.moves[1].original.filename(), "Zoom.pdf");
+}
+
+TEST(LookingLog, WithinAGroupEachSourceFoldersFilesStayTogether) {
+  World world;
+  Writer w(world);
+  std::vector<foldaway::PlannedMove> moves;
+  for (const fs::path& from : {world.home.downloads() / "b.pdf", world.home.root() / "Desktop" / "C.pdf",
+                               world.home.downloads() / "D.pdf", world.home.root() / "Desktop" / "a.pdf"}) {
+    foldaway::PlannedMove m;
+    m.original = from;
+    m.destination = world.home.root() / "Documents" / from.filename();
+    m.rule_name = "PDFs";
+    moves.push_back(m);
+  }
+  std::vector<std::int64_t> ids;
+  const std::int64_t run = w.database->start_run(foldaway::RunKind::sort, w.now, moves, ids);
+  for (std::int64_t id : ids) w.database->mark_done(id, w.now);
+  w.database->finish_run(run, w.now, {});
+
+  const foldaway::LogReport report = foldaway::looking::log(world.home.root());
+
+  ASSERT_EQ(report.receipts.size(), 1u);
+  ASSERT_EQ(report.receipts[0].groups.size(), 1u);
+  std::vector<fs::path> listed;
+  for (const foldaway::MoveRecord& m : report.receipts[0].groups[0].moves) listed.push_back(m.original);
+  EXPECT_EQ(listed, (std::vector<fs::path>{world.home.downloads() / "b.pdf", world.home.downloads() / "D.pdf",
+                                           world.home.root() / "Desktop" / "a.pdf",
+                                           world.home.root() / "Desktop" / "C.pdf"}));
+}
+
+TEST(LookingLog, WithNoRulesFileEveryRuleButTheLearnedOnesHasLeftIt) {
+  World world;
+  Writer w(world);
+  const std::int64_t learned = w.learned_rule("xyz", world.home.root() / "Documents");
+  const std::string learned_name = "Learned rule " + std::to_string(learned) + " (.xyz)";
+  w.sort_run_by_rule({{"a.pdf", "PDFs"}, {"b.xyz", learned_name}, {"c.png", "Images"}});
+
+  const foldaway::LogReport report = foldaway::looking::log(world.home.root());
+
+  ASSERT_EQ(report.receipts.size(), 1u);
+  EXPECT_EQ(group_rules(report.receipts[0]), (std::vector<std::string>{learned_name, "PDFs", "Images"}));
+  EXPECT_FALSE(fs::exists(world.home.rules_path()));
 }
 
 TEST(LookingLog, ARecordThatCannotBeReadIsAnError) {

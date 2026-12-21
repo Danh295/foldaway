@@ -1,6 +1,8 @@
 #include "looking.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -101,7 +103,28 @@ StatusReport status(const std::filesystem::path& home, const std::string& launch
 }
 
 LogReport log(const std::filesystem::path& home) {
-  return LogReport{read_record(home, [](const Record& record) { return record.receipts(); })};
+  auto [receipts, learned] = read_record(home, [](const Record& record) {
+    return std::make_pair(record.receipts(), record.learned_rules());
+  });
+  // Each Rule's place: the rules file's (only when there is one that can be used) first, then the Learned rules',
+  // oldest first. A name in both keeps the rules file's place.
+  std::map<std::string, std::size_t> place;
+  const Rules rules = Rules::read(home, RulesPurpose::preview);
+  const bool defaults = std::ranges::any_of(rules.notices(), [](const RulesNotice& n) {
+    return n.kind == RulesNotice::Kind::using_default_rules;
+  });
+  if (rules.usable() && !defaults) {
+    for (const Rule& rule : rules.file().rules) place.try_emplace(rule.name, place.size());
+  }
+  for (const LearnedRule& rule : learned) place.try_emplace(learned_rule_name(rule), place.size());
+  const auto place_of = [&](const ReceiptFacts::Group& g) {
+    const auto it = place.find(g.rule_name);
+    return it == place.end() ? place.size() : it->second;
+  };
+  for (ReceiptFacts& receipt : receipts) {
+    std::ranges::stable_sort(receipt.groups, {}, place_of);
+  }
+  return LogReport{std::move(receipts)};
 }
 
 LearnedRulesReport learned_rules(const std::filesystem::path& home) {

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "db_reader.hpp"
 #include "harness.hpp"
@@ -92,8 +93,8 @@ TEST(Receipt, EightFilesAreGroupedByRuleWithWhatWasLeftAloneAndTheUndoCommand) {
             "    cat.png\n"
             "    dog.png\n"
             "  Left alone:\n"
-            "    wrong kind of item: 1 (Projects (folder))\n"
             "    no matching rule: 2 (notes.txt, todo.txt)\n"
+            "    wrong kind of item: 1 (Projects (folder))\n"
             "  Undo: foldaway undo --run 1\n");
 
   auto full = sandbox.run({"log", "--full"});
@@ -110,8 +111,46 @@ TEST(Receipt, EightFilesAreGroupedByRuleWithWhatWasLeftAloneAndTheUndoCommand) {
             "    ~/Downloads/cat.png -> ~/Sorted/Images/cat.png\n"
             "    ~/Downloads/dog.png -> ~/Sorted/Images/dog.png\n"
             "  Left alone:\n"
-            "    wrong kind of item: 1 (Projects (folder))\n"
             "    no matching rule: 2 (notes.txt, todo.txt)\n"
+            "    wrong kind of item: 1 (Projects (folder))\n"
+            "  Undo: foldaway undo --run 1\n");
+}
+
+// Whether each text appears in out, after the one before it.
+bool in_order(const std::string& out, const std::vector<std::string>& texts) {
+  std::size_t from = 0;
+  for (const std::string& text : texts) {
+    const std::size_t at = out.find(text, from);
+    if (at == std::string::npos) return false;
+    from = at + text.size();
+  }
+  return true;
+}
+
+TEST(Receipt, FilesAreListedLetterCaseIgnoredInTheDryRunTheRunAndTheLog) {
+  harness::Sandbox sandbox;
+  sandbox.write_rules("[[rule]]\nname = \"Everything\"\ndestination = \"~/Sorted\"\n");
+  for (const char* name : {"Zoom.pkg", "photos.zip", "Screenshot 1.png", "lecture-notes.pdf"}) {
+    touch(sandbox.downloads() / name);
+  }
+  const std::vector<std::string> order = {"lecture-notes.pdf", "photos.zip", "Screenshot 1.png", "Zoom.pkg"};
+
+  auto dry = sandbox.run({"run", "--dry-run"});
+  ASSERT_EQ(dry.exit_status, 0) << dry.err;
+  EXPECT_TRUE(in_order(dry.out, order)) << dry.out;
+
+  auto run = sandbox.run({"run"});
+  ASSERT_EQ(run.exit_status, 0) << run.err;
+  EXPECT_TRUE(in_order(run.out, order)) << run.out;
+
+  auto log = sandbox.run({"log"});
+  ASSERT_EQ(log.exit_status, 0) << log.err;
+  EXPECT_EQ(without_headings(log.out),
+            "  Rule \"Everything\", 4 files to ~/Sorted:\n"
+            "    lecture-notes.pdf\n"
+            "    photos.zip\n"
+            "    Screenshot 1.png\n"
+            "    Zoom.pkg\n"
             "  Undo: foldaway undo --run 1\n");
 }
 

@@ -10,6 +10,7 @@ namespace {
 using foldaway::count;
 using foldaway::fold_name;
 using foldaway::lowercase;
+using foldaway::name_order_key;
 
 TEST(Text, CountUsesTheSingularOnlyForOne) {
   EXPECT_EQ(count(std::size_t{1}, "file", "files"), "1 file");
@@ -26,6 +27,14 @@ TEST(Text, FoldNameMatchesCaseAndAccentSpellings) {
   // "Café.PDF" with é as one letter, and "cafe" + a combining acute accent + ".pdf".
   EXPECT_EQ(fold_name("Caf\xC3\xA9.PDF"), fold_name("cafe\xCC\x81.pdf"));
   EXPECT_NE(fold_name("cafe.pdf"), fold_name("caf\xC3\xA9.pdf"));
+}
+
+TEST(Text, NameOrderIgnoresLetterCaseWithAFixedTieBreak) {
+  EXPECT_LT(name_order_key("lecture-notes.pdf"), name_order_key("Screenshot 1.png"));
+  EXPECT_LT(name_order_key("photos.zip"), name_order_key("Zoom.pkg"));
+  // Names that differ only in letter case (possible on a case-sensitive disk) come in byte order, every time.
+  EXPECT_LT(name_order_key("A.txt"), name_order_key("a.txt"));
+  EXPECT_LT(name_order_key("a.txt"), name_order_key("B.txt"));
 }
 
 }  // namespace
