@@ -126,6 +126,7 @@ RunRow run_row(const ReceiptFacts& run, const Palette& p) {
 
   if (!run.needs_review.empty()) return {"! " + line, p.needs_you};
   if (run.kind == RunKind::undo || (run.moved > 0 && run.put_back == run.moved)) return {"↩ " + line, p.put_back};
+  if (run.state == RunState::running) return {"○ " + line, p.coming_up};
   return {"● " + line, p.moved};
 }
 
@@ -225,7 +226,8 @@ Element bottom_edge(const State& state, int width, Time now, const Palette& p) {
   }
   if (state.refreshing()) said = (said.empty() ? "" : cut(said, width - 20) + ", ") + "refreshing";
   said = " " + cut(said, width - 6) + " ";
-  return ftxui::hbox({text("╰─") | ftxui::color(p.folder), text(said) | ftxui::color(failed ? p.needs_you : p.small_detail),
+  const Color colour = failed ? p.needs_you : p.small_detail;
+  return ftxui::hbox({text("╰─") | ftxui::color(p.folder), text(said) | ftxui::color(colour),
                       text(repeat("─", width - 3 - ftxui::string_width(said)) + "╯") | ftxui::color(p.folder)});
 }
 
@@ -260,6 +262,7 @@ Palette stationery_dark() {
   return {.folder = Color::RGB(0xF0, 0xB4, 0x5A),
           .ink = Color::RGB(0x26, 0x1E, 0x16),
           .moved = Color::RGB(0x8F, 0xB8, 0x80),
+          .coming_up = Color::RGB(0x7C, 0xA2, 0xCC),
           .needs_you = Color::RGB(0xE8, 0x6C, 0x5E),
           .put_back = Color::RGB(0xB8, 0x98, 0xD4),
           .small_detail = Color::RGB(0x9A, 0x95, 0x8C),
@@ -270,8 +273,8 @@ Element draw(const State& state, int width, int height, Time now) {
   const Palette p = stationery_dark();
   const auto side = [&] { return ftxui::separatorCharacter("│") | ftxui::color(p.folder); };
   const int body_height = std::max(0, height - kFrameRows);
-  return ftxui::vbox({tabs(state.view(), width, p),
-                      ftxui::hbox({side(), body(state, width - 2, body_height, p) | ftxui::flex, side()}) | ftxui::flex,
+  const Element inside = body(state, width - 2, body_height, p) | ftxui::flex;
+  return ftxui::vbox({tabs(state.view(), width, p), ftxui::hbox({side(), inside, side()}) | ftxui::flex,
                       bottom_edge(state, width, now, p), keys(state, p)});
 }
 

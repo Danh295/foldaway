@@ -24,7 +24,7 @@ Spec: `.scratch/foldaway/spec-tui.md`, sections: Entry and shape; Work off the s
 
 ## Outcome (2026-12-24)
 
-Bare `foldaway` opens the TUI. 653/653 tests pass with sanitizers.
+Bare `foldaway` opens the TUI. 655/655 tests pass with sanitizers.
 
 - **Parts.** `src/tui_state` (State), `src/tui_screens` (Screens), `src/tui_refresh` (the looks one refresh runs) and
   `src/tui` (Shell), in the library `foldaway_tui`. The files stay flat in `src/`, so the boundary tests that were
@@ -44,11 +44,16 @@ Bare `foldaway` opens the TUI. 653/653 tests pass with sanitizers.
 - FTXUI is built with AddressSanitizer when we are, because lists pass between it and our code.
 - Mouse tracking is off until ticket 56, so the terminal's own text selection works.
 
+`/code-review` (two reviewers) then led to these changes: the chosen line in a Receipt or on Home stays on the same
+words when a refresh adds lines above it, not on the same row; the palette gained its blue, used for a Run still working
+(`○`, "not finished"). Home's needs-review lines stay in the plain colour until ticket 45 replaces them.
+
 Checked by hand (tmux, throwaway home folders, a stand-in for launchctl):
 
 - No Record: says to run `foldaway start`, and the home folder stays empty.
 - A Run made from another process shows up within 30 seconds, with the older Run still chosen.
 - With the database replaced by rubbish, `r` keeps the old data with the red warning; put back, `r` clears it.
 - Making the window 80 by 24 while open. `q` and Ctrl-C exit with status 0 and give the terminal back.
+- With the hook that takes a pipe as a terminal set, a piped input still prints help on a real terminal output.
 - `foldaway | cat` and `foldaway < /dev/null` print help.
 - A Release build with no network, given the sources as the formula does. The Homebrew workflow itself has not run.

@@ -1,6 +1,6 @@
 # Every dependency is fetched at an exact, pinned revision. Update a pin on purpose, never by accident.
-# A build with no network (Homebrew's) passes FETCHCONTENT_SOURCE_DIR_<NAME> (CLI11, TOMLPLUSPLUS,
-# FTXUI, SQLITE_AMALGAMATION) pointing at the same sources unpacked beforehand; see packaging/homebrew/foldaway.rb. When you
+# A build with no network (Homebrew's) passes FETCHCONTENT_SOURCE_DIR_<NAME> (CLI11, TOMLPLUSPLUS, FTXUI,
+# SQLITE_AMALGAMATION) pointing at the same sources unpacked beforehand; see packaging/homebrew/foldaway.rb. When you
 # change a pin here, change the matching resource there too (packaging/homebrew/RELEASING.md).
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
@@ -44,8 +44,8 @@ set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(CLI11 tomlplusplus ftxui sqlite_amalgamation)
-# Lists of elements pass between our code and FTXUI's compiled code. AddressSanitizer marks the unused end of a list, so
-# with only one side built for it, it would report errors that are not there. Hence FTXUI gets it too.
+# Lists of elements pass between our code and FTXUI's compiled code. AddressSanitizer marks the unused end of a list,
+# so with only one side built for it, it would report errors that are not there. Hence FTXUI gets it too.
 if(FOLDAWAY_SANITIZE)
   foreach(library screen dom component)
     target_compile_options(${library} PRIVATE -fsanitize=address -fno-omit-frame-pointer)

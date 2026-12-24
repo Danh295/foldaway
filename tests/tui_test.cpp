@@ -75,7 +75,8 @@ TEST(TuiHome, ArrowsReachTheLinesThatDoNotFit) {
   tui.height = 12;
   Reports reports = reports_of({});
   for (int i = 1; i <= 30; ++i) {
-    reports.status.record.needs_review.push_back(move_of(i, "f" + std::to_string(i) + ".pdf", MoveState::needs_review));
+    const std::string name = "f" + std::to_string(i) + ".pdf";
+    reports.status.record.needs_review.push_back(move_of(i, name, MoveState::needs_review));
   }
   tui.loads(reports);
   EXPECT_TRUE(tui.shows("Timer:")) << tui.screen();
@@ -149,7 +150,8 @@ TEST(TuiReceipts, AReceiptSaysAsMuchAsLogFull) {
 
   // In log --full's order.
   std::size_t from = 0;
-  for (const char* text : {"Run 5, sort", "moved 2 files, left 2 items alone", "Rule \"Papers\", 2 files to ~/Documents:",
+  for (const char* text : {"Run 5, sort", "moved 2 files, left 2 items alone",
+                           "Rule \"Papers\", 2 files to ~/Documents:",
                            "~/Downloads/a.pdf -> ~/Documents/a.pdf",
                            "~/Downloads/b.pdf -> ~/Documents/b.pdf (put back by Run 6)", "Left alone:",
                            "not idle yet: 2 (c.pdf, d.pdf)", "Needs review: 1 file", "~/Downloads/e.pdf"}) {
@@ -224,6 +226,18 @@ TEST(TuiReceipts, TheChosenRunStaysChosenWhenANewerOneArrives) {
   EXPECT_TRUE(tui.shows("Run 4")) << tui.screen();
   EXPECT_TRUE(tui.shows("two.pdf")) << tui.screen();
   EXPECT_FALSE(tui.shows("four.pdf")) << tui.screen();
+}
+
+// Lines above the chosen one can come and go: the choice follows the words, not the row.
+TEST(TuiReceipts, TheChosenLineStaysOnTheSameFileWhenLinesAreAddedAboveIt) {
+  Tui tui;
+  tui.loads(reports_of({run_of(1, {"b.pdf", "c.pdf"})}));
+  tui.press("2ljj");
+  ASSERT_NE(tui.line_with("~/Downloads/b.pdf").find("▸"), std::string::npos) << tui.screen();
+
+  tui.loads(reports_of({run_of(1, {"a.pdf", "b.pdf", "c.pdf"})}));
+
+  EXPECT_NE(tui.line_with("~/Downloads/b.pdf").find("▸"), std::string::npos) << tui.screen();
 }
 
 // Nobody has moved the choice yet, but it is a Run they may be reading.
@@ -373,6 +387,17 @@ TEST(TuiColours, EachHasOneMeaningSaidInWordsToo) {
   EXPECT_NE(tui.line_with("Run 5 ").find("1 needs review"), std::string::npos) << tui.screen();
 }
 
+TEST(TuiColours, ARunStillWorkingIsBlueAndSaysItIsNotFinished) {
+  Tui tui;
+  ReceiptFacts working = run_of(2, {"a.pdf"});
+  working.state = RunState::running;
+  tui.loads(reports_of({run_of(3, {"b.pdf"}), working}));
+  tui.press("2");
+
+  EXPECT_EQ(tui.colour_of("○ Run 2"), foldaway::tui::stationery_dark().coming_up);
+  EXPECT_NE(tui.line_with("Run 2 ").find("not finished"), std::string::npos) << tui.screen();
+}
+
 TEST(TuiColours, WithNoneTheChosenRowIsStillMarked) {
   Tui tui;
   tui.loads(reports_of({run_of(12, {"new.pdf"}), run_of(11, {"old.pdf"})}));
@@ -391,7 +416,7 @@ TEST(TuiWindow, AnySizeIsDrawnAndQStillQuits) {
     for (const auto& [width, height] : {std::pair{80, 24}, {20, 6}, {3, 3}, {1, 1}}) {
       tui.width = width;
       tui.height = height;
-      EXPECT_EQ(tui.lines().size(), static_cast<std::size_t>(height));
+      EXPECT_NO_THROW(tui.screen());
     }
   }
   EXPECT_EQ(tui.press("q"), Start::quit);

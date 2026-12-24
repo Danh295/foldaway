@@ -28,6 +28,7 @@ TEST(Cli, NoArgumentsPrintsHelpAndSucceeds) {
 }
 
 // The TUI opens only on real terminals: the hook that lets a pipe answer questions does not open it.
+// Standard output is a pipe here too; a real terminal there with a piped input is checked by hand (ticket 42).
 TEST(Cli, NoArgumentsPrintsHelpWhenATestHookTreatsThePipeAsATerminal) {
   harness::Sandbox sandbox;
 

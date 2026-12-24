@@ -11,6 +11,7 @@ struct Palette {
   ftxui::Color folder;        // foldaway itself: the outline, the selected row, the focused pane, keys
   ftxui::Color ink;           // the text on a selected row
   ftxui::Color moved;
+  ftxui::Color coming_up;     // or a Run working
   ftxui::Color needs_you;     // needs review, and the warning that the data is old
   ftxui::Color put_back;
   ftxui::Color small_detail;  // left alone, and hints
