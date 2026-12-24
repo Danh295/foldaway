@@ -3,6 +3,7 @@
 #include <ostream>
 
 #include "learned_rules_text.hpp"
+#include "looking_text.hpp"
 #include "paths.hpp"
 #include "printable.hpp"
 #include "review_hint.hpp"
@@ -45,14 +46,26 @@ void print_fix_look(const FixLook& look, const std::filesystem::path& home, std:
     case FixLook::Ended::no_file:
       err << "There is no file at " << display_path(look.path, home) << ". \"foldaway fix\" takes one file.\n";
       break;
+    case FixLook::Ended::not_a_file:
+      err << display_path(look.path, home) << " is not a plain file. \"foldaway fix\" takes one file.\n";
+      break;
     case FixLook::Ended::no_match:
       err << "There is no file named " << printable(name)
           << " here, in a Source folder or where foldaway moved one. \"foldaway fix\" takes one file.\n";
       break;
     case FixLook::Ended::several_matches:
-      err << "More than one file is named " << printable(name) << ":\n";
+      print_source_problems(look.source_problems, home, err);
+      err << "More than one file is or was named " << printable(name) << ":\n";
       for (const std::filesystem::path& match : look.matches) err << "  " << display_path(match, home) << "\n";
       err << "Nothing was moved. Run \"foldaway fix\" again with the full path of the one you mean.\n";
+      break;
+    case FixLook::Ended::source_unread:
+      print_source_problems(look.source_problems, home, err);
+      err << "So foldaway cannot tell which file " << printable(name) << " is.";
+      if (!look.matches.empty()) err << " It found only this one:";
+      err << "\n";
+      for (const std::filesystem::path& match : look.matches) err << "  " << display_path(match, home) << "\n";
+      err << "Nothing was moved. Run \"foldaway fix\" again with the full path of the file you mean.\n";
       break;
     case FixLook::Ended::session_failed:
       err << session_error_line(*look.session_error, home) << "\n";
