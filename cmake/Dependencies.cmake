@@ -1,6 +1,6 @@
 # Every dependency is fetched at an exact, pinned revision. Update a pin on purpose, never by accident.
 # A build with no network (Homebrew's) passes FETCHCONTENT_SOURCE_DIR_<NAME> (CLI11, TOMLPLUSPLUS,
-# SQLITE_AMALGAMATION) pointing at the same sources unpacked beforehand; see packaging/homebrew/foldaway.rb. When you
+# FTXUI, SQLITE_AMALGAMATION) pointing at the same sources unpacked beforehand; see packaging/homebrew/foldaway.rb. When you
 # change a pin here, change the matching resource there too (packaging/homebrew/RELEASING.md).
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
@@ -15,6 +15,11 @@ FetchContent_Declare(tomlplusplus
   SYSTEM
   GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git
   GIT_TAG 30172438cee64926dc41fdd9c11fb3ba5b2ba9de)
+
+# FTXUI v7.0.3 (the TUI's drawing and key reading; only src/tui*.cpp and hpp include it)
+FetchContent_Declare(ftxui
+  GIT_REPOSITORY https://github.com/ArthurSonzogni/FTXUI.git
+  GIT_TAG f921fad208912747c17d129a8ef75ec7624b6eec)
 
 # GoogleTest v1.18.0
 FetchContent_Declare(googletest
@@ -32,10 +37,22 @@ set(CLI11_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(CLI11_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(CLI11_PRECOMPILED OFF CACHE BOOL "" FORCE)
 set(CLI11_INSTALL OFF CACHE BOOL "" FORCE)
+set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(FTXUI_QUIET ON CACHE BOOL "" FORCE)
+set(FTXUI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(FTXUI_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(FTXUI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 
-FetchContent_MakeAvailable(CLI11 tomlplusplus sqlite_amalgamation)
+FetchContent_MakeAvailable(CLI11 tomlplusplus ftxui sqlite_amalgamation)
+# Lists of elements pass between our code and FTXUI's compiled code. AddressSanitizer marks the unused end of a list, so
+# with only one side built for it, it would report errors that are not there. Hence FTXUI gets it too.
+if(FOLDAWAY_SANITIZE)
+  foreach(library screen dom component)
+    target_compile_options(${library} PRIVATE -fsanitize=address -fno-omit-frame-pointer)
+  endforeach()
+endif()
 # GoogleTest only where the tests are built (never in an optimised build such as Homebrew's), so a release build needs
-# nothing but the three above.
+# nothing but the four above.
 if(FOLDAWAY_TEST_HOOKS AND NOT foldaway_optimised_build)
   FetchContent_MakeAvailable(googletest)
 endif()

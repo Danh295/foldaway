@@ -10,6 +10,10 @@ namespace foldaway {
 // (Hooks::assume_terminal in hooks.hpp); the caller asks both.
 bool input_is_terminal();
 
+// Whether standard output is a terminal. With input_is_terminal, what decides whether bare `foldaway` opens the TUI;
+// no test hook answers for a pipe there.
+bool output_is_terminal();
+
 // The message for a command that needs to ask but has no terminal, naming it, such as "foldaway start".
 std::string needs_terminal_message(const std::string& command);
 

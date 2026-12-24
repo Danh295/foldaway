@@ -24,7 +24,8 @@ ctest --test-dir build --output-on-failure       # run all tests
 Tests run the real `foldaway` binary as a separate process in a throwaway HOME; before writing a test, read the
 comment at the top of `tests/harness.hpp` (Sandbox, test hooks, crash points, answering prompts). Test hooks exist
 only in builds with the CMake option `FOLDAWAY_TEST_HOOKS`, which an optimised (`Release`, Homebrew) build never gets,
-so tests are built only without optimisation. Sanitizers cover our code, not fetched dependencies. After editing a file within the same second as a build, `touch` it
+so tests are built only without optimisation. Sanitizers cover our code, not fetched dependencies (but FTXUI is
+built with AddressSanitizer too, since lists pass between it and our code). After editing a file within the same second as a build, `touch` it
 or rebuild: make's timestamps can miss the change. CI is `.github/workflows/ci.yml` (macOS, sanitizers on).
 
 ## Project
@@ -50,7 +51,12 @@ Filesystem (real seam: real adapter plus a test-build fault-injecting adapter); 
 once). CLI adapter: `cli` parses, asks the questions (`prompt`) and works out exit statuses; the `*_text` renderers
 (`looking_text`, `tidying_text`, `tidying_fix_text`, `questions_text`, `record_edits_text`, `receipt_text`,
 `learned_rules_text`, `session_report`) print reports through the text kit (`text`, `printable`, `paths`).
-`tests/boundaries_test.cpp` enforces the SQLite, Database, file-changing and stream boundaries. Rules at `~/.config/foldaway/rules.toml`; database under
+TUI adapter (its own library, `foldaway_tui`; bare `foldaway` opens it, from `main`, when standard input and output are
+both terminals): `tui_state` (keys, ticks and results in; what to start next out), `tui_screens` (draws a State at a
+window size, colours by meaning), `tui_refresh` (the looks one refresh runs), `tui` (the shell: loop and background
+work, untested, so it decides nothing). `tests/tui_screen.hpp` says how its tests are written. Try it by hand only with
+HOME set to a throwaway folder.
+`tests/boundaries_test.cpp` enforces the SQLite, Database, file-changing, stream and FTXUI boundaries. Rules at `~/.config/foldaway/rules.toml`; database under
 `~/Library/Application Support/Foldaway/`. The spec is `.scratch/foldaway/spec.md`.
 
 Milestones: M1 rules, dry run, idle check; M2 journaled move, undo, Receipt and `log`, lock (a small throwaway

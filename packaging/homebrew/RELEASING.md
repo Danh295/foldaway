@@ -45,10 +45,10 @@ brew services start foldaway
 network and refuses any FetchContent dependency the formula does not hand over, so a missing resource fails the build
 rather than fetching something unpinned.
 
-1. Change the pin in `cmake/Dependencies.cmake` (a commit hash for CLI11 and toml++, a URL and SHA256 for SQLite).
+1. Change the pin in `cmake/Dependencies.cmake` (a commit hash for CLI11, toml++ and FTXUI, a URL and SHA256 for SQLite).
 2. In the formula, point the matching `resource` at the tag's tarball and check the tag is that commit:
    `git ls-remote https://github.com/CLIUtils/CLI11.git 'refs/tags/vA.B.C^{}'` prints the commit an annotated tag
-   points at. Hash the tarball with `shasum -a 256` as in step 4, and update the comment above the resource.
+   points at (FTXUI's tags are plain: leave out `^{}`). Hash the tarball with `shasum -a 256` as in step 4, and update the comment above the resource.
 3. Update the list of pins in the `homebrew` workflow's first step, which checks both files name them.
 4. A new dependency needs a new `resource`, a `stage` line in `install` and a `-DFETCHCONTENT_SOURCE_DIR_<NAME>=`
    argument, where `<NAME>` is the `FetchContent_Declare` name in capitals. GoogleTest needs none: it is fetched only

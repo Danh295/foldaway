@@ -35,6 +35,7 @@ jobs:
       - name: Formula resources match the pins in cmake/Dependencies.cmake
         run: |
           for pin in cbd58a3696887b34c70949aef21a71735a0c2ad5 30172438cee64926dc41fdd9c11fb3ba5b2ba9de \
+                     f921fad208912747c17d129a8ef75ec7624b6eec \
                      sqlite-amalgamation-3540100.zip \
                      0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9; do
             grep -qF "$pin" cmake/Dependencies.cmake || { echo "::error::$pin is not in Dependencies.cmake"; exit 1; }

@@ -30,6 +30,12 @@ class Foldaway < Formula
     sha256 "8517f65938a4faae9ccf8ebb36631a38c1cadfb5efa85d9a72e15b9e97d25155"
   end
 
+  # FTXUI v7.0.3 (commit f921fad208912747c17d129a8ef75ec7624b6eec)
+  resource "ftxui" do
+    url "https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v7.0.3.tar.gz"
+    sha256 "e7c62ffe19009759821b4f0f8df7f2a6fb83784c3a9f1477d81f56d3ee723c88"
+  end
+
   # SQLite 3.54.1 amalgamation (the same file and hash as Dependencies.cmake)
   resource "sqlite-amalgamation" do
     url "https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip"
@@ -40,6 +46,7 @@ class Foldaway < Formula
     deps = buildpath/"deps"
     resource("cli11").stage(deps/"cli11")
     resource("tomlplusplus").stage(deps/"tomlplusplus")
+    resource("ftxui").stage(deps/"ftxui")
     resource("sqlite-amalgamation").stage(deps/"sqlite")
 
     # std_cmake_args builds Release (optimised, so the test hooks are never compiled in) and makes Homebrew refuse
@@ -49,6 +56,7 @@ class Foldaway < Formula
            "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
            "-DFETCHCONTENT_SOURCE_DIR_CLI11=#{deps}/cli11",
            "-DFETCHCONTENT_SOURCE_DIR_TOMLPLUSPLUS=#{deps}/tomlplusplus",
+           "-DFETCHCONTENT_SOURCE_DIR_FTXUI=#{deps}/ftxui",
            "-DFETCHCONTENT_SOURCE_DIR_SQLITE_AMALGAMATION=#{deps}/sqlite",
            *std_cmake_args
     system "cmake", "--build", "build"

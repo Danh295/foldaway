@@ -3,7 +3,8 @@
 //  - only the Session, the Record and the Mover reach the Database (every command goes through a Session);
 //  - only the Filesystem adapters change files (the Mover changes them through that seam);
 //  - no command module (Looking, Tidying, Record edits) reads standard input or writes to an output stream: each
-//    returns a report, and the CLI adapter renders it and asks the questions.
+//    returns a report, and the CLI adapter renders it and asks the questions;
+//  - only the TUI's files (tui*.cpp and hpp) include FTXUI, and they never reach the Database, the Mover or a file.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -78,6 +79,25 @@ TEST(Boundaries, NoCommandModuleReadsInputOrWritesOutput) {
       R"(|#include\s*<(iostream|istream|ostream|iosfwd|cstdio)>)"
       R"(|\b(printf|puts|fputs|scanf|getchar)\s*\()");
   EXPECT_EQ(files_matching_unless(streams, [](const std::string& name) { return !is_command_module(name); }),
+            std::vector<std::string>{});
+}
+
+bool is_tui_file(const std::string& name) { return name.starts_with("tui"); }
+
+TEST(Boundaries, OnlyTheTuiIncludesFtxui) {
+  const std::regex ftxui(R"(#include\s*[<"]ftxui/)");
+  EXPECT_EQ(files_matching_unless(ftxui, is_tui_file), std::vector<std::string>{});
+  // So that renaming the TUI's files cannot quietly leave these tests checking nothing.
+  EXPECT_NE(files_matching(ftxui, {}), std::vector<std::string>{});
+}
+
+TEST(Boundaries, TheTuiNeverNamesTheDatabaseOrChangesAFile) {
+  const std::regex forbidden(
+      R"(#include\s*"(database|mover|filesystem)\.hpp"|\b(Database|Mover|RealFilesystem|sqlite3\w*)\b)"
+      R"(|\b(ofstream|fstream|fopen|open|write|creat|unlink|rmdir|mkdir|truncate|renamex_np|renameat)\s*\()"
+      R"(|\b(ofstream|fstream)\b)"
+      R"(|filesystem::(rename|remove|remove_all|create_\w+|copy\w*|resize_file|permissions|last_write_time)\b)");
+  EXPECT_EQ(files_matching_unless(forbidden, [](const std::string& name) { return !is_tui_file(name); }),
             std::vector<std::string>{});
 }
 

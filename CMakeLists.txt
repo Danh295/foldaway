@@ -72,8 +72,12 @@ if(FOLDAWAY_TEST_HOOKS)
                  $<$<NOT:$<CONFIG:Release,RelWithDebInfo,MinSizeRel>>:${PROJECT_SOURCE_DIR}/src/fault_filesystem.cpp>)
 endif()
 
+# The TUI (ADR 0008): a second adapter over the command groups, beside the CLI. The core never depends on it.
+add_library(foldaway_tui STATIC src/tui.cpp src/tui_state.cpp src/tui_screens.cpp src/tui_refresh.cpp)
+target_link_libraries(foldaway_tui PUBLIC foldaway_core ftxui::ftxui PRIVATE foldaway_warnings)
+
 add_executable(foldaway src/main.cpp)
-target_link_libraries(foldaway PRIVATE foldaway_core foldaway_warnings)
+target_link_libraries(foldaway PRIVATE foldaway_tui foldaway_warnings)
 
 # Always on, so turning the hooks off rewrites the test list without the tests instead of leaving an old one behind.
 enable_testing()

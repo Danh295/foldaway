@@ -106,7 +106,18 @@ TEST(LookingStatus, WithNoRecordTheReportIsEmptyAndNothingIsMade) {
   EXPECT_FALSE(report.record.last_error);
   EXPECT_TRUE(report.record.needs_review.empty());
   EXPECT_FALSE(report.record.backlog_cutoff);
+  EXPECT_FALSE(report.has_record);
   EXPECT_FALSE(fs::exists(world.home.data_folder()));
+}
+
+TEST(LookingStatus, ARecordWithNoRunsYetIsToldApartFromNoRecord) {
+  World world;
+  Writer w(world);
+
+  const foldaway::StatusReport report = foldaway::looking::status(world.home.root(), kLoaded);
+
+  EXPECT_TRUE(report.has_record);
+  EXPECT_FALSE(report.record.last_run);
 }
 
 TEST(LookingStatus, TheReportHoldsTheRecordsFacts) {

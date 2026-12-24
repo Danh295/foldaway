@@ -33,6 +33,7 @@ namespace foldaway {
 
 // `status`: whether foldaway is working.
 struct StatusReport {
+  bool has_record = false;  // whether there is a Record yet (setup or a first Run makes it)
   ServiceState timer = ServiceState::unknown;  // whether the background service is loaded, best effort
   // The rules file's path when there is none, worked out from the disk each time (before setup a timer Run saves
   // nothing, and the file may have gone since the last Run). Left out when the last error already says so, so the

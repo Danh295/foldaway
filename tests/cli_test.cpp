@@ -27,6 +27,17 @@ TEST(Cli, NoArgumentsPrintsHelpAndSucceeds) {
   EXPECT_EQ(result.err, "");
 }
 
+// The TUI opens only on real terminals: the hook that lets a pipe answer questions does not open it.
+TEST(Cli, NoArgumentsPrintsHelpWhenATestHookTreatsThePipeAsATerminal) {
+  harness::Sandbox sandbox;
+
+  auto result = sandbox.run_with_answers({}, "");
+
+  EXPECT_EQ(result.exit_status, 0);
+  EXPECT_EQ(result.out, sandbox.run({"--help"}).out);
+  EXPECT_EQ(result.err, "");
+}
+
 // The help opens with the README's headline, so the program and the README describe it the same way. The help
 // library wraps it to the terminal's usual width, so line breaks are read as spaces.
 TEST(Cli, HelpOpensWithTheHeadline) {

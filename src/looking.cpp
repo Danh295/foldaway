@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <utility>
 
 #include "paths.hpp"
@@ -82,7 +83,8 @@ std::optional<LearnedRule> stuck_learned_rule(const Decision& d, const RulesFile
 
 StatusReport status(const std::filesystem::path& home, const std::string& launchctl) {
   StatusReport report;
-  report.record = read_record(home, [](const Record& record) { return record.status(); });
+  std::tie(report.record, report.has_record) =
+      read_record(home, [](const Record& record) { return std::make_pair(record.status(), true); });
   report.no_rules_file = missing_rules_file(home, report.record);
   report.timer = service_state(launchctl);
   return report;
