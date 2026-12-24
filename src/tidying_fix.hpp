@@ -32,11 +32,15 @@ struct FixLook {
   enum class Ended {
     moved_by_foldaway,  // still where a done Move of a sort or fix Run put it (move): the questions may be asked
     in_source,          // directly inside a Source folder: the questions may be asked
-    no_file,            // no file at path (as typed, made absolute); no Session was opened
+    no_file,            // nothing at path (as typed, made absolute); no Session was opened
+    not_a_file,         // something at path that is not a plain file (a folder, a link) or cannot be looked at; a bare
+                        // name is then not looked for elsewhere; no Session was opened
     no_match,           // a bare name not in the working folder, and no file by that name in a Source folder or
                         // where foldaway moved one (path: as typed, made absolute)
     several_matches,    // a bare name not in the working folder, and more than one file by it (matches): fix never
                         // guesses, so nothing is moved
+    source_unread,      // a bare name not in the working folder, at most one file by it (matches), and a Source folder
+                        // that could not be read and may hold another (source_problems): not guessed either
     session_failed,     // session_error: taking the Lock, opening the Record or saving Recovery failed
     record_unreadable,  // the Record could not be read (database_error); nothing was moved
     held_for_review,    // a Move needing review holds this file (held_by): fix leaves it alone
@@ -50,7 +54,9 @@ struct FixLook {
   std::string database_error;  // raw
   std::int64_t held_by = 0;    // held_for_review: the Move to resolve
   std::optional<MoveOfFile> move;  // moved_by_foldaway: the Move that left it here
-  std::vector<std::filesystem::path> matches;  // several_matches: each file, Source folders first
+  // several_matches, source_unread: each file, in the order people read names.
+  std::vector<std::filesystem::path> matches;
+  std::vector<SourceProblem> source_problems;  // several_matches, source_unread: Source folders that were not read
 
   // For the questions (moved_by_foldaway, in_source only):
   FileState identity;          // the file as it was looked at; the do call refuses if it is not exactly this
@@ -127,9 +133,9 @@ namespace tidying {
 
 // The first look. file is as the user typed it (made absolute against the working folder). A bare name (no "/") with
 // no file by it in the working folder is looked up as `why` looks it up (FileLookup): among the files in the Source
-// folders and the files foldaway moved that are still where it left them; exactly one is the file. Opens a locked
-// Session only if a Record exists (with none it makes nothing and only the Source folders place the file), refusing
-// if the Lock is held; the Lock is let go before it returns.
+// folders and the files foldaway moved that are still where it left them, under whatever name; exactly one, with every
+// Source folder read, is the file. Opens a locked Session only if a Record exists (with none it makes nothing and only
+// the Source folders place the file), refusing if the Lock is held; the Lock is let go before it returns.
 FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const std::string& file,
                  Filesystem& filesystem, const Clock& clock);
 

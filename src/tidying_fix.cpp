@@ -63,11 +63,14 @@ std::optional<std::int64_t> held_for_review(const Filesystem& filesystem, const 
   return std::nullopt;
 }
 
-// The files a bare name may mean, after Recovery: each file in a Source folder with that name, then each file foldaway
-// moved (a story's path, by why's lookup) that is still where a done Move left it. One file reached twice (a moved
-// file put back into its Source folder) is listed once. Throws DatabaseError.
+// The files a bare name may mean, after Recovery: each file in a Source folder with that name, and each file foldaway
+// moved (a story found by why's lookup) that is still where a done Move left it, whatever name it has there (a
+// collision may have renamed it). In the order people read names, Source folders first for the same name. One file
+// reached twice (a moved file put back into its Source folder) is listed once. A Source folder that cannot be read is
+// added to unread. Throws DatabaseError.
 std::vector<std::filesystem::path> files_named(const Filesystem& filesystem, const std::optional<Record>& record,
-                                               const RulesFile& rules, const FileLookup& lookup) {
+                                               const RulesFile& rules, const FileLookup& lookup,
+                                               std::vector<SourceProblem>& unread) {
   std::vector<std::filesystem::path> found;
   std::vector<FileState> seen;
   const auto add = [&](const std::filesystem::path& path, const FileState& state) {
@@ -78,25 +81,26 @@ std::vector<std::filesystem::path> files_named(const Filesystem& filesystem, con
     found.push_back(path);
   };
   for (const std::filesystem::path& source : rules.sources) {
-    std::vector<std::string> names;
-    for (const FolderEntry& entry : filesystem.list_folder(source).entries) {
-      if (entry.kind == EntryKind::regular_file && lookup.matches(source / entry.name)) names.push_back(entry.name);
-    }
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names) {
-      if (const std::optional<FileState> state = filesystem.file_state(source / name)) add(source / name, *state);
+    const FolderListing listing = filesystem.list_folder(source);
+    if (listing.error) unread.push_back({source, listing.error});
+    for (const FolderEntry& entry : listing.entries) {
+      const std::filesystem::path path = source / entry.name;
+      if (entry.kind != EntryKind::regular_file || !lookup.matches(path)) continue;
+      if (const std::optional<FileState> state = filesystem.file_state(path)) add(path, *state);
     }
   }
-  if (!record) return found;
-  for (const FileStory& story : record->file_stories(lookup)) {
-    for (const StoryMove& step : story) {
-      for (const std::filesystem::path& path : {step.move.original, step.move.destination}) {
-        if (!lookup.matches(path)) continue;
+  if (record) {
+    for (const FileStory& story : record->file_stories(lookup)) {
+      for (const StoryMove& step : story) {
+        const std::filesystem::path& path = step.move.destination;
         const std::optional<FileState> state = filesystem.file_state(path);
         if (state && record->move_that_left_it_here(filesystem, path, *state)) add(path, *state);
       }
     }
   }
+  std::ranges::stable_sort(found, {}, [](const std::filesystem::path& p) {
+    return name_order_key(p.filename().string());
+  });
   return found;
 }
 
@@ -147,8 +151,10 @@ FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const st
   if (error || as_typed.filename().empty()) state.reset();
   // A bare name not in the working folder is looked for once Recovery has run (it may move that very file).
   const FileLookup lookup = FileLookup::typed(file, home);
-  if (!state && !lookup.is_bare_name()) {
-    look.ended = FixLook::Ended::no_file;
+  // Something else by that name here (a folder, a link) is what was named, so no other file is looked for.
+  const bool not_a_file = !state && filesystem.exists(as_typed);
+  if (!state && (not_a_file || !lookup.is_bare_name())) {
+    look.ended = not_a_file ? FixLook::Ended::not_a_file : FixLook::Ended::no_file;
     return look;
   }
 
@@ -171,9 +177,10 @@ FixLook fix_look(const std::filesystem::path& home, const Rules& rules, const st
   if (session) record.emplace(session->record());
   try {
     if (!state) {
-      std::vector<std::filesystem::path> found = files_named(filesystem, record, rules.file(), lookup);
-      if (found.size() > 1) {
-        look.ended = FixLook::Ended::several_matches;
+      std::vector<std::filesystem::path> found =
+          files_named(filesystem, record, rules.file(), lookup, look.source_problems);
+      if (found.size() > 1 || !look.source_problems.empty()) {
+        look.ended = found.size() > 1 ? FixLook::Ended::several_matches : FixLook::Ended::source_unread;
         look.matches = std::move(found);
         return look;
       }

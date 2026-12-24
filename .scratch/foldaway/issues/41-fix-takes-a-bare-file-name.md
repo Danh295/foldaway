@@ -31,3 +31,18 @@ Found by the ticket 18 demo worker (2026-12-06).
   "Asks for the path" was taken to mean this message rather than a picker, so fix never chooses for the user.
 - Tests in `tests/fix_test.cpp`: a bare name found in a Source folder, one found by the Record after it moved, no
   match, several matches, and the current folder winning over a Source folder.
+
+### Review fixes (2026-12-24)
+
+`/code-review` found three gaps after the merge, each reproduced by a failing test first:
+
+- A moved file renamed on a collision (`a.pdf` now `a (2).pdf`) is found by its old name, as `why` finds it. `fix` now
+  takes every file in the matching stories that is still where a done Move left it, whatever its name there. The
+  message reads "More than one file is or was named X".
+- A Source folder that cannot be read is reported. With at most one match elsewhere, `fix` stops (new `source_unread`)
+  and asks for the full path, since the unread folder may hold another. A full path still works.
+- A folder or link by that name in the current folder ends the search: "X is not a plain file" (new `not_a_file`, also
+  for a typed path). Before, `fix` went on to a file elsewhere.
+
+Several matches are listed in the order people read names (ticket 39's `name_order_key`), Source folders first for the
+same name.

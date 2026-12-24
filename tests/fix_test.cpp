@@ -653,7 +653,8 @@ TEST_F(FixTest, ABareNameThatMatchesSeveralFilesListsThemAndChangesNothing) {
   const auto fix = sandbox.run_with_answers({"fix", "a.pdf"}, "~/Docs\n");
 
   EXPECT_EQ(fix.exit_status, 1);
-  EXPECT_TRUE(contains(fix.err, "More than one file is named a.pdf:\n  ~/Downloads/a.pdf\n  ~/Sorted/PDFs/a.pdf\n"))
+  EXPECT_TRUE(contains(fix.err, "More than one file is or was named a.pdf:\n"
+                                "  ~/Downloads/a.pdf\n  ~/Sorted/PDFs/a.pdf\n"))
       << fix.err;
   EXPECT_TRUE(contains(fix.err, "with the full path")) << fix.err;
   EXPECT_FALSE(contains(fix.out, "Where should it go")) << fix.out;
@@ -673,4 +674,73 @@ TEST_F(FixTest, ABareNameInTheWorkingFolderWinsOverASourceFolder) {
   EXPECT_EQ(fix.exit_status, 1);
   EXPECT_TRUE(contains(fix.err, "foldaway did not move ~/notes.xyz")) << fix.err;
   EXPECT_EQ(read(downloads() / "notes.xyz"), "source");
+}
+
+// A moved file that took another name on a collision is still the file by its old name, as `why` tells it.
+TEST_F(FixTest, ABareNameFindsAMovedFileThatWasRenamedOnACollision) {
+  touch(pdfs() / "a.pdf", "someone else's");
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  ASSERT_EQ(read(pdfs() / "a (2).pdf"), "mine");
+
+  const auto fix = sandbox.run_with_answers({"fix", "a.pdf"}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 0) << fix.out << fix.err;
+  EXPECT_EQ(read(docs() / "a (2).pdf"), "mine");
+  EXPECT_EQ(read(pdfs() / "a.pdf"), "someone else's");
+}
+
+TEST_F(FixTest, ABareNameListsARenamedMovedFileBesideANewOneInOrderOfName) {
+  touch(pdfs() / "a.pdf", "someone else's");
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  touch(downloads() / "a.pdf", "new");
+
+  const auto fix = sandbox.run_with_answers({"fix", "a.pdf"}, "~/Docs\n");
+
+  EXPECT_EQ(fix.exit_status, 1);
+  EXPECT_TRUE(contains(fix.err, "  ~/Sorted/PDFs/a (2).pdf\n  ~/Downloads/a.pdf\nNothing was moved.")) << fix.err;
+  EXPECT_FALSE(contains(fix.out, "Where should it go")) << fix.out;
+  EXPECT_EQ(read(downloads() / "a.pdf"), "new");
+  EXPECT_FALSE(fs::exists(docs()));
+}
+
+// A Source folder that cannot be read may hold another file by the name, so one match elsewhere is not enough.
+TEST_F(FixTest, ABareNameIsNotGuessedWhileASourceFolderCannotBeRead) {
+  touch(downloads() / "a.pdf", "mine");
+  ASSERT_EQ(sandbox.run({"run"}).exit_status, 0);
+  fs::permissions(downloads(), fs::perms::none);
+
+  const auto one = sandbox.run_with_answers({"fix", "a.pdf"}, "~/Docs\n");
+  const auto none = sandbox.run_with_answers({"fix", "todo.txt"}, "~/Docs\n");
+  const auto by_path = sandbox.run_with_answers({"fix", (pdfs() / "a.pdf").string()}, "\n");
+
+  fs::permissions(downloads(), fs::perms::owner_all);
+  for (const auto& fix : {one, none}) {
+    EXPECT_EQ(fix.exit_status, 1);
+    EXPECT_TRUE(contains(fix.err, "Source folder ~/Downloads cannot be read")) << fix.err;
+    EXPECT_TRUE(contains(fix.err, "with the full path")) << fix.err;
+    EXPECT_FALSE(contains(fix.err, "There is no file named")) << fix.err;
+    EXPECT_FALSE(contains(fix.out, "Where should it go")) << fix.out;
+  }
+  EXPECT_TRUE(contains(one.err, "  ~/Sorted/PDFs/a.pdf\n")) << one.err;
+  EXPECT_EQ(read(pdfs() / "a.pdf"), "mine");
+  // The full path names one file, so the unread folder does not matter.
+  EXPECT_TRUE(contains(by_path.out, "Where should it go")) << by_path.out << by_path.err;
+}
+
+TEST_F(FixTest, ABareNameOfALinkOrFolderInTheWorkingFolderIsNotLookedForElsewhere) {
+  touch(downloads() / "linked.xyz", "source");
+  touch(downloads() / "folder.xyz", "source");
+  fs::create_symlink(sandbox.root() / "nowhere", sandbox.root() / "linked.xyz");
+  fs::create_directory(sandbox.root() / "folder.xyz");
+
+  for (const std::string name : {"linked.xyz", "folder.xyz"}) {
+    const auto fix = sandbox.run_with_answers({"fix", name}, "~/Docs\n");
+
+    EXPECT_EQ(fix.exit_status, 1);
+    EXPECT_TRUE(contains(fix.err, "~/" + name + " is not a plain file")) << fix.err;
+    EXPECT_FALSE(contains(fix.out, "Where should it go")) << fix.out;
+    EXPECT_EQ(read(downloads() / name), "source");
+  }
 }
