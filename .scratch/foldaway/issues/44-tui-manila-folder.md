@@ -13,7 +13,7 @@ Spec: `.scratch/foldaway/spec-tui.md`, sections: Layout (mockup, Title, Bottom e
 - [ ] Below 80 columns or 24 rows only the message shows, and `q` still quits; making the window larger brings the view back as it was
 - [ ] `H` and the button hide and show the header; hidden, the timer's state moves to the top right
 - [ ] Short tab names are used where the table says, for all six tabs, whichever of them exist when this lands
-- [ ] The focused pane has a heavy manila border; no gradients; lines too long are cut at the end and never overwrite others
+- [ ] The focused pane has a heavy manila border; no gradients; lines too long are cut at the end and never overwrite others, except inside a Receipt, where they keep wrapping onto the next row (decided 2026-12-24: a narrow window must never hide where a file went)
 - [ ] Bottom edge: the data's age or warning on the left, short messages on the right for about 8 seconds
 - [ ] Seam tests render at 80, 100, 116, 117 and 140 columns, at 29 and 30 rows, and too small
 - [ ] Checked by eye in Terminal.app (256 colours)

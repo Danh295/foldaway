@@ -266,7 +266,7 @@ From the prototype at 140 columns (fake data; "by timer" and "by you" are droppe
   the letters. On other tabs the title dims to 60%. Lettering, fold and colours live in one place.
 - **Timeline.** `◉` marks the latest Run, `●` the others, on a dark grey line. The latest is opened up as a full
   Receipt; the others get one line (each Rule and its count). Two blank rows separate Runs. The text never overwrites
-  itself: when a line is too long the end is cut, starting with the least important part.
+  itself: when a line is too long the end is cut, starting with the least important part. Inside a Receipt, lines wrap onto the next row instead (ticket 42).
 - **Widgets** (provisional), 56 columns wide, top to bottom: Next Run and Today side by side; Needs you; Moved per day;
   Going idle soon; one per Source folder in rules-file order. Those that do not fit are reached by scrolling.
   - *Needs you:* reviews not resolved, rules file problems, the last error, Source folders not read, then the Unsorted
